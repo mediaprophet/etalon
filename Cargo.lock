@@ -148,12 +148,12 @@ dependencies = [
 [[package]]
 name = "anvil-core"
 version = "0.1.0"
-source = "git+https://github.com/mediaprophet/anvil.git?rev=4d8e5be4dd8c0014fd0cb9acf42b4058af14ca3c#4d8e5be4dd8c0014fd0cb9acf42b4058af14ca3c"
+source = "git+https://github.com/mediaprophet/anvil.git?rev=10a0d68b6da66c6caa2eb1c4bc107f11034bf67c#10a0d68b6da66c6caa2eb1c4bc107f11034bf67c"
 
 [[package]]
 name = "anvil-gpu"
 version = "0.1.0"
-source = "git+https://github.com/mediaprophet/anvil.git?rev=4d8e5be4dd8c0014fd0cb9acf42b4058af14ca3c#4d8e5be4dd8c0014fd0cb9acf42b4058af14ca3c"
+source = "git+https://github.com/mediaprophet/anvil.git?rev=10a0d68b6da66c6caa2eb1c4bc107f11034bf67c#10a0d68b6da66c6caa2eb1c4bc107f11034bf67c"
 dependencies = [
  "anvil-core",
 ]
@@ -4507,7 +4507,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vibescript-abi"
 version = "0.0.41"
-source = "git+https://github.com/mediaprophet/vibe-script.git?rev=c26acd2aacceffc0778b5b96b1a935e251fd5e96#c26acd2aacceffc0778b5b96b1a935e251fd5e96"
+source = "git+https://github.com/mediaprophet/vibe-script.git?rev=a46fece984f9ffc06dc07773d2c9e7c3e9a736ce#a46fece984f9ffc06dc07773d2c9e7c3e9a736ce"
 
 [[package]]
 name = "virtue"
