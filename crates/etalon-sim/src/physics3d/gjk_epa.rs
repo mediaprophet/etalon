@@ -337,14 +337,7 @@ pub fn compute_narrowphase_manifold(
     }
 
     let (simplex, simplex_len) = gjk_intersect(shape_a, motor_a, shape_b, motor_b)?;
-    let primary = epa_extract_contact(
-        shape_a,
-        motor_a,
-        shape_b,
-        motor_b,
-        &simplex,
-        simplex_len,
-    );
+    let primary = epa_extract_contact(shape_a, motor_a, shape_b, motor_b, &simplex, simplex_len);
     Some(clip_support_faces_manifold(
         shape_a, motor_a, shape_b, motor_b, primary,
     ))
@@ -382,7 +375,11 @@ fn collide_sdf_vs_convex_manifold(
         let mut i = 0usize;
         while i < manifold.point_count {
             let pt = manifold.points[i];
-            let cvx_pt = if invert_normal { pt.point_a } else { pt.point_b };
+            let cvx_pt = if invert_normal {
+                pt.point_a
+            } else {
+                pt.point_b
+            };
             let (signed_dist, sdf_outward) = sdf.evaluate_world(motor_sdf, cvx_pt);
             if signed_dist < 1e-4 {
                 let pen = (-signed_dist).max(0.0);
@@ -1006,10 +1003,7 @@ fn extract_support_face(
     dir_world: [f32; 3],
 ) -> SupportFace {
     let mut out = SupportFace::default();
-    let d_local = normalize3_or(
-        motor.reverse().transform_vector(dir_world),
-        [0.0, 1.0, 0.0],
-    );
+    let d_local = normalize3_or(motor.reverse().transform_vector(dir_world), [0.0, 1.0, 0.0]);
 
     match *shape {
         ColliderShape3D::Cuboid { half_extents } => {
@@ -1195,23 +1189,13 @@ fn extract_box_face(
         if d_local[0] >= 0.0 {
             let sx = normal_extents[0];
             (
-                [
-                    [sx, -hy, -hz],
-                    [sx, hy, -hz],
-                    [sx, hy, hz],
-                    [sx, -hy, hz],
-                ],
+                [[sx, -hy, -hz], [sx, hy, -hz], [sx, hy, hz], [sx, -hy, hz]],
                 [1.0, 0.0, 0.0],
             )
         } else {
             let sx = -normal_extents[0];
             (
-                [
-                    [sx, -hy, hz],
-                    [sx, hy, hz],
-                    [sx, hy, -hz],
-                    [sx, -hy, -hz],
-                ],
+                [[sx, -hy, hz], [sx, hy, hz], [sx, hy, -hz], [sx, -hy, -hz]],
                 [-1.0, 0.0, 0.0],
             )
         }
@@ -1219,46 +1203,26 @@ fn extract_box_face(
         if d_local[1] >= 0.0 {
             let sy = normal_extents[1];
             (
-                [
-                    [-hx, sy, -hz],
-                    [-hx, sy, hz],
-                    [hx, sy, hz],
-                    [hx, sy, -hz],
-                ],
+                [[-hx, sy, -hz], [-hx, sy, hz], [hx, sy, hz], [hx, sy, -hz]],
                 [0.0, 1.0, 0.0],
             )
         } else {
             let sy = -normal_extents[1];
             (
-                [
-                    [-hx, sy, hz],
-                    [-hx, sy, -hz],
-                    [hx, sy, -hz],
-                    [hx, sy, hz],
-                ],
+                [[-hx, sy, hz], [-hx, sy, -hz], [hx, sy, -hz], [hx, sy, hz]],
                 [0.0, -1.0, 0.0],
             )
         }
     } else if d_local[2] >= 0.0 {
         let sz = normal_extents[2];
         (
-            [
-                [-hx, -hy, sz],
-                [hx, -hy, sz],
-                [hx, hy, sz],
-                [-hx, hy, sz],
-            ],
+            [[-hx, -hy, sz], [hx, -hy, sz], [hx, hy, sz], [-hx, hy, sz]],
             [0.0, 0.0, 1.0],
         )
     } else {
         let sz = -normal_extents[2];
         (
-            [
-                [hx, -hy, sz],
-                [-hx, -hy, sz],
-                [-hx, hy, sz],
-                [hx, hy, sz],
-            ],
+            [[hx, -hy, sz], [-hx, -hy, sz], [-hx, hy, sz], [hx, hy, sz]],
             [0.0, 0.0, -1.0],
         )
     };
@@ -1290,15 +1254,14 @@ fn clip_support_faces_manifold(
     let align_a = dot3(face_a.normal, primary.normal).abs();
     let align_b = dot3(face_b.normal, primary.normal).abs();
 
-    let (ref_is_a, mut ref_face, inc_face) = if face_a.count >= 3
-        && (align_a >= align_b || face_b.count < 3)
-    {
-        (true, face_a, face_b)
-    } else if face_b.count >= 3 {
-        (false, face_b, face_a)
-    } else {
-        return NarrowphaseManifold::from_single(primary, 1);
-    };
+    let (ref_is_a, mut ref_face, inc_face) =
+        if face_a.count >= 3 && (align_a >= align_b || face_b.count < 3) {
+            (true, face_a, face_b)
+        } else if face_b.count >= 3 {
+            (false, face_b, face_a)
+        } else {
+            return NarrowphaseManifold::from_single(primary, 1);
+        };
 
     // Ensure reference polygon winding is CCW around its outward normal.
     let poly_n = cross3(

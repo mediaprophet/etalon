@@ -552,8 +552,7 @@ impl LeafEmfSurfaceSpectrum {
             }
 
             let r_clamped = r_band.clamp(0.005, 0.995);
-            let f_target =
-                (2.0 * r_clamped - 1.0) / (2.0 * (r_clamped * (1.0 - r_clamped)).sqrt());
+            let f_target = (2.0 * r_clamped - 1.0) / (2.0 * (r_clamped * (1.0 - r_clamped)).sqrt());
             let u = crate::spectral::normalize_wavelength(VIS_LAMBDAS[idx]);
             let phi = [u * u, u, 1.0];
             let w = VIS_WEIGHTS[idx];
@@ -580,17 +579,15 @@ impl LeafEmfSurfaceSpectrum {
         let (swir_1600_hydration_refl, _) = airy_stokes_leaf_band(s_meso, k_swir, r_surf);
 
         let hydration_norm = (cw / 0.025).clamp(0.0, 1.0);
-        let lwir_emissivity = (0.945 + 0.038 * hydration_norm - 0.025 * (n_cuticle - 1.4).max(0.0))
-            .clamp(0.90, 0.99);
+        let lwir_emissivity =
+            (0.945 + 0.038 * hydration_norm - 0.025 * (n_cuticle - 1.4).max(0.0)).clamp(0.90, 0.99);
         let lwir_emissivity_packed_dt =
             pack_lwir_emissivity_dt(lwir_emissivity, params.leaf_temp_offset_k);
 
         // Brewster / Fresnel waxy cuticle linear Stokes ratios (verified Q^2 + U^2 <= I^2)
         let cos_i = incidence_rad.cos().clamp(0.0, 1.0);
         let sin_i_sq = (1.0 - cos_i * cos_i).max(0.0);
-        let cos_t = (1.0 - sin_i_sq / (n_cuticle * n_cuticle))
-            .max(0.0)
-            .sqrt();
+        let cos_t = (1.0 - sin_i_sq / (n_cuticle * n_cuticle)).max(0.0).sqrt();
         let rs_den = (cos_i + n_cuticle * cos_t).max(1e-6);
         let rp_den = (n_cuticle * cos_i + cos_t).max(1e-6);
         let r_s_pol = ((cos_i - n_cuticle * cos_t) / rs_den).powi(2);
@@ -748,8 +745,8 @@ pub fn apply_physiological_override_8b(
     let uv = (e1[0] * (1.0 - 0.25 * antho) * (1.0 - 0.55 * scorch)
         + 0.03 * drought * (1.0 - scorch))
         .clamp(0.0, 1.0);
-    let nir = (e1[1] * (1.0 - 0.18 * drought) * (1.0 - 0.82 * scorch) + 0.04 * scorch)
-        .clamp(0.0, 1.0);
+    let nir =
+        (e1[1] * (1.0 - 0.18 * drought) * (1.0 - 0.82 * scorch) + 0.04 * scorch).clamp(0.0, 1.0);
     let swir_dry = (e1[2] + 0.22).min(0.62);
     let swir = ((e1[2] + (swir_dry - e1[2]) * drought) * (1.0 - 0.72 * scorch) + 0.07 * scorch)
         .clamp(0.0, 1.0);
@@ -812,9 +809,12 @@ mod tests {
 
     #[test]
     fn test_leaf_optical_biophysics_coupling_from_lma_and_turgor() {
-        let euc_turgid = LeafVascularSkeleton::new(LeafEconomicsProfile::eucalyptus_sclerophyll(), 1.2);
-        let herb_turgid = LeafVascularSkeleton::new(LeafEconomicsProfile::herbaceous_broadleaf(), 1.5);
-        let herb_wilted = LeafVascularSkeleton::new(LeafEconomicsProfile::herbaceous_broadleaf(), 0.0);
+        let euc_turgid =
+            LeafVascularSkeleton::new(LeafEconomicsProfile::eucalyptus_sclerophyll(), 1.2);
+        let herb_turgid =
+            LeafVascularSkeleton::new(LeafEconomicsProfile::herbaceous_broadleaf(), 1.5);
+        let herb_wilted =
+            LeafVascularSkeleton::new(LeafEconomicsProfile::herbaceous_broadleaf(), 0.0);
 
         let p_euc = euc_turgid.optical_biophysics();
         let p_herb = herb_turgid.optical_biophysics();
@@ -861,12 +861,17 @@ mod tests {
 
             let (eps, dt_k) = spec.lwir_emissivity_and_dt();
             assert!((0.90..=0.99).contains(&eps));
-            assert!(dt_k < 0.0, "Transpiring turgid leaf must cool below air: {dt_k}");
+            assert!(
+                dt_k < 0.0,
+                "Transpiring turgid leaf must cool below air: {dt_k}"
+            );
         }
 
         // Higher mesophyll structure_n drives higher NIR plateau albedo
-        let mut p_low_n =
-            LeafOpticalBiophysicsParams::from_economics_and_turgor(&LeafEconomicsProfile::herbaceous_broadleaf(), 1.5);
+        let mut p_low_n = LeafOpticalBiophysicsParams::from_economics_and_turgor(
+            &LeafEconomicsProfile::herbaceous_broadleaf(),
+            1.5,
+        );
         let mut p_high_n = p_low_n;
         p_low_n.structure_n = 1.15;
         p_high_n.structure_n = 2.60;
@@ -928,7 +933,9 @@ mod tests {
         // Drought lifts 680nm reflectance, raises SWIR reflectance, and warms leaf delta-T
         let drought_ovr = pack_physiological_override_8b(0.9, 0.0, 0.0, 2.5);
         let drought = base.with_physiological_override_8b(drought_ovr);
-        assert!(drought.evaluate_visible_reflectance(680.0) > base.evaluate_visible_reflectance(680.0));
+        assert!(
+            drought.evaluate_visible_reflectance(680.0) > base.evaluate_visible_reflectance(680.0)
+        );
         assert!(drought.e1_bio_optical[2] > base.e1_bio_optical[2]);
         let (_, dt_base) = base.lwir_emissivity_and_dt();
         let (_, dt_drought) = drought.lwir_emissivity_and_dt();
@@ -937,8 +944,12 @@ mod tests {
         // Autumn anthocyanin suppresses 550nm green peak relative to 680nm red
         let antho_ovr = pack_physiological_override_8b(0.0, 1.0, 0.0, 0.0);
         let autumn = base.with_physiological_override_8b(antho_ovr);
-        assert!(autumn.evaluate_visible_reflectance(550.0) < base.evaluate_visible_reflectance(550.0));
-        assert!(autumn.evaluate_visible_reflectance(680.0) > autumn.evaluate_visible_reflectance(550.0));
+        assert!(
+            autumn.evaluate_visible_reflectance(550.0) < base.evaluate_visible_reflectance(550.0)
+        );
+        assert!(
+            autumn.evaluate_visible_reflectance(680.0) > autumn.evaluate_visible_reflectance(550.0)
+        );
 
         // Fire scorch darkens visible albedo and collapses NIR plateau & PAR transmittance
         let scorch_ovr = pack_physiological_override_8b(0.0, 0.0, 1.0, 6.0);

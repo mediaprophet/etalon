@@ -245,13 +245,8 @@ pub fn evaluate_band1_stochastic_fragment(
     pixel_xy: [f32; 2],
     frame_index: u32,
 ) -> Option<f32> {
-    let mask = evaluate_band_crossfade_dither(
-        distance_m,
-        fade_start_m,
-        fade_end_m,
-        pixel_xy,
-        frame_index,
-    );
+    let mask =
+        evaluate_band_crossfade_dither(distance_m, fade_start_m, fade_end_m, pixel_xy, frame_index);
     if !mask.keep_band1 {
         return None;
     }
@@ -766,10 +761,7 @@ pub fn raymarch_impostor_g0_parallax(
                 crown_center[1] + hit_local[1] * r + hit_disp[1],
                 crown_center[2] + hit_local[2] * r + hit_disp[2],
             ];
-            let clip = mul_mat4_vec4(
-                view_proj,
-                [hit_world[0], hit_world[1], hit_world[2], 1.0],
-            );
+            let clip = mul_mat4_vec4(view_proj, [hit_world[0], hit_world[1], hit_world[2], 1.0]);
             let frag_depth = (clip[2] / clip[3].max(1e-6)).clamp(0.0, 1.0);
             let sr = soft_depth_range.max(1e-5);
             let soft_fade = if reverse_z {
@@ -1499,7 +1491,11 @@ mod tests {
     #[test]
     fn wgsl_band2_and_band1_validate_and_compile_to_webgl2_es300() {
         for (name, src, max_units) in [
-            ("IMPOSTOR_PARALLAX_BAND2_WGSL", IMPOSTOR_PARALLAX_BAND2_WGSL, 12usize),
+            (
+                "IMPOSTOR_PARALLAX_BAND2_WGSL",
+                IMPOSTOR_PARALLAX_BAND2_WGSL,
+                12usize,
+            ),
             ("BAND1_FOLIAGE_CARD_WGSL", BAND1_FOLIAGE_CARD_WGSL, 12usize),
         ] {
             let module = naga::front::wgsl::parse_str(src)
@@ -1514,7 +1510,11 @@ mod tests {
 
             let compiled = crate::naga_webgl2::compile_all_entry_points(src)
                 .unwrap_or_else(|e| panic!("{name} failed WebGL2 GLSL ES 300 compile: {e:?}"));
-            assert_eq!(compiled.len(), 2, "{name} should compile vertex and fragment stages");
+            assert_eq!(
+                compiled.len(),
+                2,
+                "{name} should compile vertex and fragment stages"
+            );
             for glsl in &compiled {
                 assert!(
                     glsl.source.contains("#version 300 es"),
@@ -1524,8 +1524,9 @@ mod tests {
                     !glsl.source.contains("layout(std430"),
                     "{name} emitted unsupported std430 SSBO block"
                 );
-                let sanitized = crate::naga_webgl2::sanitize(&module, &glsl.entry_point, glsl.stage)
-                    .unwrap_or_else(|e| panic!("{name} sanitization failed: {e}"));
+                let sanitized =
+                    crate::naga_webgl2::sanitize(&module, &glsl.entry_point, glsl.stage)
+                        .unwrap_or_else(|e| panic!("{name} sanitization failed: {e}"));
                 assert!(
                     sanitized.combined_texture_units <= max_units,
                     "{name} combined texture units {} > {max_units}",
@@ -1560,8 +1561,14 @@ mod tests {
         let naga::TypeInner::Struct { members, .. } = &u_ty.inner else {
             panic!("expected struct");
         };
-        assert_eq!(members[0].offset as usize, std::mem::offset_of!(ImpostorParallaxUniforms, view_proj));
-        assert_eq!(members[9].offset as usize, std::mem::offset_of!(ImpostorParallaxUniforms, sky_ambient_and_flags));
+        assert_eq!(
+            members[0].offset as usize,
+            std::mem::offset_of!(ImpostorParallaxUniforms, view_proj)
+        );
+        assert_eq!(
+            members[9].offset as usize,
+            std::mem::offset_of!(ImpostorParallaxUniforms, sky_ambient_and_flags)
+        );
 
         let (i_handle, i_ty) = module
             .types
@@ -1573,8 +1580,14 @@ mod tests {
         let naga::TypeInner::Struct { members: im, .. } = &i_ty.inner else {
             panic!("expected struct");
         };
-        assert_eq!(im[0].offset as usize, std::mem::offset_of!(ImpostorInstanceGpu, center_and_radius));
-        assert_eq!(im[3].offset as usize, std::mem::offset_of!(ImpostorInstanceGpu, packed_meta));
+        assert_eq!(
+            im[0].offset as usize,
+            std::mem::offset_of!(ImpostorInstanceGpu, center_and_radius)
+        );
+        assert_eq!(
+            im[3].offset as usize,
+            std::mem::offset_of!(ImpostorInstanceGpu, packed_meta)
+        );
     }
 
     #[test]
@@ -1594,14 +1607,23 @@ mod tests {
 
         // Drought yellowing: low chlorophyll + low water + high carotenoid + warm leaf
         let drought_lo = 35u32 | (25u32 << 8) | (220u32 << 16) | (0u32 << 24);
-        let drought_hi = ((-5i8 as u8) as u32) | (0u32 << 8) | (128u32 << 16) | (u32::from(IOVR_FLAG_ACTIVE) << 24);
+        let drought_hi = ((-5i8 as u8) as u32)
+            | (0u32 << 8)
+            | (128u32 << 16)
+            | (u32::from(IOVR_FLAG_ACTIVE) << 24);
         let drought = unpack_physiological_iovr_words(drought_lo, drought_hi);
         assert!((drought.temp_offset_c + 5.0).abs() < 1e-5);
         assert_eq!(drought.flags, IOVR_FLAG_ACTIVE);
         let (d_rgb, d_trans) =
             modulate_foliage_albedo_transmittance(base_green, base_trans, &drought);
-        assert!(d_rgb[0] > base_green[0] * 2.0, "drought must raise red channel: {d_rgb:?}");
-        assert!(d_rgb[0] > d_rgb[1] && d_rgb[1] > d_rgb[2], "drought must yellow: {d_rgb:?}");
+        assert!(
+            d_rgb[0] > base_green[0] * 2.0,
+            "drought must raise red channel: {d_rgb:?}"
+        );
+        assert!(
+            d_rgb[0] > d_rgb[1] && d_rgb[1] > d_rgb[2],
+            "drought must yellow: {d_rgb:?}"
+        );
         assert!(d_trans > base_trans);
 
         // Autumn senescence: high anthocyanin
@@ -1609,7 +1631,10 @@ mod tests {
         let autumn = unpack_physiological_iovr_words(autumn_lo, 0);
         let (a_rgb, a_trans) =
             modulate_foliage_albedo_transmittance(base_green, base_trans, &autumn);
-        assert!(a_rgb[0] > a_rgb[1] * 1.5, "autumn must redden foliage: {a_rgb:?}");
+        assert!(
+            a_rgb[0] > a_rgb[1] * 1.5,
+            "autumn must redden foliage: {a_rgb:?}"
+        );
         assert!(a_trans < base_trans);
 
         // Fire char: high char_u8 darkens albedo and collapses transmittance
@@ -1620,7 +1645,10 @@ mod tests {
             modulate_foliage_albedo_transmittance(base_green, base_trans, &scorch);
         let s_luma = s_rgb[0] * 0.2126 + s_rgb[1] * 0.7152 + s_rgb[2] * 0.0722;
         assert!(s_luma < 0.04, "fire char must darken albedo, luma={s_luma}");
-        assert!(s_trans < base_trans * 0.15, "fire char must collapse transmittance, s_trans={s_trans}");
+        assert!(
+            s_trans < base_trans * 0.15,
+            "fire char must collapse transmittance, s_trans={s_trans}"
+        );
     }
 
     #[test]
@@ -1772,7 +1800,8 @@ mod tests {
             hit_periphery.hit_t
         );
         assert!(
-            hit_front.frag_depth < hit_mid.frag_depth && hit_mid.frag_depth < hit_periphery.frag_depth,
+            hit_front.frag_depth < hit_mid.frag_depth
+                && hit_mid.frag_depth < hit_periphery.frag_depth,
             "standard-Z frag_depth must be monotonically closer on front vs periphery"
         );
         assert!(

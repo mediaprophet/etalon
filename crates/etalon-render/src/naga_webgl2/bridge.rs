@@ -304,7 +304,13 @@ pub fn compile_wgsl_to_glsl_es300(
     stage: ShaderStage,
 ) -> Result<CompiledGlsl, CompileError> {
     let module = wgsl::parse_str(wgsl_src).map_err(|e| CompileError::WgslParse(format!("{e}")))?;
-    compile_parsed_entry_point(&module, entry_point, stage, SanitizeProfile::WebGl2Es300, None)
+    compile_parsed_entry_point(
+        &module,
+        entry_point,
+        stage,
+        SanitizeProfile::WebGl2Es300,
+        None,
+    )
 }
 
 /// Compile a WGSL shader to GLSL ES 300 using an explicit binding map (`ResourceBinding -> u8`).
@@ -777,19 +783,31 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         assert!(glsl.source.contains("texelFetch("));
         assert!(!glsl.source.contains("layout(std430"));
         assert_eq!(
-            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 0 }),
+            glsl.binding_map.get(&ResourceBinding {
+                group: 0,
+                binding: 0
+            }),
             Some(&0)
         );
         assert_eq!(
-            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 1 }),
+            glsl.binding_map.get(&ResourceBinding {
+                group: 0,
+                binding: 1
+            }),
             Some(&0)
         );
         assert_eq!(
-            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 2 }),
+            glsl.binding_map.get(&ResourceBinding {
+                group: 0,
+                binding: 2
+            }),
             Some(&0)
         );
         assert_eq!(
-            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 3 }),
+            glsl.binding_map.get(&ResourceBinding {
+                group: 0,
+                binding: 3
+            }),
             Some(&1)
         );
         assert_eq!(glsl.emulated_storage_bindings.len(), 1);
@@ -813,9 +831,13 @@ fn fs_main() -> @location(0) vec4<f32> {
             binding: 0,
         };
         overrides.insert(rb, 5);
-        let glsl =
-            compile_wgsl_to_glsl_es300_with_bindings(wgsl, "fs_main", ShaderStage::Fragment, Some(overrides))
-                .expect("override compilation should succeed");
+        let glsl = compile_wgsl_to_glsl_es300_with_bindings(
+            wgsl,
+            "fs_main",
+            ShaderStage::Fragment,
+            Some(overrides),
+        )
+        .expect("override compilation should succeed");
         assert_eq!(glsl.binding_map.get(&rb).copied(), Some(5));
         assert_eq!(glsl.emulated_storage_bindings.len(), 1);
         assert_eq!(glsl.emulated_storage_bindings[0].texture_unit, 5);
@@ -825,7 +847,9 @@ fn fs_main() -> @location(0) vec4<f32> {
     fn rejects_combined_texture_units_over_webgl2_budget() {
         let mut wgsl = String::new();
         for i in 0..10 {
-            wgsl.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
+            wgsl.push_str(&format!(
+                "@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"
+            ));
         }
         for i in 10..15 {
             wgsl.push_str(&format!(

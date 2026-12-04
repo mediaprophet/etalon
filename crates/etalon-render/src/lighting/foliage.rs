@@ -310,8 +310,13 @@ impl CanopyShadowPyramidDesc {
 
     #[inline]
     pub fn required_total_cells(&self) -> Option<usize> {
-        compute_mip_layout(self.base_width, self.base_height, self.mip_levels, usize::MAX)
-            .map(|(_, _, _, total)| total)
+        compute_mip_layout(
+            self.base_width,
+            self.base_height,
+            self.mip_levels,
+            usize::MAX,
+        )
+        .map(|(_, _, _, total)| total)
     }
 }
 
@@ -491,8 +496,12 @@ impl Default for CanopyHeightShadowPyramidSized<CANOPY_SHADOW_DEFAULT_CELL_CAPAC
 impl<const MAX_CELLS: usize> CanopyHeightShadowPyramidSized<MAX_CELLS> {
     /// Attempts to allocate a bounded canopy height pyramid inside fixed capacity `MAX_CELLS`.
     pub fn try_new(desc: CanopyShadowPyramidDesc) -> Option<Self> {
-        let (mip_offsets, mip_dims, mip_count, total_cells) =
-            compute_mip_layout(desc.base_width, desc.base_height, desc.mip_levels, MAX_CELLS)?;
+        let (mip_offsets, mip_dims, mip_count, total_cells) = compute_mip_layout(
+            desc.base_width,
+            desc.base_height,
+            desc.mip_levels,
+            MAX_CELLS,
+        )?;
         Some(Self {
             desc,
             cells: [CanopyShadowCell::default(); MAX_CELLS],
@@ -608,8 +617,8 @@ pub fn march_canopy_sun_shadow_transmittance_view(
     if !world_pos.iter().all(|v| v.is_finite()) || !sun_dir.iter().all(|v| v.is_finite()) {
         return 1.0;
     }
-    let dir_len = (sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1] + sun_dir[2] * sun_dir[2])
-        .sqrt();
+    let dir_len =
+        (sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1] + sun_dir[2] * sun_dir[2]).sqrt();
     if dir_len <= 1e-6 || !dir_len.is_finite() {
         return 1.0;
     }
@@ -689,16 +698,7 @@ pub fn march_canopy_sun_shadow_transmittance_view(
         let cz = ((lz / cell_size_z).floor() as i32).clamp(0, mh as i32 - 1) as u32;
         let cell = view.sample_mip(mip, cx, cz);
 
-        let ds_horiz = dda_cell_exit_dist(
-            lx,
-            lz,
-            cx,
-            cz,
-            cell_size_x,
-            cell_size_z,
-            dir[0],
-            dir[2],
-        );
+        let ds_horiz = dda_cell_exit_dist(lx, lz, cx, cz, cell_size_x, cell_size_z, dir[0], dir[2]);
 
         if py >= cell.top_elevation_m {
             if !ds_horiz.is_finite() {
@@ -953,7 +953,11 @@ pub fn clamp_taa_foliage_history_ycocg(
     let mut min_y = curr_y;
     let mut max_y = curr_y;
     let mut sum_y = curr_y;
-    let mut sum_sq_y = [curr_y[0] * curr_y[0], curr_y[1] * curr_y[1], curr_y[2] * curr_y[2]];
+    let mut sum_sq_y = [
+        curr_y[0] * curr_y[0],
+        curr_y[1] * curr_y[1],
+        curr_y[2] * curr_y[2],
+    ];
     let mut count = 1.0f32;
 
     for &sample in neighborhood_rgb {
@@ -1102,7 +1106,10 @@ mod tests {
         assert_eq!(desc_8km.world_extent_m(), [8192.0, 8192.0]);
         assert_eq!(desc_8km.mip_cell_spacing_m(0), 8.0);
         assert_eq!(desc_8km.mip_cell_spacing_m(3), 64.0);
-        assert_eq!(desc_8km.required_total_cells(), Some(CANOPY_SHADOW_8KM_CELL_CAPACITY));
+        assert_eq!(
+            desc_8km.required_total_cells(),
+            Some(CANOPY_SHADOW_8KM_CELL_CAPACITY)
+        );
 
         let mut pyramid = CanopyHeightShadowPyramid::new(CanopyShadowPyramidDesc::default());
         pyramid.fill_rect_mip0(0, 0, 64, 64, CanopyShadowCell::new(20.0, 2.0));

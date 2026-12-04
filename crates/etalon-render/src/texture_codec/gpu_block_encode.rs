@@ -518,15 +518,15 @@ fn encode_bc1_color() -> vec2<u32> {
     );
 
     let inset: vec3<f32> = diag * (1.0 / 16.0);
-    let isse: f32 = eval_bc1_color(
+    let inset_sse: f32 = eval_bc1_color(
         pack_rgb565(max_rgb - inset),
         pack_rgb565(min_rgb + inset),
         &cand_c0,
         &cand_c1,
         &cand_sel
     );
-    if (isse < best_sse) {
-        best_sse = isse;
+    if (inset_sse < best_sse) {
+        best_sse = inset_sse;
         best_c0 = cand_c0;
         best_c1 = cand_c1;
         best_sel = cand_sel;

@@ -699,7 +699,8 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
     for entry in blas_iter {
         let blas = &entry.blas;
         let blas_previously_built = is_blas_built(blas, state.as_actions);
-        let is_idle_compaction_state = matches!(*blas.compacted_state.lock(), BlasCompactState::Idle);
+        let is_idle_compaction_state =
+            matches!(*blas.compacted_state.lock(), BlasCompactState::Idle);
         let geometry_compatible = blas_geometries_match_creation_sizes(blas, &entry.geometries);
         let mode = resolve_acceleration_structure_build_mode(
             blas.update_mode,
@@ -1355,7 +1356,9 @@ mod tests {
     #[test]
     fn prefer_update_resolves_update_only_when_supported_and_built() {
         use hal::AccelerationStructureBuildMode as Mode;
-        use wgt::{AccelerationStructureFlags as Flags, AccelerationStructureUpdateMode as UpdateMode};
+        use wgt::{
+            AccelerationStructureFlags as Flags, AccelerationStructureUpdateMode as UpdateMode,
+        };
 
         assert_eq!(
             resolve_acceleration_structure_build_mode(

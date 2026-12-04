@@ -111,8 +111,14 @@ pub fn solve_motor_joint_xpbd(joint: &MotorJoint3D, bodies: &mut [RigidBody3D], 
                 let alpha_tilde = j.compliance.max(0.0) / (dt_safe * dt_safe);
 
                 // 1. Align hinge axes (remove 2 perpendicular rotational DOFs via world I^-1).
-                let axis_a = normalize3_or(bodies[a].pose.transform_vector(j.local_axis), [0.0, 1.0, 0.0]);
-                let axis_b = normalize3_or(bodies[b].pose.transform_vector(j.local_axis), [0.0, 1.0, 0.0]);
+                let axis_a = normalize3_or(
+                    bodies[a].pose.transform_vector(j.local_axis),
+                    [0.0, 1.0, 0.0],
+                );
+                let axis_b = normalize3_or(
+                    bodies[b].pose.transform_vector(j.local_axis),
+                    [0.0, 1.0, 0.0],
+                );
                 let align_err = cross3(axis_b, axis_a);
                 let err_len = len3(align_err);
                 if err_len > 1e-6 {
@@ -148,7 +154,10 @@ pub fn solve_motor_joint_xpbd(joint: &MotorJoint3D, bodies: &mut [RigidBody3D], 
                 }
 
                 // 2. Enforce angular limits [min_angle_rad, max_angle_rad].
-                let axis_a = normalize3_or(bodies[a].pose.transform_vector(j.local_axis), [0.0, 1.0, 0.0]);
+                let axis_a = normalize3_or(
+                    bodies[a].pose.transform_vector(j.local_axis),
+                    [0.0, 1.0, 0.0],
+                );
                 let rel_angle = angle_around_axis(&bodies[a].pose, &bodies[b].pose, axis_a);
                 let inv_ia = bodies[a].effective_inv_inertia_world();
                 let inv_ib = bodies[b].effective_inv_inertia_world();
@@ -209,9 +218,13 @@ pub fn solve_motor_joint_xpbd(joint: &MotorJoint3D, bodies: &mut [RigidBody3D], 
             if w_sum <= 0.0 {
                 return;
             }
-            let stiffness = (1.0 / (1.0 + j.compliance.max(0.0) / (dt * dt).max(1e-6))).clamp(0.0, 1.0);
+            let stiffness =
+                (1.0 / (1.0 + j.compliance.max(0.0) / (dt * dt).max(1e-6))).clamp(0.0, 1.0);
             let target_b = bodies[a].pose.motor_mul(&j.relative_motor).normalize();
-            let target_a = bodies[b].pose.motor_mul(&j.relative_motor.reverse()).normalize();
+            let target_a = bodies[b]
+                .pose
+                .motor_mul(&j.relative_motor.reverse())
+                .normalize();
 
             let frac_b = w_b / w_sum;
             let frac_a = w_a / w_sum;
@@ -269,8 +282,14 @@ pub fn solve_motor_joint_xpbd(joint: &MotorJoint3D, bodies: &mut [RigidBody3D], 
 
             let ra = sub3(pa, bodies[a].pose.translation());
             let rb = sub3(pb, bodies[b].pose.translation());
-            let va = add3(bodies[a].linear_velocity, cross3(bodies[a].angular_velocity, ra));
-            let vb = add3(bodies[b].linear_velocity, cross3(bodies[b].angular_velocity, rb));
+            let va = add3(
+                bodies[a].linear_velocity,
+                cross3(bodies[a].angular_velocity, ra),
+            );
+            let vb = add3(
+                bodies[b].linear_velocity,
+                cross3(bodies[b].angular_velocity, rb),
+            );
             let rv = sub3(vb, va);
             let v_rel = dot3(rv, dir);
 
@@ -468,10 +487,8 @@ mod tests {
 
     #[test]
     fn off_center_ball_joint_and_spring_suspension_induce_angular_torque() {
-        let anchor = RigidBody3D::new_static(
-            Motor::identity(),
-            ColliderShape3D::Sphere { radius: 0.2 },
-        );
+        let anchor =
+            RigidBody3D::new_static(Motor::identity(), ColliderShape3D::Sphere { radius: 0.2 });
         let beam = RigidBody3D::new_dynamic(
             motor_translate([0.0, -1.0, 0.0]),
             2.0,

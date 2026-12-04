@@ -1365,7 +1365,10 @@ mod tests {
         // Driver is Copy and zero-heap across frame ticks.
         let mut driver = AsyncPipelineWarmupDriver::new();
         let copy_snapshot = driver;
-        assert_eq!(copy_snapshot.state, AsyncPipelineWarmupState::ColdHullFallback);
+        assert_eq!(
+            copy_snapshot.state,
+            AsyncPipelineWarmupState::ColdHullFallback
+        );
 
         assert_eq!(
             driver.step_frame(true, false),

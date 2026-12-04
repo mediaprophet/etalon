@@ -4063,11 +4063,7 @@ mod tests {
 
     fn collect_decorated_results(
         words: &[u32],
-    ) -> (
-        BTreeSet<u32>,
-        Vec<(spirv::Op, u32)>,
-        Vec<(spirv::Op, u32)>,
-    ) {
+    ) -> (BTreeSet<u32>, Vec<(spirv::Op, u32)>, Vec<(spirv::Op, u32)>) {
         let mut no_contraction_ids = BTreeSet::new();
         let mut float_arith_ids = Vec::new();
         let mut int_arith_ids = Vec::new();
@@ -4094,7 +4090,9 @@ mod tests {
                         | spirv::Op::MatrixTimesScalar
                         | spirv::Op::VectorTimesMatrix
                         | spirv::Op::MatrixTimesVector
-                        | spirv::Op::MatrixTimesMatrix => float_arith_ids.push((op, words[cursor + 2])),
+                        | spirv::Op::MatrixTimesMatrix => {
+                            float_arith_ids.push((op, words[cursor + 2]))
+                        }
                         spirv::Op::IAdd | spirv::Op::ISub | spirv::Op::IMul => {
                             int_arith_ids.push((op, words[cursor + 2]));
                         }
@@ -4149,12 +4147,8 @@ fn main() {
         let (no_contraction_ids, float_arith_ids, int_arith_ids) =
             collect_decorated_results(&strict_words);
         assert!(
-            float_arith_ids
-                .iter()
-                .any(|(op, _)| *op == spirv::Op::FAdd)
-                && float_arith_ids
-                    .iter()
-                    .any(|(op, _)| *op == spirv::Op::FMul)
+            float_arith_ids.iter().any(|(op, _)| *op == spirv::Op::FAdd)
+                && float_arith_ids.iter().any(|(op, _)| *op == spirv::Op::FMul)
         );
         assert!(
             int_arith_ids.iter().any(|(op, _)| *op == spirv::Op::IAdd)

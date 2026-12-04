@@ -568,7 +568,10 @@ impl super::Adapter {
         };
         let has_s3tc_rgtc = s3tc_rgtc_exts.iter().all(|&ext| extensions.contains(ext));
         let has_bcn = has_s3tc_rgtc && extensions.contains(bptc_ext);
-        features.set(wgt::Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC, has_s3tc_rgtc);
+        features.set(
+            wgt::Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC,
+            has_s3tc_rgtc,
+        );
         features.set(wgt::Features::TEXTURE_COMPRESSION_BC, has_bcn);
         features.set(
             wgt::Features::TEXTURE_COMPRESSION_BC_SLICED_3D,
@@ -1352,10 +1355,9 @@ impl crate::Adapter for super::Adapter {
             | Tf::Bc4RSnorm
             | Tf::Bc5RgUnorm
             | Tf::Bc5RgSnorm => bcn_s3tc_rgtc_features,
-            Tf::Bc6hRgbFloat
-            | Tf::Bc6hRgbUfloat
-            | Tf::Bc7RgbaUnorm
-            | Tf::Bc7RgbaUnormSrgb => bcn_bptc_features,
+            Tf::Bc6hRgbFloat | Tf::Bc6hRgbUfloat | Tf::Bc7RgbaUnorm | Tf::Bc7RgbaUnormSrgb => {
+                bcn_bptc_features
+            }
             Tf::Etc2Rgb8Unorm
             | Tf::Etc2Rgb8UnormSrgb
             | Tf::Etc2Rgb8A1Unorm

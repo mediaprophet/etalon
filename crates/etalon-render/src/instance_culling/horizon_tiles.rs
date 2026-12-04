@@ -103,7 +103,10 @@ impl HorizonTileRecord64 {
         let max_crown = self.tile_origin_xz_and_scale[3].max(0.0);
         let min_y = self.elevation_bounds_and_lod[0];
         let max_y = self.elevation_bounds_and_lod[1] + max_crown;
-        ([min_x, min_y, min_z], [min_x + tile_size, max_y, min_z + tile_size])
+        (
+            [min_x, min_y, min_z],
+            [min_x + tile_size, max_y, min_z + tile_size],
+        )
     }
 }
 
@@ -193,13 +196,12 @@ pub fn evaluate_horizon_tile_prefix_count(
 pub fn bayer_prefix_rank_key(tile: &HorizonTileRecord64, xz: [f32; 2]) -> u64 {
     let origin_x = tile.tile_origin_xz_and_scale[0];
     let origin_z = tile.tile_origin_xz_and_scale[1];
-    let tile_size = if tile.tile_origin_xz_and_scale[2].is_finite()
-        && tile.tile_origin_xz_and_scale[2] > 0.0
-    {
-        tile.tile_origin_xz_and_scale[2]
-    } else {
-        HORIZON_TILE_DEFAULT_SIZE_M
-    };
+    let tile_size =
+        if tile.tile_origin_xz_and_scale[2].is_finite() && tile.tile_origin_xz_and_scale[2] > 0.0 {
+            tile.tile_origin_xz_and_scale[2]
+        } else {
+            HORIZON_TILE_DEFAULT_SIZE_M
+        };
     let u = ((xz[0] - origin_x) / tile_size).clamp(0.0, 0.999_999_9);
     let v = ((xz[1] - origin_z) / tile_size).clamp(0.0, 0.999_999_9);
 
@@ -324,8 +326,7 @@ pub fn select_visible_horizon_tiles_zero_heap(
 
         let (bounds_min, bounds_max) = tile.world_bounds();
         let dist_m = distance_to_aabb(camera_pos, bounds_min, bounds_max);
-        if !dist_m.is_finite() || (max_horizon_dist_m.is_finite() && dist_m >= max_horizon_dist_m)
-        {
+        if !dist_m.is_finite() || (max_horizon_dist_m.is_finite() && dist_m >= max_horizon_dist_m) {
             continue;
         }
 

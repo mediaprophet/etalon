@@ -152,7 +152,9 @@ impl SimdF32x4 {
     pub fn mul_add(self, b: Self, c: Self) -> Self {
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+            if std::arch::is_x86_feature_detected!("avx2")
+                && std::arch::is_x86_feature_detected!("fma")
+            {
                 return unsafe { x86::fma_mul_add4(self, b, c) };
             }
             return unsafe { x86::sse2_add4(x86::sse2_mul4(self, b), c) };
@@ -673,7 +675,8 @@ pub fn simd_quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 pub fn simd_mat4_transform_vec4(m: [[f32; 4]; 4], v: [f32; 4]) -> [f32; 4] {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+        {
             return unsafe { x86::fma_mat4_transform_vec4(m, v) };
         }
         return unsafe { x86::sse2_mat4_transform_vec4(m, v) };
@@ -697,7 +700,8 @@ pub fn simd_mat4_transform_vec4(m: [[f32; 4]; 4], v: [f32; 4]) -> [f32; 4] {
 pub fn simd_mat4_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+        {
             return unsafe { x86::avx2_fma_mat4_mul(a, b) };
         }
         return unsafe { x86::sse2_mat4_mul(a, b) };
@@ -724,7 +728,8 @@ pub fn simd_eval_4lane_horner(x: SimdF32x4, coeffs: &[f32]) -> SimdF32x4 {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+        {
             return unsafe { x86::fma_eval_4lane_horner(x, coeffs) };
         }
         return unsafe { x86::sse2_eval_4lane_horner(x, coeffs) };
@@ -756,7 +761,8 @@ pub fn simd_eval_horner_slice(xs: &[f32], coeffs: &[f32], out: &mut [f32]) {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+        {
             unsafe { x86::avx2_fma_eval_horner_slice(xs, coeffs, out, n) };
             return;
         }
@@ -843,12 +849,7 @@ pub fn invert_rigid_orthonormal(m: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
     let c2 = SimdF32x4([m[2][0], m[2][1], m[2][2], 0.0]);
     let t = SimdF32x4([m[3][0], m[3][1], m[3][2], 0.0]);
 
-    let inv_t = [
-        -simd_dot4(c0, t),
-        -simd_dot4(c1, t),
-        -simd_dot4(c2, t),
-        1.0,
-    ];
+    let inv_t = [-simd_dot4(c0, t), -simd_dot4(c1, t), -simd_dot4(c2, t), 1.0];
 
     [
         [m[0][0], m[1][0], m[2][0], 0.0],
@@ -1343,10 +1344,7 @@ mod x86 {
 
     #[inline]
     #[target_feature(enable = "avx2,fma")]
-    pub(super) unsafe fn avx2_fma_mat4_mul(
-        a: [[f32; 4]; 4],
-        b: [[f32; 4]; 4],
-    ) -> [[f32; 4]; 4] {
+    pub(super) unsafe fn avx2_fma_mat4_mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
         let a0_128 = _mm_loadu_ps(a[0].as_ptr());
         let a1_128 = _mm_loadu_ps(a[1].as_ptr());
         let a2_128 = _mm_loadu_ps(a[2].as_ptr());
@@ -1499,10 +1497,7 @@ mod x86 {
         let mut out = SimdU32x4::ZERO;
         let va = _mm_load_si128(a.0.as_ptr().cast::<__m128i>());
         let vb = _mm_load_si128(b.0.as_ptr().cast::<__m128i>());
-        _mm_store_si128(
-            out.0.as_mut_ptr().cast::<__m128i>(),
-            _mm_add_epi32(va, vb),
-        );
+        _mm_store_si128(out.0.as_mut_ptr().cast::<__m128i>(), _mm_add_epi32(va, vb));
         out
     }
 
@@ -1512,10 +1507,7 @@ mod x86 {
         let mut out = SimdU32x4::ZERO;
         let va = _mm_load_si128(a.0.as_ptr().cast::<__m128i>());
         let vb = _mm_load_si128(b.0.as_ptr().cast::<__m128i>());
-        _mm_store_si128(
-            out.0.as_mut_ptr().cast::<__m128i>(),
-            _mm_and_si128(va, vb),
-        );
+        _mm_store_si128(out.0.as_mut_ptr().cast::<__m128i>(), _mm_and_si128(va, vb));
         out
     }
 
@@ -1535,10 +1527,7 @@ mod x86 {
         let mut out = SimdU32x4::ZERO;
         let va = _mm_load_si128(a.0.as_ptr().cast::<__m128i>());
         let vb = _mm_load_si128(b.0.as_ptr().cast::<__m128i>());
-        _mm_store_si128(
-            out.0.as_mut_ptr().cast::<__m128i>(),
-            _mm_xor_si128(va, vb),
-        );
+        _mm_store_si128(out.0.as_mut_ptr().cast::<__m128i>(), _mm_xor_si128(va, vb));
         out
     }
 
@@ -1548,10 +1537,7 @@ mod x86 {
         let mut out = SimdU32x4::ZERO;
         let va = _mm_load_si128(a.0.as_ptr().cast::<__m128i>());
         let cnt = _mm_cvtsi32_si128(shift as i32);
-        _mm_store_si128(
-            out.0.as_mut_ptr().cast::<__m128i>(),
-            _mm_sll_epi32(va, cnt),
-        );
+        _mm_store_si128(out.0.as_mut_ptr().cast::<__m128i>(), _mm_sll_epi32(va, cnt));
         out
     }
 
@@ -1561,10 +1547,7 @@ mod x86 {
         let mut out = SimdU32x4::ZERO;
         let va = _mm_load_si128(a.0.as_ptr().cast::<__m128i>());
         let cnt = _mm_cvtsi32_si128(shift as i32);
-        _mm_store_si128(
-            out.0.as_mut_ptr().cast::<__m128i>(),
-            _mm_srl_epi32(va, cnt),
-        );
+        _mm_store_si128(out.0.as_mut_ptr().cast::<__m128i>(), _mm_srl_epi32(va, cnt));
         out
     }
 
@@ -1574,10 +1557,7 @@ mod x86 {
         let mut out = SimdU32x4::ZERO;
         let va = _mm_load_si128(a.0.as_ptr().cast::<__m128i>());
         let vb = _mm_load_si128(b.0.as_ptr().cast::<__m128i>());
-        _mm_store_si128(
-            out.0.as_mut_ptr().cast::<__m128i>(),
-            _mm_min_epu32(va, vb),
-        );
+        _mm_store_si128(out.0.as_mut_ptr().cast::<__m128i>(), _mm_min_epu32(va, vb));
         out
     }
 
@@ -1587,10 +1567,7 @@ mod x86 {
         let mut out = SimdU32x4::ZERO;
         let va = _mm_load_si128(a.0.as_ptr().cast::<__m128i>());
         let vb = _mm_load_si128(b.0.as_ptr().cast::<__m128i>());
-        _mm_store_si128(
-            out.0.as_mut_ptr().cast::<__m128i>(),
-            _mm_max_epu32(va, vb),
-        );
+        _mm_store_si128(out.0.as_mut_ptr().cast::<__m128i>(), _mm_max_epu32(va, vb));
         out
     }
 }
@@ -2222,9 +2199,15 @@ mod tests {
         let a = SimdU32x4::new(10, 200, 0xFFFF_FFF0, 42);
         let b = SimdU32x4::new(3, 150, 32, 99);
         assert_eq!(a.add(b).0, [13, 350, 16, 141]);
-        assert_eq!(a.bitand(b).0, [10 & 3, 200 & 150, 0xFFFF_FFF0 & 32, 42 & 99]);
+        assert_eq!(
+            a.bitand(b).0,
+            [10 & 3, 200 & 150, 0xFFFF_FFF0 & 32, 42 & 99]
+        );
         assert_eq!(a.bitor(b).0, [10 | 3, 200 | 150, 0xFFFF_FFF0 | 32, 42 | 99]);
-        assert_eq!(a.bitxor(b).0, [10 ^ 3, 200 ^ 150, 0xFFFF_FFF0 ^ 32, 42 ^ 99]);
+        assert_eq!(
+            a.bitxor(b).0,
+            [10 ^ 3, 200 ^ 150, 0xFFFF_FFF0 ^ 32, 42 ^ 99]
+        );
         assert_eq!(a.shl(4).0, [160, 3200, 0xFFFF_FF00, 672]);
         assert_eq!(a.shr(2).0, [2, 50, 0x3FFF_FFFC, 10]);
         assert_eq!(a.shl(32).0, [0; 4]);
@@ -2278,8 +2261,14 @@ mod tests {
 
     #[test]
     fn simd_cross3_matches_scalar_and_basis() {
-        assert_eq!(simd_cross3([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), [0.0, 0.0, 1.0]);
-        assert_eq!(simd_cross3([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]);
+        assert_eq!(
+            simd_cross3([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            [0.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            simd_cross3([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+            [0.0, 0.0, -1.0]
+        );
 
         let a = [1.5, -2.25, 3.75];
         let b = [-0.5, 4.125, -1.25];

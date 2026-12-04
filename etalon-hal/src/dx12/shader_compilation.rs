@@ -106,7 +106,15 @@ impl CompilerContainer {
         stage_bit: wgt::ShaderStages,
         full_stage: &str,
     ) -> Result<super::CompiledShader, crate::PipelineError> {
-        self.compile_with_strict_math(device, source, source_name, raw_ep, stage_bit, full_stage, false)
+        self.compile_with_strict_math(
+            device,
+            source,
+            source_name,
+            raw_ep,
+            stage_bit,
+            full_stage,
+            false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

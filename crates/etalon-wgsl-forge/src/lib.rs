@@ -52,20 +52,20 @@ pub use ir::{
     TensorViewDesc,
 };
 pub use ir_builtins::BuiltinKernel;
+#[cfg(feature = "naga-validate")]
+pub use layout_verifier::verify_wgsl_struct_layout;
+pub use layout_verifier::{LayoutMismatchError, VerifiedFieldLayout, VerifiedStructLayout};
 pub use routing::{
     emit_routed_shader, CudaRouteSupport, CudaUnavailableReason, RouteCapabilities,
     RoutePreference, RouteReason, RoutedShader,
 };
 pub use schedule::{AdapterConstraints, Schedule, ScheduleSpace, TileConfig, WorkgroupSize};
-pub use layout_verifier::{LayoutMismatchError, VerifiedFieldLayout, VerifiedStructLayout};
-#[cfg(feature = "naga-validate")]
-pub use layout_verifier::verify_wgsl_struct_layout;
-pub use wesl_linker::{LinkedWeslShader, WeslError, WeslModuleRegistry, WeslPackage};
 #[cfg(feature = "naga-validate")]
 pub use wesl_linker::{
     validate_linked_multi_backend, GlslEntryPointOutput, MultiBackendValidationConfig,
     MultiBackendValidationReport,
 };
+pub use wesl_linker::{LinkedWeslShader, WeslError, WeslModuleRegistry, WeslPackage};
 
 pub const FORGE_SCHEMA_VERSION: &str = "0.0.1-etalon";
 pub const FORGE_SCHEMA_VERSION_NUM: u32 = 1;

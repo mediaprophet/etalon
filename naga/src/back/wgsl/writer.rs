@@ -2245,7 +2245,8 @@ fn main(@builtin(subgroup_invocation_id) lane: u32) {
         )
         .validate(&module)
         .unwrap();
-        let written = crate::back::wgsl::write_string(&module, &info, WriterFlags::empty()).unwrap();
+        let written =
+            crate::back::wgsl::write_string(&module, &info, WriterFlags::empty()).unwrap();
         assert!(
             written.starts_with("enable subgroups;\n"),
             "expected `enable subgroups;` in output:\n{written}"

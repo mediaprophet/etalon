@@ -710,9 +710,8 @@ impl RigidBody3D {
         while i < 3 {
             let mut j = 0usize;
             while j < 3 {
-                out[i][j] = r[i][0] * d[0] * r[j][0]
-                    + r[i][1] * d[1] * r[j][1]
-                    + r[i][2] * d[2] * r[j][2];
+                out[i][j] =
+                    r[i][0] * d[0] * r[j][0] + r[i][1] * d[1] * r[j][1] + r[i][2] * d[2] * r[j][2];
                 j += 1;
             }
             i += 1;
@@ -1001,7 +1000,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                 continue;
             }
             let inv_w = 1.0 / sum_jn;
-            centroid = [centroid[0] * inv_w, centroid[1] * inv_w, centroid[2] * inv_w];
+            centroid = [
+                centroid[0] * inv_w,
+                centroid[1] * inv_w,
+                centroid[2] * inv_w,
+            ];
             let mut patch_r = 0.0f32;
             pi = 0;
             while pi < pt_len {
@@ -1085,7 +1088,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
             let b = &mut bodies[bi];
             if b.body_type == RigidBodyType3D::Dynamic && !b.is_sleeping {
                 let im = b.inv_mass;
-                let g_eff = if s == 0 { body_eff_gravity[bi] } else { gravity };
+                let g_eff = if s == 0 {
+                    body_eff_gravity[bi]
+                } else {
+                    gravity
+                };
                 b.linear_velocity[0] += (g_eff[0] + b.external_force[0] * im) * sub_dt;
                 b.linear_velocity[1] += (g_eff[1] + b.external_force[1] * im) * sub_dt;
                 b.linear_velocity[2] += (g_eff[2] + b.external_force[2] * im) * sub_dt;
@@ -1228,7 +1235,8 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                                     let d2_a = len_sq3(sub3(old_wa, c.point_a));
                                     let d2_w = len_sq3(sub3(op.world_point, wp));
                                     let d2 = d2_a.min(d2_w);
-                                    let feat_hit = c.feature_id != 0 && op.feature_id == c.feature_id;
+                                    let feat_hit =
+                                        c.feature_id != 0 && op.feature_id == c.feature_id;
                                     if d2 <= best_d2
                                         || (feat_hit && d2 <= PERSISTENT_CONTACT_THRESHOLD_SQ * 4.0)
                                     {
@@ -1304,13 +1312,15 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
         let solve_count = active_m.min(MAX_TRACKED_MANIFOLDS);
         let mut coloring = ConstraintColoring::<MAX_TRACKED_MANIFOLDS, MAX_WORLD_BODIES, 32>::new();
         if config.enable_graph_coloring && solve_count > 0 {
-            last_color_count = coloring.color_manifolds_dynamic(&manifolds[..solve_count], &bodies[..n_bodies]);
+            last_color_count =
+                coloring.color_manifolds_dynamic(&manifolds[..solve_count], &bodies[..n_bodies]);
         } else {
             last_color_count = usize::from(solve_count > 0);
         }
         if s + 1 == steps {
             let mut islands = SimIslandBuilder::<MAX_WORLD_BODIES>::new();
-            last_island_count = islands.build_from_contacts(&bodies[..n_bodies], &manifolds[..solve_count], joints);
+            last_island_count =
+                islands.build_from_contacts(&bodies[..n_bodies], &manifolds[..solve_count], joints);
         }
 
         // 2b-i. Warm-start persisted impulses (with delta-time ratio & Coulomb clamping) + cache restitution bias.
@@ -1406,7 +1416,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
 
             if config.enable_twist_friction && sum_jn > 1e-8 {
                 let inv_jn = 1.0 / sum_jn;
-                centroid = [centroid[0] * inv_jn, centroid[1] * inv_jn, centroid[2] * inv_jn];
+                centroid = [
+                    centroid[0] * inv_jn,
+                    centroid[1] * inv_jn,
+                    centroid[2] * inv_jn,
+                ];
                 let ra_c = sub3(centroid, com_a);
                 let rb_c = sub3(centroid, com_b);
 
@@ -1426,7 +1440,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                     t1[2] * ct0 + t2[2] * ct1,
                 ];
                 if dot3(warm_ct, warm_ct) > 1e-14 {
-                    bodies[a].apply_impulse_at_rel_pos([-warm_ct[0], -warm_ct[1], -warm_ct[2]], ra_c, false);
+                    bodies[a].apply_impulse_at_rel_pos(
+                        [-warm_ct[0], -warm_ct[1], -warm_ct[2]],
+                        ra_c,
+                        false,
+                    );
                     bodies[b].apply_impulse_at_rel_pos(warm_ct, rb_c, false);
                 }
 
@@ -1460,7 +1478,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
             let batch_total = if use_colors { coloring.color_count } else { 1 };
             let mut b_step = 0usize;
             while b_step < batch_total {
-                let color_idx = if forward { b_step } else { batch_total - 1 - b_step };
+                let color_idx = if forward {
+                    b_step
+                } else {
+                    batch_total - 1 - b_step
+                };
                 b_step += 1;
                 let items_len = if use_colors {
                     coloring.batch(color_idx).len()
@@ -1470,7 +1492,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                 let mut item_i = 0usize;
                 while item_i < items_len {
                     let mi = if use_colors {
-                        let slot_i = if forward { item_i } else { items_len - 1 - item_i };
+                        let slot_i = if forward {
+                            item_i
+                        } else {
+                            items_len - 1 - item_i
+                        };
                         coloring.batch(color_idx)[slot_i] as usize
                     } else if forward {
                         item_i
@@ -1512,7 +1538,8 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                         let rb = sub3(wp, com_b);
 
                         // Normal constraint impulse.
-                        let w_n = generalized_inv_mass_pair(inv_ma, inv_ia, ra, inv_mb, inv_ib, rb, n);
+                        let w_n =
+                            generalized_inv_mass_pair(inv_ma, inv_ia, ra, inv_mb, inv_ib, rb, n);
                         if w_n > 1e-10 {
                             let rv = relative_velocity_at(&bodies[a], ra, &bodies[b], rb);
                             let vn = dot3(rv, n);
@@ -1536,8 +1563,12 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                             let rv_t = relative_velocity_at(&bodies[a], ra, &bodies[b], rb);
                             let vt1 = dot3(rv_t, t1);
                             let vt2 = dot3(rv_t, t2);
-                            let w_t1 = generalized_inv_mass_pair(inv_ma, inv_ia, ra, inv_mb, inv_ib, rb, t1);
-                            let w_t2 = generalized_inv_mass_pair(inv_ma, inv_ia, ra, inv_mb, inv_ib, rb, t2);
+                            let w_t1 = generalized_inv_mass_pair(
+                                inv_ma, inv_ia, ra, inv_mb, inv_ib, rb, t1,
+                            );
+                            let w_t2 = generalized_inv_mass_pair(
+                                inv_ma, inv_ia, ra, inv_mb, inv_ib, rb, t2,
+                            );
                             let d_jt1 = if w_t1 > 1e-10 { -vt1 / w_t1 } else { 0.0 };
                             let d_jt2 = if w_t2 > 1e-10 { -vt2 / w_t2 } else { 0.0 };
                             let old_t = pt.tangent_impulse;
@@ -1582,7 +1613,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                         }
                         if sum_jn > 1e-8 {
                             let inv_jn = 1.0 / sum_jn;
-                            centroid = [centroid[0] * inv_jn, centroid[1] * inv_jn, centroid[2] * inv_jn];
+                            centroid = [
+                                centroid[0] * inv_jn,
+                                centroid[1] * inv_jn,
+                                centroid[2] * inv_jn,
+                            ];
                             let ra_c = sub3(centroid, com_a);
                             let rb_c = sub3(centroid, com_b);
 
@@ -1633,10 +1668,14 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                                 pi += 1;
                             }
                             if sum_d_jn > 1e-8 {
-                                let w_twist = dot3(n, mat3_vec(inv_ia, n)) + dot3(n, mat3_vec(inv_ib, n));
+                                let w_twist =
+                                    dot3(n, mat3_vec(inv_ia, n)) + dot3(n, mat3_vec(inv_ib, n));
                                 if w_twist > 1e-10 {
                                     let rel_wn = dot3(
-                                        sub3(bodies[b].angular_velocity, bodies[a].angular_velocity),
+                                        sub3(
+                                            bodies[b].angular_velocity,
+                                            bodies[a].angular_velocity,
+                                        ),
                                         n,
                                     );
                                     let d_twist = -rel_wn / w_twist;
@@ -1646,11 +1685,10 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
                                     let apply_tw = new_tw - old_tw;
                                     m.twist_impulse = new_tw;
                                     if apply_tw.abs() > 1e-12 {
-                                        let tau_tw = [n[0] * apply_tw, n[1] * apply_tw, n[2] * apply_tw];
+                                        let tau_tw =
+                                            [n[0] * apply_tw, n[1] * apply_tw, n[2] * apply_tw];
                                         bodies[a].apply_angular_impulse_world([
-                                            -tau_tw[0],
-                                            -tau_tw[1],
-                                            -tau_tw[2],
+                                            -tau_tw[0], -tau_tw[1], -tau_tw[2],
                                         ]);
                                         bodies[b].apply_angular_impulse_world(tau_tw);
                                     }
@@ -1711,7 +1749,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
 
                     let corr = ((live_pen - PEN_SLOP) * 0.75).min(0.20);
                     let delta_lambda = corr / w_eff;
-                    let dp = [n[0] * delta_lambda, n[1] * delta_lambda, n[2] * delta_lambda];
+                    let dp = [
+                        n[0] * delta_lambda,
+                        n[1] * delta_lambda,
+                        n[2] * delta_lambda,
+                    ];
                     if w_a > 0.0 {
                         bodies[a].apply_positional_impulse([-dp[0], -dp[1], -dp[2]], ra);
                     }
@@ -2170,10 +2212,7 @@ mod tests {
                 "box {i} sank or bounced: y={}, expected {expected_y}",
                 p[1]
             );
-            assert!(
-                up[1] > 0.98,
-                "box {i} toppled: local up in world = {up:?}"
-            );
+            assert!(up[1] > 0.98, "box {i} toppled: local up in world = {up:?}");
         }
     }
 
@@ -2225,8 +2264,14 @@ mod tests {
             let mut seen_bodies = [false; 16];
             for &ci in batch {
                 let (a, b) = all_edges[ci as usize];
-                assert!(!seen_bodies[a as usize], "conflict on body {a} in color {c}");
-                assert!(!seen_bodies[b as usize], "conflict on body {b} in color {c}");
+                assert!(
+                    !seen_bodies[a as usize],
+                    "conflict on body {a} in color {c}"
+                );
+                assert!(
+                    !seen_bodies[b as usize],
+                    "conflict on body {b} in color {c}"
+                );
                 seen_bodies[a as usize] = true;
                 seen_bodies[b as usize] = true;
             }
@@ -2358,7 +2403,10 @@ mod tests {
                 max_abs_twist = max_abs_twist.max(manifolds[0].twist_impulse.abs());
             }
         }
-        assert!(max_abs_twist > 0.0, "expected active manifold twist impulse");
+        assert!(
+            max_abs_twist > 0.0,
+            "expected active manifold twist impulse"
+        );
         assert!(
             bodies[1].angular_velocity[1].abs() < 3.5,
             "twist friction should damp Y spin from 6.0 rad/s, got {}",

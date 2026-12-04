@@ -1086,8 +1086,10 @@ impl super::Device {
         };
 
         let selected_heap = if location == MemoryLocation::GpuToCpu {
-            let ranked_bits =
-                rank_gpu_to_cpu_memory_types(memory_properties.types(), requirements.memory_type_bits);
+            let ranked_bits = rank_gpu_to_cpu_memory_types(
+                memory_properties.types(),
+                requirements.memory_type_bits,
+            );
             memory_properties
                 .types()
                 .iter()
@@ -3443,7 +3445,9 @@ struct ImageWithoutMemory {
 
 #[cfg(test)]
 mod tests {
-    use super::{rank_gpu_to_cpu_memory_types, resolve_gpu_to_cpu_memory_allocation, MemoryProperties};
+    use super::{
+        rank_gpu_to_cpu_memory_types, resolve_gpu_to_cpu_memory_allocation, MemoryProperties,
+    };
     use ash::vk;
     use gpu_allocator::MemoryLocation;
 
@@ -3549,7 +3553,11 @@ mod tests {
             1 << 3
         );
         assert_eq!(
-            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b1_1111), 100),
+            props.memory_types_within_budget(
+                MemoryLocation::GpuToCpu,
+                &requirements(0b1_1111),
+                100
+            ),
             1 << 3
         );
 
@@ -3559,14 +3567,22 @@ mod tests {
             1 << 2
         );
         assert_eq!(
-            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b1_0111), 100),
+            props.memory_types_within_budget(
+                MemoryLocation::GpuToCpu,
+                &requirements(0b1_0111),
+                100
+            ),
             1 << 2
         );
 
         // Also falls back to Tier 2 when Tier 1 heap exceeds budget.
         props.heap_usage[1] = 4096;
         assert_eq!(
-            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b1_1111), 100),
+            props.memory_types_within_budget(
+                MemoryLocation::GpuToCpu,
+                &requirements(0b1_1111),
+                100
+            ),
             1 << 2
         );
 
@@ -3583,10 +3599,7 @@ mod tests {
         );
 
         // DEVICE_LOCAL-only memory is never eligible for GpuToCpu.
-        assert_eq!(
-            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0000),
-            0
-        );
+        assert_eq!(rank_gpu_to_cpu_memory_types(props.types(), 0b1_0000), 0);
 
         let mut req_coherent = requirements(0b0_1111);
         assert_eq!(

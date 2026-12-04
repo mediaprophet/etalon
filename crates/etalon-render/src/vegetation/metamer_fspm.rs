@@ -414,7 +414,10 @@ impl core::fmt::Display for CanopyBuilderError {
                 write!(f, "caller buffer too small: need {need}, have {have}")
             }
             Self::BudgetExceeded { requested, max } => {
-                write!(f, "requested metamers {requested} exceed authoring cap {max}")
+                write!(
+                    f,
+                    "requested metamers {requested} exceed authoring cap {max}"
+                )
             }
         }
     }
@@ -650,13 +653,17 @@ impl MetamerCanopyBuilder {
                         + ((k as f32) + 1.0) * config.phyllotactic_divergence_rad
                         + (hash_unit_f32(config.seed, child_idx as u64, 2) - 0.5) * 0.14,
                 );
-                let is_apical = is_internode && k == 0 && (parent.branch_order == 0 || n_internodes >= 2);
+                let is_apical =
+                    is_internode && k == 0 && (parent.branch_order == 0 || n_internodes >= 2);
 
                 let (child_order, child_pitch, child_dir, child_len) = if is_internode {
                     let next_order = if is_apical {
                         parent.branch_order
                     } else {
-                        parent.branch_order.saturating_add(1).min(config.max_branch_order)
+                        parent
+                            .branch_order
+                            .saturating_add(1)
+                            .min(config.max_branch_order)
                     };
                     let pitch = if is_apical {
                         0.08 + hash_unit_f32(config.seed, child_idx as u64, 3) * 0.12
@@ -667,9 +674,15 @@ impl MetamerCanopyBuilder {
                     let (sp, cp) = pitch.sin_cos();
                     let (sa, ca) = phi.sin_cos();
                     let raw_dir = [
-                        parent.axis[0] * cp + sp * (t1[0] * ca + t2[0] * sa) + up[0] * (config.crown_spread_bias * 0.18),
-                        parent.axis[1] * cp + sp * (t1[1] * ca + t2[1] * sa) + up[1] * (config.crown_spread_bias * 0.18),
-                        parent.axis[2] * cp + sp * (t1[2] * ca + t2[2] * sa) + up[2] * (config.crown_spread_bias * 0.18),
+                        parent.axis[0] * cp
+                            + sp * (t1[0] * ca + t2[0] * sa)
+                            + up[0] * (config.crown_spread_bias * 0.18),
+                        parent.axis[1] * cp
+                            + sp * (t1[1] * ca + t2[1] * sa)
+                            + up[1] * (config.crown_spread_bias * 0.18),
+                        parent.axis[2] * cp
+                            + sp * (t1[2] * ca + t2[2] * sa)
+                            + up[2] * (config.crown_spread_bias * 0.18),
                     ];
                     let taper = config
                         .length_taper_ratio
@@ -696,8 +709,8 @@ impl MetamerCanopyBuilder {
                 let base = if is_apical || is_internode {
                     parent.tip_position_m
                 } else {
-                    let frac = 0.55
-                        + 0.45 * ((k - n_internodes + 1) as f32 / (n_leaves as f32).max(1.0));
+                    let frac =
+                        0.55 + 0.45 * ((k - n_internodes + 1) as f32 / (n_leaves as f32).max(1.0));
                     [
                         parent.base_position_m[0]
                             + (parent.tip_position_m[0] - parent.base_position_m[0]) * frac,
@@ -1095,7 +1108,11 @@ mod tests {
         let receipt = MetamerCanopyBuilder::grow_canopy_into_slice(&config, &mut nodes)
             .expect("4096-metamer canopy must succeed");
         assert_eq!(receipt.node_count, 4_096);
-        assert!(receipt.leaf_count >= 2_000, "leaf_count={}", receipt.leaf_count);
+        assert!(
+            receipt.leaf_count >= 2_000,
+            "leaf_count={}",
+            receipt.leaf_count
+        );
         assert!(receipt.internode_count >= 100);
         assert!(receipt.max_branch_order >= 3);
         assert!(
@@ -1158,11 +1175,18 @@ mod tests {
         let receipt = MetamerCanopyBuilder::grow_canopy_into_slice(&config, &mut nodes)
             .expect("32768-metamer mature canopy must succeed");
         assert_eq!(receipt.node_count, 32_768);
-        assert!(receipt.leaf_count >= 16_000, "leaf_count={}", receipt.leaf_count);
+        assert!(
+            receipt.leaf_count >= 16_000,
+            "leaf_count={}",
+            receipt.leaf_count
+        );
         assert!(receipt.max_pipe_conservation_rel_err < 1e-4);
         assert!(receipt.trunk_base_diameter_m > config.terminal_leaf_diameter_m * 10.0);
         let span_z = receipt.canopy_max_m[2] - receipt.canopy_min_m[2];
-        assert!(span_z > 2.0, "mature canopy vertical span {span_z}m too small");
+        assert!(
+            span_z > 2.0,
+            "mature canopy vertical span {span_z}m too small"
+        );
 
         // Verify caller-slice error guards.
         let mut too_small = [MetamerNode::default(); 8];

@@ -20,10 +20,16 @@ impl core::fmt::Display for BlockEncodeError {
             Self::ZeroDimensions => write!(f, "texture encode: zero dimensions"),
             Self::DimensionOverflow => write!(f, "texture encode: dimension overflow"),
             Self::InputBufferTooSmall { expected, actual } => {
-                write!(f, "texture encode: input buffer too small ({actual} < {expected})")
+                write!(
+                    f,
+                    "texture encode: input buffer too small ({actual} < {expected})"
+                )
             }
             Self::OutputBufferTooSmall { expected, actual } => {
-                write!(f, "texture encode: output buffer too small ({actual} < {expected})")
+                write!(
+                    f,
+                    "texture encode: output buffer too small ({actual} < {expected})"
+                )
             }
         }
     }
@@ -72,8 +78,8 @@ fn validate_image_buffers(
             actual: input_len,
         });
     }
-    let expected_out = compressed_16b_byte_len(width, height)
-        .ok_or(BlockEncodeError::DimensionOverflow)?;
+    let expected_out =
+        compressed_16b_byte_len(width, height).ok_or(BlockEncodeError::DimensionOverflow)?;
     if out_len < expected_out {
         return Err(BlockEncodeError::OutputBufferTooSmall {
             expected: expected_out,
@@ -86,20 +92,60 @@ fn validate_image_buffers(
 #[inline]
 fn load_rows_u8(texels: &[u8; 16]) -> [SimdF32x4; 4] {
     [
-        SimdF32x4::new(texels[0] as f32, texels[1] as f32, texels[2] as f32, texels[3] as f32),
-        SimdF32x4::new(texels[4] as f32, texels[5] as f32, texels[6] as f32, texels[7] as f32),
-        SimdF32x4::new(texels[8] as f32, texels[9] as f32, texels[10] as f32, texels[11] as f32),
-        SimdF32x4::new(texels[12] as f32, texels[13] as f32, texels[14] as f32, texels[15] as f32),
+        SimdF32x4::new(
+            texels[0] as f32,
+            texels[1] as f32,
+            texels[2] as f32,
+            texels[3] as f32,
+        ),
+        SimdF32x4::new(
+            texels[4] as f32,
+            texels[5] as f32,
+            texels[6] as f32,
+            texels[7] as f32,
+        ),
+        SimdF32x4::new(
+            texels[8] as f32,
+            texels[9] as f32,
+            texels[10] as f32,
+            texels[11] as f32,
+        ),
+        SimdF32x4::new(
+            texels[12] as f32,
+            texels[13] as f32,
+            texels[14] as f32,
+            texels[15] as f32,
+        ),
     ]
 }
 
 #[inline]
 fn load_rows_u16(texels: &[u16; 16]) -> [SimdF32x4; 4] {
     [
-        SimdF32x4::new(texels[0] as f32, texels[1] as f32, texels[2] as f32, texels[3] as f32),
-        SimdF32x4::new(texels[4] as f32, texels[5] as f32, texels[6] as f32, texels[7] as f32),
-        SimdF32x4::new(texels[8] as f32, texels[9] as f32, texels[10] as f32, texels[11] as f32),
-        SimdF32x4::new(texels[12] as f32, texels[13] as f32, texels[14] as f32, texels[15] as f32),
+        SimdF32x4::new(
+            texels[0] as f32,
+            texels[1] as f32,
+            texels[2] as f32,
+            texels[3] as f32,
+        ),
+        SimdF32x4::new(
+            texels[4] as f32,
+            texels[5] as f32,
+            texels[6] as f32,
+            texels[7] as f32,
+        ),
+        SimdF32x4::new(
+            texels[8] as f32,
+            texels[9] as f32,
+            texels[10] as f32,
+            texels[11] as f32,
+        ),
+        SimdF32x4::new(
+            texels[12] as f32,
+            texels[13] as f32,
+            texels[14] as f32,
+            texels[15] as f32,
+        ),
     ]
 }
 
@@ -158,16 +204,8 @@ fn pack_48bit_le_3bit(indices: &[u8; 16]) -> [u8; 6] {
         lo.0[k] = (indices[k * 2] as u32 & 7) | ((indices[k * 2 + 1] as u32 & 7) << 3);
         hi.0[k] = (indices[8 + k * 2] as u32 & 7) | ((indices[8 + k * 2 + 1] as u32 & 7) << 3);
     }
-    let lo24 = lo
-        .0[0]
-        | lo.shl(6).0[1]
-        | lo.shl(12).0[2]
-        | lo.shl(18).0[3];
-    let hi24 = hi
-        .0[0]
-        | hi.shl(6).0[1]
-        | hi.shl(12).0[2]
-        | hi.shl(18).0[3];
+    let lo24 = lo.0[0] | lo.shl(6).0[1] | lo.shl(12).0[2] | lo.shl(18).0[3];
+    let hi24 = hi.0[0] | hi.shl(6).0[1] | hi.shl(12).0[2] | hi.shl(18).0[3];
     [
         (lo24 & 0xFF) as u8,
         ((lo24 >> 8) & 0xFF) as u8,
@@ -533,15 +571,15 @@ fn encode_bc3_color_block(rgba: &[[u8; 4]; 16]) -> [u8; 8] {
     let inset_r = (max_r - min_r) * (1.0 / 16.0);
     let inset_g = (max_g - min_g) * (1.0 / 16.0);
     let inset_b = (max_b - min_b) * (1.0 / 16.0);
-    let (ic0, ic1, isse, iidx) = eval_bc3_color_simd(
+    let (ic0, ic1, inset_sse, iidx) = eval_bc3_color_simd(
         &r_rows,
         &g_rows,
         &b_rows,
         pack_rgb565([max_r - inset_r, max_g - inset_g, max_b - inset_b]),
         pack_rgb565([min_r + inset_r, min_g + inset_g, min_b + inset_b]),
     );
-    if isse < best_sse {
-        best_sse = isse;
+    if inset_sse < best_sse {
+        best_sse = inset_sse;
         best_c0 = ic0;
         best_c1 = ic1;
         best_idx = iidx;
@@ -549,9 +587,12 @@ fn encode_bc3_color_block(rgba: &[[u8; 4]; 16]) -> [u8; 8] {
 
     // Principal-axis power iteration over centered 3x3 covariance.
     const INV_16: f32 = 1.0 / 16.0;
-    let mean_r = (r_rows[0].hadd() + r_rows[1].hadd() + r_rows[2].hadd() + r_rows[3].hadd()) * INV_16;
-    let mean_g = (g_rows[0].hadd() + g_rows[1].hadd() + g_rows[2].hadd() + g_rows[3].hadd()) * INV_16;
-    let mean_b = (b_rows[0].hadd() + b_rows[1].hadd() + b_rows[2].hadd() + b_rows[3].hadd()) * INV_16;
+    let mean_r =
+        (r_rows[0].hadd() + r_rows[1].hadd() + r_rows[2].hadd() + r_rows[3].hadd()) * INV_16;
+    let mean_g =
+        (g_rows[0].hadd() + g_rows[1].hadd() + g_rows[2].hadd() + g_rows[3].hadd()) * INV_16;
+    let mean_b =
+        (b_rows[0].hadd() + b_rows[1].hadd() + b_rows[2].hadd() + b_rows[3].hadd()) * INV_16;
     let mr = SimdF32x4::splat(mean_r);
     let mg = SimdF32x4::splat(mean_g);
     let mb = SimdF32x4::splat(mean_b);
@@ -614,8 +655,13 @@ fn encode_bc3_color_block(rgba: &[[u8; 4]; 16]) -> [u8; 8] {
         (mean_g + t_min * ay).clamp(0.0, 255.0),
         (mean_b + t_min * az).clamp(0.0, 255.0),
     ];
-    let (pc0, pc1, psse, pidx) =
-        eval_bc3_color_simd(&r_rows, &g_rows, &b_rows, pack_rgb565(pa0), pack_rgb565(pa1));
+    let (pc0, pc1, psse, pidx) = eval_bc3_color_simd(
+        &r_rows,
+        &g_rows,
+        &b_rows,
+        pack_rgb565(pa0),
+        pack_rgb565(pa1),
+    );
     if psse < best_sse {
         best_sse = psse;
         best_c0 = pc0;
@@ -668,8 +714,13 @@ fn encode_bc3_color_block(rgba: &[[u8; 4]; 16]) -> [u8; 8] {
             ((saa * sbg - sab * sag) * inv_det).clamp(0.0, 255.0),
             ((saa * sbb_b - sab * sab_b) * inv_det).clamp(0.0, 255.0),
         ];
-        let (lc0, lc1, lsse, lidx) =
-            eval_bc3_color_simd(&r_rows, &g_rows, &b_rows, pack_rgb565(ne0), pack_rgb565(ne1));
+        let (lc0, lc1, lsse, lidx) = eval_bc3_color_simd(
+            &r_rows,
+            &g_rows,
+            &b_rows,
+            pack_rgb565(ne0),
+            pack_rgb565(ne1),
+        );
         if lsse < best_sse {
             best_sse = lsse;
             best_c0 = lc0;
@@ -732,12 +783,8 @@ pub fn encode_bc3_image_into(
                 for px in 0..4 {
                     let x = (bx * 4 + px).min(width - 1) as usize;
                     let src = (y * width as usize + x) * 4;
-                    tile[py as usize * 4 + px as usize] = [
-                        rgba8[src],
-                        rgba8[src + 1],
-                        rgba8[src + 2],
-                        rgba8[src + 3],
-                    ];
+                    tile[py as usize * 4 + px as usize] =
+                        [rgba8[src], rgba8[src + 1], rgba8[src + 2], rgba8[src + 3]];
                 }
             }
             let block = encode_bc3_block(&tile);
@@ -780,13 +827,7 @@ pub fn encode_eac_r11_channel_block(texels_11bit: &[u16; 16]) -> [u8; 8] {
                 if m as i32 == residual {
                     let packed = pack_48bit_be_3bit_col_major(&[idx as u8; 16]);
                     return [
-                        base,
-                        tbl as u8,
-                        packed[0],
-                        packed[1],
-                        packed[2],
-                        packed[3],
-                        packed[4],
+                        base, tbl as u8, packed[0], packed[1], packed[2], packed[3], packed[4],
                         packed[5],
                     ];
                 }
@@ -829,9 +870,9 @@ pub fn encode_eac_r11_channel_block(texels_11bit: &[u16; 16]) -> [u8; 8] {
         }
         for &mult in &mults[..mult_count] {
             let step = if mult == 0 { 1 } else { mult as i32 * 8 };
-            let b_mid = (((lo + hi) as f32 * 0.5 - 4.0 - (m_min + m_max) as f32 * 0.5 * step as f32)
-                / 8.0)
-                .round() as i32;
+            let b_mid =
+                (((lo + hi) as f32 * 0.5 - 4.0 - (m_min + m_max) as f32 * 0.5 * step as f32) / 8.0)
+                    .round() as i32;
             eval_cand(&mut best, b_mid, mult, tbl);
             if lo == 0 {
                 let b_lo = ((-4.0 - (m_min * step) as f32) / 8.0).round() as i32;
@@ -1106,7 +1147,11 @@ fn encode_etc2_rgb_block(rgba: &[[u8; 4]; 16]) -> [u8; 8] {
         for i in 0..16 {
             let x = i / 4;
             let y = i % 4;
-            let s = if flip { usize::from(y >= 2) } else { usize::from(x >= 2) };
+            let s = if flip {
+                usize::from(y >= 2)
+            } else {
+                usize::from(x >= 2)
+            };
             let slot = sub_len[s];
             sub_col_idx[s][slot] = i;
             let px = rgba[y * 4 + x];
@@ -1249,12 +1294,8 @@ pub fn encode_etc2_rgba8_image_into(
                 for px in 0..4 {
                     let x = (bx * 4 + px).min(width - 1) as usize;
                     let src = (y * width as usize + x) * 4;
-                    tile[py as usize * 4 + px as usize] = [
-                        rgba8[src],
-                        rgba8[src + 1],
-                        rgba8[src + 2],
-                        rgba8[src + 3],
-                    ];
+                    tile[py as usize * 4 + px as usize] =
+                        [rgba8[src], rgba8[src + 1], rgba8[src + 2], rgba8[src + 3]];
                 }
             }
             let block = encode_etc2_rgba8_block(&tile);
@@ -1365,7 +1406,10 @@ mod tests {
         let mut decoded = vec![0u8; rg8.len()];
         decode_bc5_image_into(&encoded, w, h, &mut decoded).unwrap();
         let psnr = psnr_u8_channels(&rg8, &decoded, 2, 2);
-        assert!(psnr >= 42.0, "BC5 depth+coverage PSNR {psnr:.2} dB < 42.0 dB");
+        assert!(
+            psnr >= 42.0,
+            "BC5 depth+coverage PSNR {psnr:.2} dB < 42.0 dB"
+        );
 
         // Octahedral normal smooth field roundtrip
         let mut oct_rg = vec![0u8; (w * h * 2) as usize];
@@ -1381,7 +1425,10 @@ mod tests {
         encode_bc5_image_into(&oct_rg, w, h, &mut encoded).unwrap();
         decode_bc5_image_into(&encoded, w, h, &mut decoded).unwrap();
         let oct_psnr = psnr_u8_channels(&oct_rg, &decoded, 2, 2);
-        assert!(oct_psnr >= 46.0, "BC5 oct_normal PSNR {oct_psnr:.2} dB < 46.0 dB");
+        assert!(
+            oct_psnr >= 46.0,
+            "BC5 oct_normal PSNR {oct_psnr:.2} dB < 46.0 dB"
+        );
     }
 
     #[test]
@@ -1392,7 +1439,10 @@ mod tests {
             let enc = encode_eac_rg11_block(&block_in);
             let mut dec = [[0u16; 2]; 16];
             decode_eac_rg11_block(&enc, &mut dec);
-            assert_eq!(dec, block_in, "constant 11-bit value {v} must round-trip exactly");
+            assert_eq!(
+                dec, block_in,
+                "constant 11-bit value {v} must round-trip exactly"
+            );
         }
 
         let w = 64u32;
@@ -1415,10 +1465,8 @@ mod tests {
                 } else {
                     (0.0, 0.0)
                 };
-                rg11[(y * w + x) as usize] = [
-                    (d * 2047.0).round() as u16,
-                    (cov * 2047.0).round() as u16,
-                ];
+                rg11[(y * w + x) as usize] =
+                    [(d * 2047.0).round() as u16, (cov * 2047.0).round() as u16];
             }
         }
         let mut encoded = vec![0u8; compressed_16b_byte_len(w, h).unwrap()];
@@ -1428,7 +1476,10 @@ mod tests {
         let mut decoded = vec![[0u16; 2]; rg11.len()];
         decode_eac_rg11_image_into(&encoded, w, h, &mut decoded).unwrap();
         let psnr = psnr_u11_pairs(&rg11, &decoded);
-        assert!(psnr >= 34.0, "EAC RG11 depth+coverage PSNR {psnr:.2} dB < 34.0 dB");
+        assert!(
+            psnr >= 34.0,
+            "EAC RG11 depth+coverage PSNR {psnr:.2} dB < 34.0 dB"
+        );
     }
 
     #[test]
@@ -1452,22 +1503,34 @@ mod tests {
         decode_compressed_image_to_rgba8(&bc3, w, h, CompressedBlockFormat::Bc3Rgba, &mut dec_bc3)
             .unwrap();
         let bc3_psnr = psnr_rgba8(&rgba, &dec_bc3);
-        assert!(bc3_psnr >= 34.0, "BC3 multi-gradient PSNR {bc3_psnr:.2} dB < 34.0 dB");
+        assert!(
+            bc3_psnr >= 34.0,
+            "BC3 multi-gradient PSNR {bc3_psnr:.2} dB < 34.0 dB"
+        );
 
         let mut etc2 = vec![0u8; compressed_16b_byte_len(w, h).unwrap()];
         encode_etc2_rgba8_image_into(&rgba, w, h, &mut etc2).unwrap();
         let mut dec_etc2 = vec![0u8; rgba.len()];
-        decode_compressed_image_to_rgba8(&etc2, w, h, CompressedBlockFormat::Etc2Rgba, &mut dec_etc2)
-            .unwrap();
+        decode_compressed_image_to_rgba8(
+            &etc2,
+            w,
+            h,
+            CompressedBlockFormat::Etc2Rgba,
+            &mut dec_etc2,
+        )
+        .unwrap();
         let etc2_psnr = psnr_rgba8(&rgba, &dec_etc2);
-        assert!(etc2_psnr >= 32.0, "ETC2 RGBA8 multi-gradient PSNR {etc2_psnr:.2} dB < 32.0 dB");
+        assert!(
+            etc2_psnr >= 32.0,
+            "ETC2 RGBA8 multi-gradient PSNR {etc2_psnr:.2} dB < 32.0 dB"
+        );
 
         // Correlated shaded surface atlas (typical standpoint / PBR albedo lighting ramp)
         let mut shaded = vec![0u8; (w * h * 4) as usize];
         for y in 0..h {
             for x in 0..w {
-                let shade = 0.35
-                    + 0.65 * (0.5 + 0.5 * (x as f32 * 0.12).sin() * (y as f32 * 0.12).cos());
+                let shade =
+                    0.35 + 0.65 * (0.5 + 0.5 * (x as f32 * 0.12).sin() * (y as f32 * 0.12).cos());
                 let i = ((y * w + x) * 4) as usize;
                 shaded[i] = (230.0 * shade).round() as u8;
                 shaded[i + 1] = (170.0 * shade).round() as u8;
@@ -1479,13 +1542,25 @@ mod tests {
         decode_compressed_image_to_rgba8(&bc3, w, h, CompressedBlockFormat::Bc3Rgba, &mut dec_bc3)
             .unwrap();
         let shaded_bc3_psnr = psnr_rgba8(&shaded, &dec_bc3);
-        assert!(shaded_bc3_psnr >= 38.0, "BC3 shaded atlas PSNR {shaded_bc3_psnr:.2} dB < 38.0 dB");
+        assert!(
+            shaded_bc3_psnr >= 38.0,
+            "BC3 shaded atlas PSNR {shaded_bc3_psnr:.2} dB < 38.0 dB"
+        );
 
         encode_etc2_rgba8_image_into(&shaded, w, h, &mut etc2).unwrap();
-        decode_compressed_image_to_rgba8(&etc2, w, h, CompressedBlockFormat::Etc2Rgba, &mut dec_etc2)
-            .unwrap();
+        decode_compressed_image_to_rgba8(
+            &etc2,
+            w,
+            h,
+            CompressedBlockFormat::Etc2Rgba,
+            &mut dec_etc2,
+        )
+        .unwrap();
         let shaded_etc2_psnr = psnr_rgba8(&shaded, &dec_etc2);
-        assert!(shaded_etc2_psnr >= 38.0, "ETC2 RGBA8 shaded atlas PSNR {shaded_etc2_psnr:.2} dB < 38.0 dB");
+        assert!(
+            shaded_etc2_psnr >= 38.0,
+            "ETC2 RGBA8 shaded atlas PSNR {shaded_etc2_psnr:.2} dB < 38.0 dB"
+        );
 
         // Constant block exact alpha & non-degenerate BC3 c0 >= c1 invariant
         let solid = [[66u8, 132, 198, 211]; 16];

@@ -221,11 +221,7 @@ fn round_f32_to_f16_rtz(x: f32) -> u16 {
     let exp_bits = (bits >> 23) & 0xFF;
     let mant = bits & 0x007F_FFFF;
     if exp_bits == 0xFF {
-        return if mant != 0 {
-            0x7E00
-        } else {
-            sign | 0x7C00
-        };
+        return if mant != 0 { 0x7E00 } else { sign | 0x7C00 };
     }
     let exp = (exp_bits as i32) - 127;
     if exp > 15 {
@@ -323,11 +319,8 @@ impl<const MAX_NODES: usize, const MAX_PRIMS: usize> QuadBvh64<MAX_NODES, MAX_PR
     pub fn build_sah(&mut self, aabbs: &[Aabb3D]) -> usize {
         let n = aabbs.len().min(MAX_PRIMS);
         self.prim_count = n;
-        self.node_count = build_quad_bvh64_sah_into(
-            &aabbs[..n],
-            &mut self.nodes,
-            &mut self.prim_indices[..n],
-        );
+        self.node_count =
+            build_quad_bvh64_sah_into(&aabbs[..n], &mut self.nodes, &mut self.prim_indices[..n]);
         self.node_count
     }
 
@@ -459,8 +452,8 @@ fn partition_sah_12bin(
             let mut si = 0usize;
             while si < QUAD_BVH64_SAH_BINS - 1 {
                 if left_cnt[si] > 0 && right_cnt[si] > 0 {
-                    let cost =
-                        (left_cnt[si] as f32) * left_area[si] + (right_cnt[si] as f32) * right_area[si];
+                    let cost = (left_cnt[si] as f32) * left_area[si]
+                        + (right_cnt[si] as f32) * right_area[si];
                     if cost < best_cost {
                         best_cost = cost;
                         best_axis = axis;
@@ -569,7 +562,10 @@ fn build_quad_node_recursive(
     if count == 0 {
         return QUAD_BVH64_EMPTY;
     }
-    if *next_node >= nodes.len() || (count <= QUAD_BVH64_DEFAULT_LEAF_MAX && depth > 0) || depth >= 30 {
+    if *next_node >= nodes.len()
+        || (count <= QUAD_BVH64_DEFAULT_LEAF_MAX && depth > 0)
+        || depth >= 30
+    {
         let leaf_cnt = count.min(127);
         return pack_quad_bvh64_leaf(start, leaf_cnt);
     }
@@ -966,8 +962,7 @@ pub fn cook_triangle_blocks_soa4_into(
         ti += 1;
     }
 
-    edge_scratch[..e_count]
-        .sort_unstable_by_key(|k| (k.v_lo, k.v_hi, k.tri_idx, k.local_edge));
+    edge_scratch[..e_count].sort_unstable_by_key(|k| (k.v_lo, k.v_hi, k.tri_idx, k.local_edge));
 
     // 2. Scan identical-edge runs and set active bits using dihedral angles + convexity.
     let mut r_start = 0usize;
@@ -999,10 +994,7 @@ pub fn cook_triangle_blocks_soa4_into(
             let n1 = tri_face_normal(positions, triangles[k1.tri_idx as usize]);
             let cos_ang = dot3(n0, n1).clamp(-1.0, 1.0);
             let ang = cos_ang.acos();
-            let p_edge = positions
-                .get(key_lo as usize)
-                .copied()
-                .unwrap_or([0.0; 3]);
+            let p_edge = positions.get(key_lo as usize).copied().unwrap_or([0.0; 3]);
             let p_opp1 = positions
                 .get(k1.opp_vert as usize)
                 .copied()
@@ -1583,18 +1575,8 @@ mod tests {
         assert_eq!(core::mem::align_of::<QuadBvh64Node>(), 64);
 
         let exact_samples = [
-            0.0f32,
-            1e-7,
-            -1e-7,
-            0.1234567,
-            -0.1234567,
-            1.000122,
-            -3.1415927,
-            1024.37,
-            -1024.37,
-            65503.9,
-            100_000.0,
-            -100_000.0,
+            0.0f32, 1e-7, -1e-7, 0.1234567, -0.1234567, 1.000122, -3.1415927, 1024.37, -1024.37,
+            65503.9, 100_000.0, -100_000.0,
         ];
         for &lo in &exact_samples {
             for &hi in &exact_samples {
@@ -1643,12 +1625,7 @@ mod tests {
         ];
         // T0: (0,3,2), T1: (0,2,1) share internal diagonal (0,2);
         // T1 edge (1,2) meets vertical cliff wall T2=(1,2,4) & T3=(2,5,4) at 90 deg convex angle.
-        let triangles = [
-            [0u32, 3, 2],
-            [0u32, 2, 1],
-            [1u32, 2, 4],
-            [2u32, 5, 4],
-        ];
+        let triangles = [[0u32, 3, 2], [0u32, 2, 1], [1u32, 2, 4], [2u32, 5, 4]];
         let mut edge_scratch = [TriEdgeKey::default(); 12];
         let mut tri_masks = [0u8; 4];
         let mut vert_active = [false; 6];

@@ -566,9 +566,8 @@ pub fn query_emf_rf_vegetation_attenuation_db(
 
     let depolarization =
         (excess_loss_db * 0.85 + 3.5 * (ewt / 0.02) * (1.0 - (-d / 10.0).exp())).max(0.0);
-    let xpd_db = (xpd_floor_db
-        + (xpd_clear_db - xpd_floor_db) * (-depolarization / 14.0).exp())
-    .clamp(xpd_floor_db, xpd_clear_db);
+    let xpd_db = (xpd_floor_db + (xpd_clear_db - xpd_floor_db) * (-depolarization / 14.0).exp())
+        .clamp(xpd_floor_db, xpd_clear_db);
 
     (excess_loss_db, xpd_db)
 }
@@ -597,11 +596,9 @@ pub fn query_emf_canopy_acoustic_rustle(
     let lma_norm = (lma / 0.012).clamp(0.3, 2.0);
     let wind_norm = (effective_wind / 15.0).clamp(0.0, 1.0);
 
-    let peak_freq_hz = (2550.0
-        + 350.0 * (lma_norm - 1.0).clamp(-0.5, 0.7)
-        + 250.0 * wind_norm
-        + 2850.0 * dryness)
-        .clamp(1800.0, 7000.0);
+    let peak_freq_hz =
+        (2550.0 + 350.0 * (lma_norm - 1.0).clamp(-0.5, 0.7) + 250.0 * wind_norm + 2850.0 * dryness)
+            .clamp(1800.0, 7000.0);
 
     let bandwidth_hz = (peak_freq_hz
         * (0.38 + 0.14 * dryness + 0.10 * wind_norm + 0.05 * (lai / 6.0).clamp(0.0, 1.0)))
@@ -709,7 +706,9 @@ mod tests {
         assert!(c_wet.absorptance_1600nm > c_dry.absorptance_1600nm);
         assert!(c_wet.absorptance_2100nm > c_dry.absorptance_2100nm);
         assert!(c_wet.absorptance_2100nm > c_wet.absorptance_1600nm);
-        assert!(c_wet.rothermel_ignition_delay_multiplier > c_dry.rothermel_ignition_delay_multiplier);
+        assert!(
+            c_wet.rothermel_ignition_delay_multiplier > c_dry.rothermel_ignition_delay_multiplier
+        );
 
         let mut charred = dry;
         charred.char_fraction = 0.85;

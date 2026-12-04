@@ -420,10 +420,8 @@ mod tests {
         let dt = 1.0 / 64.0;
 
         // 1. Wheeled AWD vehicle settles onto suspension equilibrium from slight drop
-        let mut car = LandVehicle6Dof::new_four_wheel(
-            VehicleConfig6Dof::default(),
-            [0.0, 0.55, 0.0],
-        );
+        let mut car =
+            LandVehicle6Dof::new_four_wheel(VehicleConfig6Dof::default(), [0.0, 0.55, 0.0]);
         car.set_soil_profile(Some(SoilMechanicsProfile::loam()));
 
         let idle_in = VehicleInput6Dof::default();
@@ -911,8 +909,10 @@ impl LandVehicle6Dof {
         shapes: &[crate::physics3d::ColliderShape3D],
         motors: &[etalon_render::spatial_math::pga::Motor],
     ) {
-        self.step_with_probe(input, dt, |origin, dir, radius, max_dist, mode| {
-            match mode {
+        self.step_with_probe(
+            input,
+            dt,
+            |origin, dir, radius, max_dist, mode| match mode {
                 SuspensionCastMode::Sphere => crate::physics3d::cast_sphere(
                     bvh, shapes, motors, origin, radius, dir, max_dist, None,
                 )
@@ -921,15 +921,21 @@ impl LandVehicle6Dof {
                     crate::physics3d::cast_ray(bvh, shapes, motors, origin, dir, max_dist, None)
                         .map(|h| (h.toi, h.point, h.normal))
                 }
-            }
-        });
+            },
+        );
     }
 
     /// Steps 6-DOF vehicle dynamics with a custom suspension probe
     /// `(origin, ray_dir, wheel_radius, max_cast_dist, mode) -> Option<(toi, hit_point, hit_normal)>`.
     pub fn step_with_probe<F>(&mut self, input: VehicleInput6Dof, dt: f32, mut probe: F)
     where
-        F: FnMut([f32; 3], [f32; 3], f32, f32, SuspensionCastMode) -> Option<(f32, [f32; 3], [f32; 3])>,
+        F: FnMut(
+            [f32; 3],
+            [f32; 3],
+            f32,
+            f32,
+            SuspensionCastMode,
+        ) -> Option<(f32, [f32; 3], [f32; 3])>,
     {
         if dt <= 0.0 || !dt.is_finite() || self.wheel_count == 0 {
             return;
@@ -981,9 +987,13 @@ impl LandVehicle6Dof {
                 }
             };
 
-            if let Some((toi, hit_pt, hit_n_raw)) =
-                probe(anchor_world, susp_down, w.radius.max(0.05), probe_dist, w.cast_mode)
-            {
+            if let Some((toi, hit_pt, hit_n_raw)) = probe(
+                anchor_world,
+                susp_down,
+                w.radius.max(0.05),
+                probe_dist,
+                w.cast_mode,
+            ) {
                 let hit_n = vnorm_or(hit_n_raw, [0.0, 1.0, 0.0]);
                 // Shift effective contact surface down by prior Bekker sinkage on soft soil
                 let prev_sink = ws.sinkage_depth_m;
@@ -1100,10 +1110,12 @@ impl LandVehicle6Dof {
         } else if input.throttle > 0.05 && self.current_gear < 2 {
             self.current_gear = 2; // 1st forward
         } else if self.current_gear >= 2 {
-            if self.engine_rpm > self.config.powertrain.redline_rpm * 0.90 && self.current_gear < max_gear
+            if self.engine_rpm > self.config.powertrain.redline_rpm * 0.90
+                && self.current_gear < max_gear
             {
                 self.current_gear += 1;
-            } else if self.engine_rpm < self.config.powertrain.peak_rpm * 0.42 && self.current_gear > 2
+            } else if self.engine_rpm < self.config.powertrain.peak_rpm * 0.42
+                && self.current_gear > 2
             {
                 self.current_gear -= 1;
             }
@@ -1138,7 +1150,10 @@ impl LandVehicle6Dof {
         };
         let eng_tq = self.config.powertrain.engine_torque(self.engine_rpm);
         let gearbox_torque = if self.current_gear == 0 {
-            throttle_mag * eng_tq * gear_ratio * self.config.powertrain.final_drive_ratio
+            throttle_mag
+                * eng_tq
+                * gear_ratio
+                * self.config.powertrain.final_drive_ratio
                 * self.config.powertrain.drivetrain_efficiency
         } else {
             throttle_mag * eng_tq * total_ratio * self.config.powertrain.drivetrain_efficiency
@@ -1156,13 +1171,12 @@ impl LandVehicle6Dof {
             let lsd = self.config.powertrain.lsd_locking_bias.clamp(0.0, 1.0);
             for i in 0..n_wheels {
                 let base = self.wheels[i].drive_ratio.max(0.0) / driven_weight_sum;
-                let speed_diff_bias = if self.wheel_states[i].angular_vel_rad_s.abs()
-                    < avg_driven_omega.abs()
-                {
-                    1.0 + 0.6 * lsd
-                } else {
-                    1.0 - 0.4 * lsd
-                };
+                let speed_diff_bias =
+                    if self.wheel_states[i].angular_vel_rad_s.abs() < avg_driven_omega.abs() {
+                        1.0 + 0.6 * lsd
+                    } else {
+                        1.0 - 0.4 * lsd
+                    };
                 lsd_weights[i] = base * speed_diff_bias.max(0.1);
                 lsd_weight_sum += lsd_weights[i];
             }
@@ -1175,14 +1189,12 @@ impl LandVehicle6Dof {
             // Drive torque allocation
             let wheel_drive_tq = if self.config.drive_layout == DriveLayout::TrackedSkidSteer {
                 let side_cmd = match w.side {
-                    WheelSide::Left => {
-                        (input.throttle + input.steer * self.config.track_turn_authority)
-                            .clamp(-1.0, 1.0)
-                    }
-                    WheelSide::Right => {
-                        (input.throttle - input.steer * self.config.track_turn_authority)
-                            .clamp(-1.0, 1.0)
-                    }
+                    WheelSide::Left => (input.throttle
+                        + input.steer * self.config.track_turn_authority)
+                        .clamp(-1.0, 1.0),
+                    WheelSide::Right => (input.throttle
+                        - input.steer * self.config.track_turn_authority)
+                        .clamp(-1.0, 1.0),
                     WheelSide::Center => input.throttle.clamp(-1.0, 1.0),
                 };
                 let track_count = (n_wheels as f32 * 0.5).max(1.0);
@@ -1205,7 +1217,8 @@ impl LandVehicle6Dof {
             if !ws.in_contact {
                 let damp = ws.angular_vel_rad_s * 0.2;
                 let net_tq = wheel_drive_tq
-                    - ws.angular_vel_rad_s.signum() * brake_tq.min(ws.angular_vel_rad_s.abs() * self.config.wheel_inertia / dt)
+                    - ws.angular_vel_rad_s.signum()
+                        * brake_tq.min(ws.angular_vel_rad_s.abs() * self.config.wheel_inertia / dt)
                     - damp;
                 ws.angular_vel_rad_s += (net_tq / self.config.wheel_inertia.max(0.1)) * dt;
                 ws.spin_angle_rad += ws.angular_vel_rad_s * dt;
@@ -1236,11 +1249,17 @@ impl LandVehicle6Dof {
                 chassis_right[2] * s_cos - chassis_fwd[2] * s_sin,
             ];
             let t_fwd = vnorm_or(
-                vsub(raw_fwd, vscale(ws.contact_normal, vdot(raw_fwd, ws.contact_normal))),
+                vsub(
+                    raw_fwd,
+                    vscale(ws.contact_normal, vdot(raw_fwd, ws.contact_normal)),
+                ),
                 chassis_fwd,
             );
             let t_lat = vnorm_or(
-                vsub(raw_right, vscale(ws.contact_normal, vdot(raw_right, ws.contact_normal))),
+                vsub(
+                    raw_right,
+                    vscale(ws.contact_normal, vdot(raw_right, ws.contact_normal)),
+                ),
                 chassis_right,
             );
 
@@ -1251,8 +1270,8 @@ impl LandVehicle6Dof {
 
             // Soft-soil traction cap + bulldozing rolling resistance
             let (mu_eff, rolling_res_n) = if let Some(ref soil) = self.soil_profile {
-                let soil_mu = (soil.friction_angle_rad.tan() + soil.cohesion_kpa * 0.008)
-                    .clamp(0.35, 1.35);
+                let soil_mu =
+                    (soil.friction_angle_rad.tan() + soil.cohesion_kpa * 0.008).clamp(0.35, 1.35);
                 let bulldoze = ws.normal_force_n * (0.02 + ws.sinkage_depth_m * 1.4);
                 (w.peak_friction.min(soil_mu), bulldoze)
             } else {
@@ -1263,7 +1282,10 @@ impl LandVehicle6Dof {
             // Unconditionally stable backward-Euler update for wheel spin angular velocity
             let r_w = w.radius.max(0.05);
             let i_w = self.config.wheel_inertia.max(0.1);
-            let ref_speed = v_long.abs().max((ws.angular_vel_rad_s * r_w).abs()).max(0.6);
+            let ref_speed = v_long
+                .abs()
+                .max((ws.angular_vel_rad_s * r_w).abs())
+                .max(0.6);
             let k_tire_torque = (max_grip * w.longitudinal_stiffness * r_w) / ref_speed;
             let k_tire_spin = k_tire_torque * r_w / i_w;
             let omega_target = v_long / r_w;
@@ -1290,8 +1312,7 @@ impl LandVehicle6Dof {
             let roll_scale = (v_long / 0.15).clamp(-1.0, 1.0);
             let roll_cap = per_wheel_mass * v_long.abs() / dt;
             let roll_force = (roll_scale * rolling_res_n).clamp(-roll_cap, roll_cap);
-            let mut f_long =
-                max_grip * (w.longitudinal_stiffness * slip_ratio).tanh() - roll_force;
+            let mut f_long = max_grip * (w.longitudinal_stiffness * slip_ratio).tanh() - roll_force;
             let mut f_lat = -max_grip * (w.lateral_stiffness * slip_angle).tanh();
             let lat_impulse_cap = per_wheel_mass * v_lat.abs() / dt;
             f_lat = f_lat.clamp(-lat_impulse_cap, lat_impulse_cap);

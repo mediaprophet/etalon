@@ -369,7 +369,8 @@ mod tests {
     fn webgl2_contract_enforces_14_combined_textures_and_rgba32ui_storage() {
         assert_eq!(MAX_COMBINED_TEXTURES_PER_PASS, 14);
         let limits = etalon::Limits::downlevel_webgl2_defaults();
-        let contract = WebGl2TextureBudgetContract::from_adapter(etalon::Features::empty(), &limits);
+        let contract =
+            WebGl2TextureBudgetContract::from_adapter(etalon::Features::empty(), &limits);
 
         assert_eq!(contract.max_combined_textures_per_pass, 14);
         assert!(contract.rgba32ui_emulated_storage_supported);

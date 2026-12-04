@@ -863,8 +863,11 @@ mod tests {
         assert!(EMF_VOLUMETRIC_WGSL.contains(CIE1931_WYMAN_WGSL));
         for sigma in [-0.25f32, 0.0, 0.15, 0.35, 0.5, 0.72, 0.99, 1.37] {
             let cpu = sigma_to_cie_xyz_cpu(sigma);
-            let gpu_val =
-                parse_validate_and_eval(EMF_VOLUMETRIC_WGSL, "sigma_to_cie_xyz", &[Val::F32(sigma)]);
+            let gpu_val = parse_validate_and_eval(
+                EMF_VOLUMETRIC_WGSL,
+                "sigma_to_cie_xyz",
+                &[Val::F32(sigma)],
+            );
             let gpu = gpu_val.as_vec_f32();
             assert_eq!(gpu.len(), 3);
             for ch in 0..3 {
@@ -903,7 +906,9 @@ mod tests {
                 EmfBandValidityMask::VIS_ONLY,
                 scientific_band,
             )
-            .expect_err("VIS_ONLY inferred source must fail closed on non-visible scientific query");
+            .expect_err(
+                "VIS_ONLY inferred source must fail closed on non-visible scientific query",
+            );
             assert!(matches!(
                 err,
                 EpistemicBandViolation::NonVisibleBandDisallowedForInferredSource { .. }

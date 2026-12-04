@@ -397,7 +397,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 "#;
         let module = parse_wgsl(src);
         let result = sanitize(&module, "cs_main", ShaderStage::Compute);
-        assert_eq!(result.unwrap_err(), SanitizeError::ComputeUnsupportedInWebGl2);
+        assert_eq!(
+            result.unwrap_err(),
+            SanitizeError::ComputeUnsupportedInWebGl2
+        );
     }
 
     #[test]
@@ -412,8 +415,12 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "#;
         let module = parse_wgsl(src);
-        let result =
-            sanitize_with_profile(&module, "cs_main", ShaderStage::Compute, SanitizeProfile::Gles31Compute);
+        let result = sanitize_with_profile(
+            &module,
+            "cs_main",
+            ShaderStage::Compute,
+            SanitizeProfile::Gles31Compute,
+        );
         assert!(
             result.is_ok(),
             "compute shader should pass under Gles31Compute profile: {:?}",
@@ -425,7 +432,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     fn combined_texture_units_within_limit_passes() {
         let mut src = String::new();
         for i in 0..10 {
-            src.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
+            src.push_str(&format!(
+                "@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"
+            ));
         }
         for i in 10..14 {
             src.push_str(&format!(
@@ -445,7 +454,11 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         );
         let module = parse_wgsl(&src);
         let result = sanitize(&module, "fs_main", ShaderStage::Fragment);
-        assert!(result.is_ok(), "14 combined texture units should pass: {:?}", result);
+        assert!(
+            result.is_ok(),
+            "14 combined texture units should pass: {:?}",
+            result
+        );
         assert_eq!(result.unwrap().combined_texture_units, 14);
     }
 
@@ -453,7 +466,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     fn combined_texture_units_exceeding_limit_rejected() {
         let mut src = String::new();
         for i in 0..10 {
-            src.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
+            src.push_str(&format!(
+                "@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"
+            ));
         }
         for i in 10..15 {
             src.push_str(&format!(

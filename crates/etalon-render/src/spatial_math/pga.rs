@@ -57,7 +57,12 @@ impl Motor {
         let inv_norm = norm_sq.sqrt().recip();
         let q = quat_wxyz.map(|x| x * inv_norm);
         let qd = quat_mul(
-            [0.0, translation[0] * 0.5, translation[1] * 0.5, translation[2] * 0.5],
+            [
+                0.0,
+                translation[0] * 0.5,
+                translation[1] * 0.5,
+                translation[2] * 0.5,
+            ],
             q,
         );
         Some(Self {
@@ -119,7 +124,11 @@ impl Motor {
         max_abs_err: f32,
     ) -> bool {
         let a = self.transform_point(point);
-        let b = precise.transform_point([f64::from(point[0]), f64::from(point[1]), f64::from(point[2])]);
+        let b = precise.transform_point([
+            f64::from(point[0]),
+            f64::from(point[1]),
+            f64::from(point[2]),
+        ]);
         (0..3).all(|i| (a[i] - b[i] as f32).abs() <= max_abs_err)
     }
 
@@ -807,12 +816,7 @@ mod tests {
                 [-1.5, 3.0, 0.5],
                 [1.0, 0.25, -0.5],
             ),
-            (
-                [0.0, 1.0, 0.0],
-                -1.15,
-                [0.2, -0.8, 1.9],
-                [-1.1, 0.4, 2.3],
-            ),
+            ([0.0, 1.0, 0.0], -1.15, [0.2, -0.8, 1.9], [-1.1, 0.4, 2.3]),
             (
                 [0.0, 0.0, 1.0],
                 2.0 * std::f32::consts::FRAC_PI_3,
@@ -831,12 +835,7 @@ mod tests {
                 [0.0, 0.0, 0.0],
                 [2.0, 1.0, -3.0],
             ),
-            (
-                [0.0, 1.0, 0.0],
-                0.0,
-                [5.0, -6.0, 7.0],
-                [-0.5, 0.25, 1.5],
-            ),
+            ([0.0, 1.0, 0.0], 0.0, [5.0, -6.0, 7.0], [-0.5, 0.25, 1.5]),
         ];
 
         for (axis, angle, trans, point) in cases {
@@ -844,14 +843,23 @@ mod tests {
             let u = [axis[0] / len, axis[1] / len, axis[2] / len];
             let half = f64::from(angle) * 0.5;
             let (s, c) = half.sin_cos();
-            let q64 = [c, s * f64::from(u[0]), s * f64::from(u[1]), s * f64::from(u[2])];
+            let q64 = [
+                c,
+                s * f64::from(u[0]),
+                s * f64::from(u[1]),
+                s * f64::from(u[2]),
+            ];
             let q32 = [q64[0] as f32, q64[1] as f32, q64[2] as f32, q64[3] as f32];
 
             let m_axis = Motor::from_translation_axis_angle(trans, axis, angle);
             let m_quat = Motor::from_quat_translation(q32, trans).expect("valid quat");
             let m_f64 = SkeletalMotor::from_rotation_translation(
                 q64,
-                [f64::from(trans[0]), f64::from(trans[1]), f64::from(trans[2])],
+                [
+                    f64::from(trans[0]),
+                    f64::from(trans[1]),
+                    f64::from(trans[2]),
+                ],
             );
 
             assert!(
@@ -870,8 +878,16 @@ mod tests {
         }
 
         // Right-handed +90 deg around +Y maps +X to -Z.
-        let y90 = Motor::from_translation_axis_angle([0.0; 3], [0.0, 1.0, 0.0], std::f32::consts::FRAC_PI_2);
-        assert!(approx_eq3(y90.transform_point([1.0, 0.0, 0.0]), [0.0, 0.0, -1.0], EPS));
+        let y90 = Motor::from_translation_axis_angle(
+            [0.0; 3],
+            [0.0, 1.0, 0.0],
+            std::f32::consts::FRAC_PI_2,
+        );
+        assert!(approx_eq3(
+            y90.transform_point([1.0, 0.0, 0.0]),
+            [0.0, 0.0, -1.0],
+            EPS
+        ));
     }
 
     #[test]
@@ -884,8 +900,16 @@ mod tests {
         assert!((d_e13[2] + d_e31[2]).abs() < EPS);
         let m_from_e13 = Motor::from_e13_components(r_e13, d_e13).expect("e13");
         let p = [0.75, -0.5, 1.25];
-        assert!(approx_eq3(m.transform_point(p), m_rt.transform_point(p), EPS));
-        assert!(approx_eq3(m.transform_point(p), m_from_e13.transform_point(p), EPS));
+        assert!(approx_eq3(
+            m.transform_point(p),
+            m_rt.transform_point(p),
+            EPS
+        ));
+        assert!(approx_eq3(
+            m.transform_point(p),
+            m_from_e13.transform_point(p),
+            EPS
+        ));
 
         assert!(Motor::from_canonical_e31_components([0.0; 4], [0.0; 4]).is_none());
         assert!(Motor::from_e13_components([f32::NAN, 0.0, 0.0, 0.0], [0.0; 4]).is_none());

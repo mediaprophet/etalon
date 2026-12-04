@@ -614,7 +614,11 @@ pub fn decode_eac_r11_channel_block(block: &[u8; 8], out_r11: &mut [u16; 16]) {
     let base = base_codeword * 8 + 4;
     for i in 0..16 {
         let m = EAC_ALPHA_MODIFIERS[table_idx][((bits >> (45 - i * 3)) & 0x7) as usize] as i32;
-        let delta = if multiplier == 0 { m } else { m * multiplier * 8 };
+        let delta = if multiplier == 0 {
+            m
+        } else {
+            m * multiplier * 8
+        };
         let dst = (i % 4) * 4 + (i / 4);
         out_r11[dst] = (base + delta).clamp(0, 2047) as u16;
     }

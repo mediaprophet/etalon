@@ -84,7 +84,7 @@ pub use response_ode::{
 pub use sdf_collider::{evaluate_smooth_minimum_sdf, SdfPrimitive};
 pub use shapes::{ColliderShape3D, MAX_CONVEX_HULL_POINTS};
 pub use xpbd_solver::{
-    build_islands_zero_heap, compute_narrowphase_world64, step_xpbd_world,
-    step_xpbd_world64, step_xpbd_world_configured, ConstraintColoring, RigidBody3D,
-    RigidBodyType3D, SimIslandBuilder, WorldMotor64, XpbdSolverConfig,
+    build_islands_zero_heap, compute_narrowphase_world64, step_xpbd_world, step_xpbd_world64,
+    step_xpbd_world_configured, ConstraintColoring, RigidBody3D, RigidBodyType3D, SimIslandBuilder,
+    WorldMotor64, XpbdSolverConfig,
 };

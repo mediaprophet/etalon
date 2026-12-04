@@ -151,7 +151,8 @@ fn test_character_stair_stepping_and_step_height_limit() {
     ];
     let mut bvh = BroadphaseBvh::<16>::new(0.1);
     for i in 0..3 {
-        bvh.insert(i as u32, shapes[i].world_aabb(&motors[i])).unwrap();
+        bvh.insert(i as u32, shapes[i].world_aabb(&motors[i]))
+            .unwrap();
     }
 
     let config = CharacterConfig {
@@ -375,8 +376,8 @@ fn test_character_moving_platform_motor_frame_carry() {
         angle += 0.025;
         px += 0.05;
         let ha = 0.5 * angle;
-        motors[0] = Motor::from_quat_translation([ha.cos(), 0.0, ha.sin(), 0.0], [px, -0.5, 0.0])
-            .unwrap();
+        motors[0] =
+            Motor::from_quat_translation([ha.cos(), 0.0, ha.sin(), 0.0], [px, -0.5, 0.0]).unwrap();
         bvh.update(slot, shapes[0].world_aabb(&motors[0]));
         controller.step_character_3d(
             [0.0, 0.0],

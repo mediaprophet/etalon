@@ -349,8 +349,7 @@ fn validate_module_path(path: &str) -> Result<(), WeslError> {
     }
     for segment in path.split("::") {
         let mut chars = segment.chars();
-        let valid_first =
-            matches!(chars.next(), Some(c) if c == '_' || c.is_ascii_alphabetic());
+        let valid_first = matches!(chars.next(), Some(c) if c == '_' || c.is_ascii_alphabetic());
         let valid_rest = chars.all(|c| c == '_' || c.is_ascii_alphanumeric());
         if !valid_first || !valid_rest {
             return Err(WeslError::InvalidModulePath(path.to_string()));
@@ -403,7 +402,7 @@ fn matches_word_at(src: &str, pos: usize, word: &str) -> bool {
     }
     bytes
         .get(pos + word.len())
-        .map_or(true, |&b| !is_ident_continue(b))
+        .is_none_or(|&b| !is_ident_continue(b))
 }
 
 fn skip_block_comment(src: &str, start: usize) -> Result<usize, String> {
@@ -475,12 +474,7 @@ fn skip_ws_and_comments(src: &str, mut pos: usize) -> Result<usize, String> {
     Ok(pos)
 }
 
-fn find_matching_delim(
-    src: &str,
-    open_pos: usize,
-    open: u8,
-    close: u8,
-) -> Result<usize, String> {
+fn find_matching_delim(src: &str, open_pos: usize, open: u8, close: u8) -> Result<usize, String> {
     let bytes = src.as_bytes();
     let mut pos = open_pos + 1;
     let mut depth = 1usize;
@@ -504,10 +498,7 @@ fn find_matching_delim(
             pos += next_char_len(src, pos);
         }
     }
-    Err(format!(
-        "unterminated `{}` block",
-        char::from(open)
-    ))
+    Err(format!("unterminated `{}` block", char::from(open)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -650,7 +641,9 @@ fn parse_cond_primary(
             *idx += 1;
             Ok(value)
         }
-        _ => Err("expected flag identifier, boolean literal, `!`, or `(` in conditional".to_string()),
+        _ => {
+            Err("expected flag identifier, boolean literal, `!`, or `(` in conditional".to_string())
+        }
     }
 }
 
@@ -827,26 +820,20 @@ fn parse_conditional_branch(
                         end = after + 1;
                     }
                 } else if leading_kw == Some("if") {
-                    loop {
-                        let after = skip_ws_and_comments(src, end)?;
-                        if matches_word_at(src, after, "else") {
-                            let after_else = skip_ws_and_comments(src, after + 4)?;
-                            if matches_word_at(src, after_else, "if") {
-                                let (_, next_end) = parse_conditional_branch(
-                                    src,
-                                    after_else,
-                                    BranchContext::BlockOrTop,
-                                )?;
-                                end = next_end;
-                                break;
-                            } else if bytes.get(after_else) == Some(&b'{') {
-                                end = find_matching_delim(src, after_else, b'{', b'}')? + 1;
-                                break;
-                            } else {
-                                return Err("expected `{` or `if` after `else`".to_string());
-                            }
+                    let after = skip_ws_and_comments(src, end)?;
+                    if matches_word_at(src, after, "else") {
+                        let after_else = skip_ws_and_comments(src, after + 4)?;
+                        if matches_word_at(src, after_else, "if") {
+                            let (_, next_end) = parse_conditional_branch(
+                                src,
+                                after_else,
+                                BranchContext::BlockOrTop,
+                            )?;
+                            end = next_end;
+                        } else if bytes.get(after_else) == Some(&b'{') {
+                            end = find_matching_delim(src, after_else, b'{', b'}')? + 1;
                         } else {
-                            break;
+                            return Err("expected `{` or `if` after `else`".to_string());
                         }
                     }
                 }
@@ -881,11 +868,7 @@ fn parse_conditional_branch(
                     } else if bytes[i] == b']' {
                         k_depth = k_depth.saturating_sub(1);
                         i += 1;
-                    } else if bytes[i] == b';'
-                        && p_depth == 0
-                        && b_depth == 0
-                        && k_depth == 0
-                    {
+                    } else if bytes[i] == b';' && p_depth == 0 && b_depth == 0 && k_depth == 0 {
                         return Ok(((start, i + 1), i + 1));
                     } else {
                         i += next_char_len(src, i);
@@ -1002,13 +985,12 @@ fn expand_conditionals_inner(
             if matches_word_at(src, pos + 1, "if") {
                 out.push_str(&src[last_copied..pos]);
                 let ctx = BranchContext::from_stack(ctx_stack);
-                let (chosen, chain_end) =
-                    parse_if_chain(src, pos, ctx, flags).map_err(|msg| {
-                        WeslError::InvalidDirective {
-                            module: module_name.to_string(),
-                            message: msg,
-                        }
-                    })?;
+                let (chosen, chain_end) = parse_if_chain(src, pos, ctx, flags).map_err(|msg| {
+                    WeslError::InvalidDirective {
+                        module: module_name.to_string(),
+                        message: msg,
+                    }
+                })?;
                 if let Some((b_start, b_end)) = chosen {
                     let mut branch_stack = ctx_stack.clone();
                     let expanded_branch = expand_conditionals_inner(
@@ -1096,7 +1078,10 @@ fn parse_import_statement(
     if trailing < stmt.len() {
         return Err(WeslError::InvalidImport {
             module: module_name.to_string(),
-            message: format!("unexpected trailing syntax `{}` in import", &stmt[trailing..]),
+            message: format!(
+                "unexpected trailing syntax `{}` in import",
+                &stmt[trailing..]
+            ),
         });
     }
     Ok(out)
@@ -1158,23 +1143,21 @@ fn parse_import_group(
     if opened_brace {
         *cursor += 1;
         loop {
-            *cursor = skip_ws_and_comments(stmt, *cursor).map_err(|msg| {
-                WeslError::InvalidImport {
+            *cursor =
+                skip_ws_and_comments(stmt, *cursor).map_err(|msg| WeslError::InvalidImport {
                     module: module_name.to_string(),
                     message: msg,
-                }
-            })?;
+                })?;
             if *cursor < bytes.len() && bytes[*cursor] == b'}' {
                 *cursor += 1;
                 break;
             }
             parse_import_group(module_name, stmt, cursor, Some(&full_prefix), out)?;
-            *cursor = skip_ws_and_comments(stmt, *cursor).map_err(|msg| {
-                WeslError::InvalidImport {
+            *cursor =
+                skip_ws_and_comments(stmt, *cursor).map_err(|msg| WeslError::InvalidImport {
                     module: module_name.to_string(),
                     message: msg,
-                }
-            })?;
+                })?;
             if *cursor < bytes.len() && bytes[*cursor] == b',' {
                 *cursor += 1;
             } else if *cursor < bytes.len() && bytes[*cursor] == b'}' {
@@ -1195,12 +1178,11 @@ fn parse_import_group(
         message: msg,
     })?;
     let alias = if matches_word_at(stmt, *cursor, "as") {
-        *cursor = skip_ws_and_comments(stmt, *cursor + 2).map_err(|msg| {
-            WeslError::InvalidImport {
+        *cursor =
+            skip_ws_and_comments(stmt, *cursor + 2).map_err(|msg| WeslError::InvalidImport {
                 module: module_name.to_string(),
                 message: msg,
-            }
-        })?;
+            })?;
         let Some((alias_ident, next)) = scan_ident_at(stmt, *cursor) else {
             return Err(WeslError::InvalidImport {
                 module: module_name.to_string(),
@@ -1292,12 +1274,11 @@ fn extract_imports_and_directives(
             brace_depth = brace_depth.saturating_sub(1);
             pos += 1;
         } else if brace_depth == 0 && matches_word_at(src, pos, "import") {
-            let semi = find_statement_semicolon(src, pos + 6).map_err(|msg| {
-                WeslError::InvalidImport {
+            let semi =
+                find_statement_semicolon(src, pos + 6).map_err(|msg| WeslError::InvalidImport {
                     module: module_name.to_string(),
                     message: msg,
-                }
-            })?;
+                })?;
             body.push_str(&src[last_copied..pos]);
             let stmt_inner = src[pos + 6..semi].trim();
             let parsed_targets = parse_import_statement(module_name, stmt_inner)?;
@@ -1356,12 +1337,11 @@ fn extract_imports_and_directives(
             pos = semi + 1;
             last_copied = pos;
         } else if brace_depth == 0 && matches_word_at(src, pos, "diagnostic") {
-            let after_kw = skip_ws_and_comments(src, pos + 10).map_err(|msg| {
-                WeslError::InvalidDirective {
+            let after_kw =
+                skip_ws_and_comments(src, pos + 10).map_err(|msg| WeslError::InvalidDirective {
                     module: module_name.to_string(),
                     message: msg,
-                }
-            })?;
+                })?;
             if bytes.get(after_kw) == Some(&b'(') {
                 let semi = find_statement_semicolon(src, pos + 10).map_err(|msg| {
                     WeslError::InvalidDirective {
@@ -1712,12 +1692,9 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     #[test]
     fn import_cycle_is_rejected_fail_closed() {
         let mut reg = WeslModuleRegistry::new();
-        reg.register("pkg::a", "import pkg::b; fn fa() {}")
-            .unwrap();
-        reg.register("pkg::b", "import pkg::c; fn fb() {}")
-            .unwrap();
-        reg.register("pkg::c", "import pkg::a; fn fc() {}")
-            .unwrap();
+        reg.register("pkg::a", "import pkg::b; fn fa() {}").unwrap();
+        reg.register("pkg::b", "import pkg::c; fn fb() {}").unwrap();
+        reg.register("pkg::c", "import pkg::a; fn fc() {}").unwrap();
 
         let err = reg.link("pkg::a", &BTreeMap::new()).unwrap_err();
         assert_eq!(
@@ -1749,11 +1726,8 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     #[test]
     fn conditional_if_elif_else_top_level_and_function_body() {
         let mut reg = WeslModuleRegistry::new();
-        reg.register(
-            "qualia::extra",
-            "const EXTRA_GAIN: f32 = 2.0;",
-        )
-        .unwrap();
+        reg.register("qualia::extra", "const EXTRA_GAIN: f32 = 2.0;")
+            .unwrap();
         reg.register(
             "qualia::shader",
             r#"
@@ -1919,9 +1893,8 @@ fn fs_main() -> @location(0) vec4<f32> {
     return vec4<f32>(1.0);
 }
 "#;
-        let err =
-            validate_linked_multi_backend(wgsl, &MultiBackendValidationConfig::default())
-                .unwrap_err();
+        let err = validate_linked_multi_backend(wgsl, &MultiBackendValidationConfig::default())
+            .unwrap_err();
         assert!(
             matches!(err, WeslError::GlslEmit { .. }),
             "expected GlslEmit error for writable storage in GLSL ES 300, got: {err:?}"
@@ -1955,7 +1928,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 "#,
         )
         .unwrap();
-        let linked = reg.link("qualia::compute::kernel", &BTreeMap::new()).unwrap();
+        let linked = reg
+            .link("qualia::compute::kernel", &BTreeMap::new())
+            .unwrap();
         let report =
             validate_linked_multi_backend(&linked.wgsl, &MultiBackendValidationConfig::default())
                 .expect("compute shader should pass WGSL + SPIR-V and skip GLSL ES 300");

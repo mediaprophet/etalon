@@ -239,7 +239,10 @@ impl core::fmt::Display for StandpointProjectionError {
                 write!(f, "standpoint projection: invalid parameters: {msg}")
             }
             Self::OutputBufferTooSmall { expected, actual } => {
-                write!(f, "standpoint projection: output buffer {actual} < {expected}")
+                write!(
+                    f,
+                    "standpoint projection: output buffer {actual} < {expected}"
+                )
             }
             Self::BlockEncode(e) => write!(f, "standpoint compression: {e}"),
         }
@@ -265,12 +268,15 @@ pub const fn required_standpoint_output_bytes(
         return Some(0);
     }
     match target {
-        StandpointCompressionTarget::RawRgba8 => match (width as usize).checked_mul(height as usize) {
-            Some(px) => px.checked_mul(4),
-            None => None,
-        },
-        StandpointCompressionTarget::Bc3RgbaUnorm
-        | StandpointCompressionTarget::Etc2Rgba8Unorm => compressed_16b_byte_len(width, height),
+        StandpointCompressionTarget::RawRgba8 => {
+            match (width as usize).checked_mul(height as usize) {
+                Some(px) => px.checked_mul(4),
+                None => None,
+            }
+        }
+        StandpointCompressionTarget::Bc3RgbaUnorm | StandpointCompressionTarget::Etc2Rgba8Unorm => {
+            compressed_16b_byte_len(width, height)
+        }
     }
 }
 
@@ -565,7 +571,9 @@ impl StandpointContext {
                 illuminant_temp_k,
                 ..
             } => {
-                if !exposure_ev.is_finite() || !illuminant_temp_k.is_finite() || illuminant_temp_k <= 0.0
+                if !exposure_ev.is_finite()
+                    || !illuminant_temp_k.is_finite()
+                    || illuminant_temp_k <= 0.0
                 {
                     return Err(StandpointProjectionError::InvalidStandpointParameters(
                         "non-finite exposure or illuminant temperature",
@@ -808,12 +816,8 @@ pub fn project_and_compress_standpoint_slice_into(
                     let x = (bx * 4 + px).min(planes.width - 1) as usize;
                     let idx = y * w_usize + x;
                     let alpha = planes.coverage.map_or(1.0, |cov| cov[idx]);
-                    tile[py as usize * 4 + px as usize] = ctx.project_texel(
-                        planes.e0[idx],
-                        planes.e1[idx],
-                        planes.e2[idx],
-                        alpha,
-                    );
+                    tile[py as usize * 4 + px as usize] =
+                        ctx.project_texel(planes.e0[idx], planes.e1[idx], planes.e2[idx], alpha);
                 }
             }
             let block = match target {
@@ -909,7 +913,9 @@ impl EmfSpectralPlaneAccumulator {
         }
         if wavelength_nm < 400.0 {
             if wavelength_nm >= 10.0 {
-                let prox = (-0.5 * ((wavelength_nm - 350.0) / 45.0).powi(2)).exp().max(0.1);
+                let prox = (-0.5 * ((wavelength_nm - 350.0) / 45.0).powi(2))
+                    .exp()
+                    .max(0.1);
                 self.uv_e += energy * prox;
                 self.uv_w += prox;
                 self.band_mask |= EmfBandValidityMask::UV_A;
@@ -970,7 +976,10 @@ impl EmfSpectralPlaneAccumulator {
     /// Deposits a 6-band normalized display `spectral_sigma` (`[0.0, 6.0)`) when raw Hz are absent.
     #[inline]
     pub fn accumulate_spectral_sigma(&mut self, spectral_sigma: f64, energy: f64) {
-        if !spectral_sigma.is_finite() || spectral_sigma <= 0.0 || !energy.is_finite() || energy < 0.0
+        if !spectral_sigma.is_finite()
+            || spectral_sigma <= 0.0
+            || !energy.is_finite()
+            || energy < 0.0
         {
             return;
         }
@@ -1067,7 +1076,10 @@ impl EmfSpectralPlaneAccumulator {
     /// Pass `optical_ref_scale > 0.0` to normalize multi-band reflectances `(UV, VIS, NIR, SWIR)`
     /// against a common physical peak reference across the spatial slice (preserving relative
     /// cross-band ratios such as NDVI `(NIR - Red) / (NIR + Red)` and UV floral guides!).
-    pub fn finish(&self, optical_ref_scale: f64) -> ([f32; 4], [f32; 4], [f32; 4], EmfBandValidityMask) {
+    pub fn finish(
+        &self,
+        optical_ref_scale: f64,
+    ) -> ([f32; 4], [f32; 4], [f32; 4], EmfBandValidityMask) {
         let mut vis_bins = [0.0_f64; VIS_FIT_BINS];
         let mut vis_peak = 0.0_f64;
         for b in 0..VIS_FIT_BINS {
@@ -1095,7 +1107,11 @@ impl EmfSpectralPlaneAccumulator {
         let shared_scale = if optical_ref_scale > 0.0 && optical_ref_scale.is_finite() {
             optical_ref_scale
         } else {
-            vis_peak.max(uv_mean).max(nir_mean).max(swir_mean).max(1.0e-12)
+            vis_peak
+                .max(uv_mean)
+                .max(nir_mean)
+                .max(swir_mean)
+                .max(1.0e-12)
         };
 
         let e0_rgb = if self.band_mask.contains(EmfBandValidityMask::PAR_VISIBLE) {
@@ -1123,7 +1139,8 @@ impl EmfSpectralPlaneAccumulator {
             pack_lwir_emissivity_dt(eps, dt)
         } else if self.band_mask.contains(EmfBandValidityMask::LWIR_THERMAL) && self.lwir_w > 0.0 {
             let lwir_mean = (self.lwir_e / self.lwir_w).max(0.0);
-            let dt = ((lwir_mean / shared_scale.max(1.0e-12)) * 28.0 - 4.0).clamp(-32.0, 95.0) as f32;
+            let dt =
+                ((lwir_mean / shared_scale.max(1.0e-12)) * 28.0 - 4.0).clamp(-32.0, 95.0) as f32;
             pack_lwir_emissivity_dt(0.96, dt)
         } else {
             0.0
@@ -1255,14 +1272,8 @@ mod tests {
         let (e0, e1, e2) = make_biophysical_planes(4, 4);
         let mut out = vec![0u8; 4 * 4 * 4];
 
-        let vis_only = EmfSurfacePlanesView::new(
-            4,
-            4,
-            &e0,
-            &e1,
-            &e2,
-            EmfBandValidityMask::VIS_ONLY,
-        );
+        let vis_only =
+            EmfSurfacePlanesView::new(4, 4, &e0, &e1, &e2, EmfBandValidityMask::VIS_ONLY);
         assert!(project_emf_planes_to_rgba8_into(
             &vis_only,
             &EmfObserverStandpoint::HumanPhotopicCie1931 {
@@ -1285,7 +1296,10 @@ mod tests {
             EmfObserverStandpoint::PolarimetricDoLpAoLp,
         ] {
             let err = project_emf_planes_to_rgba8_into(&vis_only, &non_vis, &mut out).unwrap_err();
-            assert!(matches!(err, StandpointProjectionError::EpistemicAdmission(_)));
+            assert!(matches!(
+                err,
+                StandpointProjectionError::EpistemicAdmission(_)
+            ));
         }
 
         // Having NIR without SWIR must still fail closed on MultispectralNdviSwir.
@@ -1309,15 +1323,9 @@ mod tests {
         ));
 
         // InferredMetamericVisibleOnly must fail closed even with ALL_BIOPHYSICAL mask bits set.
-        let forged_inferred = EmfSurfacePlanesView::new(
-            4,
-            4,
-            &e0,
-            &e1,
-            &e2,
-            EmfBandValidityMask::ALL_BIOPHYSICAL,
-        )
-        .with_epistemic_source_class(EmfEpistemicSourceClass::InferredMetamericVisibleOnly);
+        let forged_inferred =
+            EmfSurfacePlanesView::new(4, 4, &e0, &e1, &e2, EmfBandValidityMask::ALL_BIOPHYSICAL)
+                .with_epistemic_source_class(EmfEpistemicSourceClass::InferredMetamericVisibleOnly);
         assert!(matches!(
             project_emf_planes_to_rgba8_into(
                 &forged_inferred,
@@ -1337,14 +1345,8 @@ mod tests {
     #[test]
     fn all_seven_standpoints_gamuts_and_compressed_targets_work() {
         let (e0, e1, e2) = make_biophysical_planes(8, 8);
-        let planes = EmfSurfacePlanesView::new(
-            8,
-            8,
-            &e0,
-            &e1,
-            &e2,
-            EmfBandValidityMask::ALL_BIOPHYSICAL,
-        );
+        let planes =
+            EmfSurfacePlanesView::new(8, 8, &e0, &e1, &e2, EmfBandValidityMask::ALL_BIOPHYSICAL);
         let mut rgba_srgb = vec![0u8; 8 * 8 * 4];
         let mut rgba_p3 = vec![0u8; 8 * 8 * 4];
         let mut rgba_2020 = vec![0u8; 8 * 8 * 4];
@@ -1504,7 +1506,8 @@ mod tests {
         acc.accumulate_stokes(10.0, 5.0, -3.0);
 
         let (e0, e1, e2, mask) = acc.finish(1.0);
-        assert!(mask.contains(EmfBandValidityMask::ALL_BIOPHYSICAL ^ EmfBandValidityMask::RF_ATTENUATION));
+        assert!(mask
+            .contains(EmfBandValidityMask::ALL_BIOPHYSICAL ^ EmfBandValidityMask::RF_ATTENUATION));
         assert!(e1[0] > 0.35 && e1[1] > 0.75 && e1[2] < 0.35);
         let (eps, dt) = unpack_lwir_emissivity_dt(e1[3]);
         assert!((eps - 0.97).abs() < 1e-2 && (dt - 8.5).abs() < 0.1);
@@ -1523,6 +1526,9 @@ mod tests {
             &mut vis_rgba,
         )
         .unwrap();
-        assert!(vis_rgba[0] > vis_rgba[2], "650nm visible peak must read redder than blue: {vis_rgba:?}");
+        assert!(
+            vis_rgba[0] > vis_rgba[2],
+            "650nm visible peak must read redder than blue: {vis_rgba:?}"
+        );
     }
 }

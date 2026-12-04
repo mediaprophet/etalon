@@ -602,9 +602,11 @@ pub(crate) mod test_naga_eval {
                 Literal::AbstractInt(v) => Val::F32(*v as f32),
                 other => panic!("unsupported literal in WGSL test eval: {other:?}"),
             },
-            Expression::Constant(c) => {
-                eval_const_expr(module, &module.global_expressions, module.constants[*c].init)
-            }
+            Expression::Constant(c) => eval_const_expr(
+                module,
+                &module.global_expressions,
+                module.constants[*c].init,
+            ),
             Expression::ZeroValue(ty) => match &module.types[*ty].inner {
                 TypeInner::Scalar(s) => match s.kind {
                     ScalarKind::Bool => Val::Bool(false),
@@ -756,10 +758,12 @@ pub(crate) mod test_naga_eval {
             }
             Expression::FunctionArgument(i) => args[*i as usize].clone(),
             Expression::LocalVariable(lv) => Val::Ptr(lv.index()),
-            Expression::Load { pointer } => match eval_fn_expr(module, func, *pointer, args, locals, vals) {
-                Val::Ptr(idx) => locals[idx].clone(),
-                other => panic!("expected local pointer, got {other:?}"),
-            },
+            Expression::Load { pointer } => {
+                match eval_fn_expr(module, func, *pointer, args, locals, vals) {
+                    Val::Ptr(idx) => locals[idx].clone(),
+                    other => panic!("expected local pointer, got {other:?}"),
+                }
+            }
             Expression::CallResult(_) => vals[handle.index()]
                 .clone()
                 .expect("call result must be emitted by Statement::Call"),
@@ -819,7 +823,13 @@ pub(crate) mod test_naga_eval {
                 let acc = eval_fn_expr(module, func, *accept, args, locals, vals);
                 let rej = eval_fn_expr(module, func, *reject, args, locals, vals);
                 match (cond, acc, rej) {
-                    (Val::Bool(c), a, r) => if c { a } else { r },
+                    (Val::Bool(c), a, r) => {
+                        if c {
+                            a
+                        } else {
+                            r
+                        }
+                    }
                     (Val::VecBool(cs), Val::VecF32(a), Val::VecF32(r)) => Val::VecF32(
                         cs.into_iter()
                             .zip(a.into_iter().zip(r))
@@ -829,9 +839,7 @@ pub(crate) mod test_naga_eval {
                     other => panic!("unsupported Select operands: {other:?}"),
                 }
             }
-            Expression::Math {
-                fun, arg, arg1, ..
-            } => {
+            Expression::Math { fun, arg, arg1, .. } => {
                 let a = eval_fn_expr(module, func, *arg, args, locals, vals);
                 let b = arg1.map(|h| eval_fn_expr(module, func, h, args, locals, vals));
                 apply_math(*fun, a, b)
@@ -926,11 +934,7 @@ pub(crate) mod test_naga_eval {
         exec_block(module, func, &func.body, args, &mut locals, &mut vals)
     }
 
-    pub(crate) fn parse_validate_and_eval(
-        wgsl_src: &str,
-        fn_name: &str,
-        args: &[Val],
-    ) -> Val {
+    pub(crate) fn parse_validate_and_eval(wgsl_src: &str, fn_name: &str, args: &[Val]) -> Val {
         let module = naga::front::wgsl::parse_str(wgsl_src)
             .unwrap_or_else(|e| panic!("WGSL parse failed:\n{}", e.emit_to_string(wgsl_src)));
         naga::valid::Validator::new(
@@ -951,8 +955,8 @@ pub(crate) mod test_naga_eval {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::test_naga_eval::{parse_validate_and_eval, Val};
+    use super::*;
 
     #[test]
     fn test_reflectance_strictly_bounded() {
@@ -1054,8 +1058,11 @@ mod tests {
         ];
         for &lambda in &test_lambdas {
             let cpu = evaluate_cie1931_wyman_xyz(lambda);
-            let gpu_val =
-                parse_validate_and_eval(CIE1931_WYMAN_WGSL, "evaluate_cie1931_wyman_xyz", &[Val::F32(lambda)]);
+            let gpu_val = parse_validate_and_eval(
+                CIE1931_WYMAN_WGSL,
+                "evaluate_cie1931_wyman_xyz",
+                &[Val::F32(lambda)],
+            );
             let gpu = gpu_val.as_vec_f32();
             assert_eq!(gpu.len(), 3);
             for ch in 0..3 {

@@ -62,7 +62,11 @@ fn clip_single_plane(v: [f32; 3], n: [f32; 3]) -> [f32; 3] {
 /// When two non-coplanar planes conflict (such as a V-groove funnel between two steep walls),
 /// solves directly along the intersection crease line `cross(n_i, n_j)` to avoid ping-pong
 /// oscillation between opposing walls.
-fn clip_velocity_multiplane(vel_orig: [f32; 3], planes: &[[f32; 3]], plane_count: usize) -> [f32; 3] {
+fn clip_velocity_multiplane(
+    vel_orig: [f32; 3],
+    planes: &[[f32; 3]],
+    plane_count: usize,
+) -> [f32; 3] {
     if plane_count == 0 {
         return vel_orig;
     }
@@ -307,8 +311,11 @@ impl CharacterController {
                 if dot3(disp, disp) > 1e-12 || delta_yaw.abs() > 1e-6 {
                     platform_carry = disp;
                     self.state.yaw += delta_yaw;
-                    let rotated_vel = delta_motor
-                        .transform_vector([self.state.velocity[0], 0.0, self.state.velocity[2]]);
+                    let rotated_vel = delta_motor.transform_vector([
+                        self.state.velocity[0],
+                        0.0,
+                        self.state.velocity[2],
+                    ]);
                     self.state.velocity[0] = rotated_vel[0];
                     self.state.velocity[2] = rotated_vel[2];
                     applied_motor_carry = true;
@@ -383,9 +390,9 @@ impl CharacterController {
             self.state.position[2] + platform_carry[2],
         ];
 
-        let horiz_vel_mag =
-            (self.state.velocity[0] * self.state.velocity[0] + self.state.velocity[2] * self.state.velocity[2])
-                .sqrt();
+        let horiz_vel_mag = (self.state.velocity[0] * self.state.velocity[0]
+            + self.state.velocity[2] * self.state.velocity[2])
+            .sqrt();
         let horiz_dist_planned = horiz_vel_mag * dt;
 
         // 4. Motion sweep: grounded walk/stair/ramp/stick vs. airborne/steep-slope 3D funnel slide
@@ -494,8 +501,7 @@ impl CharacterController {
                     self.state.has_platform_motor = false;
                     self.state.platform_velocity = [0.0; 3];
                     self.state.velocity[1] += self.config.gravity * dt;
-                    self.state.velocity =
-                        clip_single_plane(self.state.velocity, ground_hit.normal);
+                    self.state.velocity = clip_single_plane(self.state.velocity, ground_hit.normal);
                     active_ground_hit = None;
                 }
             } else if active_ground_hit.is_none() {
@@ -550,8 +556,7 @@ impl CharacterController {
 
                     let n = normalize3_or(hit.normal, [0.0, 1.0, 0.0]);
                     let hit_slope = n[1].clamp(-1.0, 1.0).acos();
-                    if n[1] > 0.0 && hit_slope <= self.config.max_slope_angle && cur_vel[1] <= 0.0
-                    {
+                    if n[1] > 0.0 && hit_slope <= self.config.max_slope_angle && cur_vel[1] <= 0.0 {
                         landed_hit = Some(hit);
                     } else if landed_hit.is_none() {
                         self.state.ground_normal = n;

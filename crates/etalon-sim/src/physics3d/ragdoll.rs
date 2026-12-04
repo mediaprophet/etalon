@@ -9,7 +9,9 @@
 
 use etalon_render::spatial_math::pga::Motor;
 
-use crate::physics3d::xpbd_solver::{mat3_vec, motor_from_quat_translation, RigidBody3D, RigidBodyType3D};
+use crate::physics3d::xpbd_solver::{
+    mat3_vec, motor_from_quat_translation, RigidBody3D, RigidBodyType3D,
+};
 
 /// Anatomical `SKL2`-compatible swing-twist cone limits in radians (`16` bytes, `Pod`).
 #[repr(C)]
@@ -64,7 +66,11 @@ impl SwingTwistConeLimits {
 
     /// Projects relative quaternion `q_rel_wxyz` onto this swing-twist cone around `twist_axis`,
     /// returning `(clamped_quat_wxyz, was_clamped)`.
-    pub fn clamp_relative_quat(&self, q_rel_wxyz: [f32; 4], twist_axis: [f32; 3]) -> ([f32; 4], bool) {
+    pub fn clamp_relative_quat(
+        &self,
+        q_rel_wxyz: [f32; 4],
+        twist_axis: [f32; 3],
+    ) -> ([f32; 4], bool) {
         let qlen = (q_rel_wxyz[0] * q_rel_wxyz[0]
             + q_rel_wxyz[1] * q_rel_wxyz[1]
             + q_rel_wxyz[2] * q_rel_wxyz[2]
@@ -73,7 +79,11 @@ impl SwingTwistConeLimits {
         if qlen <= 1e-8 || !qlen.is_finite() {
             return ([1.0, 0.0, 0.0, 0.0], false);
         }
-        let sgn = if q_rel_wxyz[0] < 0.0 { -1.0 / qlen } else { 1.0 / qlen };
+        let sgn = if q_rel_wxyz[0] < 0.0 {
+            -1.0 / qlen
+        } else {
+            1.0 / qlen
+        };
         let q = [
             q_rel_wxyz[0] * sgn,
             q_rel_wxyz[1] * sgn,
@@ -85,18 +95,28 @@ impl SwingTwistConeLimits {
             + twist_axis[2] * twist_axis[2])
             .sqrt();
         let ax = if alen > 1e-6 {
-            [twist_axis[0] / alen, twist_axis[1] / alen, twist_axis[2] / alen]
+            [
+                twist_axis[0] / alen,
+                twist_axis[1] / alen,
+                twist_axis[2] / alen,
+            ]
         } else {
             [1.0, 0.0, 0.0]
         };
         // Orthogonal basis (ax, u_y, u_z) for elliptical swing cone.
-        let hint = if ax[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let hint = if ax[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
         let uy_raw = [
             ax[1] * hint[2] - ax[2] * hint[1],
             ax[2] * hint[0] - ax[0] * hint[2],
             ax[0] * hint[1] - ax[1] * hint[0],
         ];
-        let uylen = (uy_raw[0] * uy_raw[0] + uy_raw[1] * uy_raw[1] + uy_raw[2] * uy_raw[2]).sqrt().max(1e-8);
+        let uylen = (uy_raw[0] * uy_raw[0] + uy_raw[1] * uy_raw[1] + uy_raw[2] * uy_raw[2])
+            .sqrt()
+            .max(1e-8);
         let uy = [uy_raw[0] / uylen, uy_raw[1] / uylen, uy_raw[2] / uylen];
         let uz = [
             ax[1] * uy[2] - ax[2] * uy[1],
@@ -137,7 +157,8 @@ impl SwingTwistConeLimits {
         let (stw, ctw) = (0.5 * clamped_tw).sin_cos();
         let q_twist_out = [ctw, ax[0] * stw, ax[1] * stw, ax[2] * stw];
 
-        let sv_len = (q_swing[1] * q_swing[1] + q_swing[2] * q_swing[2] + q_swing[3] * q_swing[3]).sqrt();
+        let sv_len =
+            (q_swing[1] * q_swing[1] + q_swing[2] * q_swing[2] + q_swing[3] * q_swing[3]).sqrt();
         let swing_angle = 2.0 * sv_len.atan2(q_swing[0].abs().max(1e-8));
         let q_swing_out = if sv_len <= 1e-6 || swing_angle <= 1e-6 {
             [1.0, 0.0, 0.0, 0.0]
@@ -162,23 +183,50 @@ impl SwingTwistConeLimits {
                         uy[1] * dir_y + uz[1] * dir_z,
                         uy[2] * dir_y + uz[2] * dir_z,
                     ];
-                    let sl = (saxis[0] * saxis[0] + saxis[1] * saxis[1] + saxis[2] * saxis[2]).sqrt().max(1e-8);
-                    [csw, saxis[0] / sl * ssw, saxis[1] / sl * ssw, saxis[2] / sl * ssw]
+                    let sl = (saxis[0] * saxis[0] + saxis[1] * saxis[1] + saxis[2] * saxis[2])
+                        .sqrt()
+                        .max(1e-8);
+                    [
+                        csw,
+                        saxis[0] / sl * ssw,
+                        saxis[1] / sl * ssw,
+                        saxis[2] / sl * ssw,
+                    ]
                 } else {
                     let s_sgn = if q_swing[0] < 0.0 { -1.0 } else { 1.0 };
-                    [q_swing[0] * s_sgn, q_swing[1] * s_sgn, q_swing[2] * s_sgn, q_swing[3] * s_sgn]
+                    [
+                        q_swing[0] * s_sgn,
+                        q_swing[1] * s_sgn,
+                        q_swing[2] * s_sgn,
+                        q_swing[3] * s_sgn,
+                    ]
                 }
             }
         };
 
         let out = [
-            q_swing_out[0] * q_twist_out[0] - q_swing_out[1] * q_twist_out[1] - q_swing_out[2] * q_twist_out[2] - q_swing_out[3] * q_twist_out[3],
-            q_swing_out[0] * q_twist_out[1] + q_swing_out[1] * q_twist_out[0] + q_swing_out[2] * q_twist_out[3] - q_swing_out[3] * q_twist_out[2],
-            q_swing_out[0] * q_twist_out[2] - q_swing_out[1] * q_twist_out[3] + q_swing_out[2] * q_twist_out[0] + q_swing_out[3] * q_twist_out[1],
-            q_swing_out[0] * q_twist_out[3] + q_swing_out[1] * q_twist_out[2] - q_swing_out[2] * q_twist_out[1] + q_swing_out[3] * q_twist_out[0],
+            q_swing_out[0] * q_twist_out[0]
+                - q_swing_out[1] * q_twist_out[1]
+                - q_swing_out[2] * q_twist_out[2]
+                - q_swing_out[3] * q_twist_out[3],
+            q_swing_out[0] * q_twist_out[1]
+                + q_swing_out[1] * q_twist_out[0]
+                + q_swing_out[2] * q_twist_out[3]
+                - q_swing_out[3] * q_twist_out[2],
+            q_swing_out[0] * q_twist_out[2] - q_swing_out[1] * q_twist_out[3]
+                + q_swing_out[2] * q_twist_out[0]
+                + q_swing_out[3] * q_twist_out[1],
+            q_swing_out[0] * q_twist_out[3] + q_swing_out[1] * q_twist_out[2]
+                - q_swing_out[2] * q_twist_out[1]
+                + q_swing_out[3] * q_twist_out[0],
         ];
-        let olen = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]).sqrt().max(1e-8);
-        ([out[0] / olen, out[1] / olen, out[2] / olen, out[3] / olen], clamped)
+        let olen = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3])
+            .sqrt()
+            .max(1e-8);
+        (
+            [out[0] / olen, out[1] / olen, out[2] / olen, out[3] / olen],
+            clamped,
+        )
     }
 }
 
@@ -260,12 +308,17 @@ pub fn solve_ragdoll_joint_pd(
         q_err = [-q_err[0], -q_err[1], -q_err[2], -q_err[3]];
     }
     let vec_err = [q_err[1], q_err[2], q_err[3]];
-    let sin_half = (vec_err[0] * vec_err[0] + vec_err[1] * vec_err[1] + vec_err[2] * vec_err[2]).sqrt();
+    let sin_half =
+        (vec_err[0] * vec_err[0] + vec_err[1] * vec_err[1] + vec_err[2] * vec_err[2]).sqrt();
     let priority = joint.effective_priority_scale();
 
     if sin_half > 1e-6 {
         let angle = 2.0 * sin_half.atan2(q_err[0]);
-        let u = [vec_err[0] / sin_half, vec_err[1] / sin_half, vec_err[2] / sin_half];
+        let u = [
+            vec_err[0] / sin_half,
+            vec_err[1] / sin_half,
+            vec_err[2] / sin_half,
+        ];
         let w_rot = dot3_r(u, mat3_vec(inv_ia, u)) + dot3_r(u, mat3_vec(inv_ib, u));
         if w_rot > 1e-8 {
             let rel_w = [
@@ -275,7 +328,8 @@ pub fn solve_ragdoll_joint_pd(
             ];
             let wn = dot3_r(rel_w, u);
             let m_rot = 1.0 / w_rot;
-            let raw_imp = m_rot * (joint.kp * priority * angle - joint.kd * priority.sqrt() * wn) * dt;
+            let raw_imp =
+                m_rot * (joint.kp * priority * angle - joint.kd * priority.sqrt() * wn) * dt;
             let imp = if joint.max_impulse > 0.0 {
                 raw_imp.clamp(-joint.max_impulse, joint.max_impulse)
             } else {
@@ -312,7 +366,9 @@ pub fn solve_ragdoll_joint_pd(
 
     // Enforce hard SwingTwistConeLimits on current live relative rotation.
     let q_live_rel = quat_norm_wxyz(quat_mul_wxyz(quat_conj_wxyz(qa), qb));
-    let (q_clamped_rel, clamped) = joint.limits.clamp_relative_quat(q_live_rel, joint.twist_axis);
+    let (q_clamped_rel, clamped) = joint
+        .limits
+        .clamp_relative_quat(q_live_rel, joint.twist_axis);
     if clamped {
         let q_b_clamped = quat_norm_wxyz(quat_mul_wxyz(qa, q_clamped_rel));
         let mut dq = quat_mul_wxyz(q_b_clamped, quat_conj_wxyz(qb));
@@ -608,10 +664,8 @@ mod tests {
 
     #[test]
     fn ragdoll_pd_motor_mass_normalized_root_priority_and_swing_twist_limits() {
-        let root_static = RigidBody3D::new_static(
-            Motor::identity(),
-            ColliderShape3D::Sphere { radius: 0.2 },
-        );
+        let root_static =
+            RigidBody3D::new_static(Motor::identity(), ColliderShape3D::Sphere { radius: 0.2 });
         // Over-rotated child beyond swing limit (115 deg around Z).
         let over_rot = Motor::from_rotor(rotor_from_axis_angle([0.0, 0.0, 1.0], 2.0));
         let mut child_heavy = RigidBody3D::new_dynamic(
@@ -647,7 +701,8 @@ mod tests {
 
         let targets = [[1.0, 0.0, 0.0, 0.0]];
         for _ in 0..32 {
-            let _ = ragdoll.solve_powered_joints_pd(&[joint_root], &targets, &mut bodies, 1.0 / 64.0);
+            let _ =
+                ragdoll.solve_powered_joints_pd(&[joint_root], &targets, &mut bodies, 1.0 / 64.0);
             bodies[1].integrate_pose(1.0 / 64.0);
         }
 

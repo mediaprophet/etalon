@@ -166,9 +166,10 @@ impl DepthNormalRgbFrame {
             return None;
         }
         let (u, v) = match self.projection {
-            DepthProjection::Pinhole { fx, fy, cx, cy } => {
-                (fx * (p_cam[0] / p_cam[2]) + cx, cy - fy * (p_cam[1] / p_cam[2]))
-            }
+            DepthProjection::Pinhole { fx, fy, cx, cy } => (
+                fx * (p_cam[0] / p_cam[2]) + cx,
+                cy - fy * (p_cam[1] / p_cam[2]),
+            ),
             DepthProjection::Orthographic {
                 half_width_m,
                 half_height_m,
@@ -385,7 +386,11 @@ impl SparseColoredTsdfVolume {
     }
 
     /// Sample fused SDF and normal at global voxel coordinates `(vx, vy, vz)` for a channel.
-    pub fn sample_voxel(&self, channel: u16, v: [i32; 3]) -> Option<(f32, f32, [f32; 3], [f32; 3])> {
+    pub fn sample_voxel(
+        &self,
+        channel: u16,
+        v: [i32; 3],
+    ) -> Option<(f32, f32, [f32; 3], [f32; 3])> {
         let (bc, lc) = Self::split_voxel(v);
         let block = self.blocks.get(&(channel, bc))?;
         let idx = TsdfBlock8x8x8::local_index(lc[0], lc[1], lc[2]);
@@ -411,7 +416,12 @@ impl SparseColoredTsdfVolume {
         if let Some(ch) = channel {
             return match self.sample_voxel(ch, v) {
                 Some((s, _, rgb, n)) => (s, ch, n, rgb),
-                None => (self.config.truncation_m, ch, [0.0, 1.0, 0.0], [0.5, 0.5, 0.5]),
+                None => (
+                    self.config.truncation_m,
+                    ch,
+                    [0.0, 1.0, 0.0],
+                    [0.5, 0.5, 0.5],
+                ),
             };
         }
         let (bc, lc) = Self::split_voxel(v);
@@ -553,10 +563,7 @@ impl SparseColoredTsdfVolume {
                         };
                         let ix = u.round() as i32;
                         let iy = v.round() as i32;
-                        if ix < 0
-                            || iy < 0
-                            || ix >= frame.width as i32
-                            || iy >= frame.height as i32
+                        if ix < 0 || iy < 0 || ix >= frame.width as i32 || iy >= frame.height as i32
                         {
                             continue;
                         }
@@ -572,12 +579,8 @@ impl SparseColoredTsdfVolume {
                         }
 
                         // Depth-jump border guard: reject interior bleed across sharp depth edges.
-                        let near_jump = frame.has_depth_jump(
-                            ix,
-                            iy,
-                            d_obs,
-                            self.config.depth_jump_threshold_m,
-                        );
+                        let near_jump =
+                            frame.has_depth_jump(ix, iy, d_obs, self.config.depth_jump_threshold_m);
                         if near_jump && sdf_raw < 0.0 {
                             continue;
                         }
@@ -756,10 +759,7 @@ impl SparseColoredTsdfVolume {
                         for d in OPPOSING_DIRS {
                             let vp = [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
                             let vn = [v[0] - d[0], v[1] - d[1], v[2] - d[2]];
-                            if let (
-                                Some((sp, wp, rgbp, np)),
-                                Some((sn, wn, rgbn, nn)),
-                            ) = (
+                            if let (Some((sp, wp, rgbp, np)), Some((sn, wn, rgbn, nn))) = (
                                 self.sample_voxel(channel, vp),
                                 self.sample_voxel(channel, vn),
                             ) {
@@ -946,7 +946,9 @@ impl SparseColoredTsdfVolume {
                         (corner_n[a][1] * (1.0 - t) + corner_n[b][1] * t) as f64,
                         (corner_n[a][2] * (1.0 - t) + corner_n[b][2] * t) as f64,
                     ];
-                    let n_len = (n_edge[0] * n_edge[0] + n_edge[1] * n_edge[1] + n_edge[2] * n_edge[2]).sqrt();
+                    let n_len =
+                        (n_edge[0] * n_edge[0] + n_edge[1] * n_edge[1] + n_edge[2] * n_edge[2])
+                            .sqrt();
                     if n_len < 1e-6 {
                         // Fall back to central finite-difference gradient inside voxel cell.
                         let fd = self.finite_diff_normal(ch, cell);
@@ -1001,12 +1003,7 @@ impl SparseColoredTsdfVolume {
                     emit_dc_quad(
                         &cell_to_vert,
                         ch,
-                        [
-                            [x, y - 1, z - 1],
-                            [x, y, z - 1],
-                            [x, y, z],
-                            [x, y - 1, z],
-                        ],
+                        [[x, y - 1, z - 1], [x, y, z - 1], [x, y, z], [x, y - 1, z]],
                         s0 < 0.0,
                         &mut indices,
                     );
@@ -1016,12 +1013,7 @@ impl SparseColoredTsdfVolume {
                     emit_dc_quad(
                         &cell_to_vert,
                         ch,
-                        [
-                            [x - 1, y, z - 1],
-                            [x - 1, y, z],
-                            [x, y, z],
-                            [x, y, z - 1],
-                        ],
+                        [[x - 1, y, z - 1], [x - 1, y, z], [x, y, z], [x, y, z - 1]],
                         s0 < 0.0,
                         &mut indices,
                     );
@@ -1031,12 +1023,7 @@ impl SparseColoredTsdfVolume {
                     emit_dc_quad(
                         &cell_to_vert,
                         ch,
-                        [
-                            [x - 1, y - 1, z],
-                            [x, y - 1, z],
-                            [x, y, z],
-                            [x - 1, y, z],
-                        ],
+                        [[x - 1, y - 1, z], [x, y - 1, z], [x, y, z], [x - 1, y, z]],
                         s0 < 0.0,
                         &mut indices,
                     );
@@ -1056,12 +1043,24 @@ impl SparseColoredTsdfVolume {
     }
 
     fn finite_diff_normal(&self, ch: u16, cell: [i32; 3]) -> [f32; 3] {
-        let sxp = self.sample_composite_voxel(Some(ch), [cell[0] + 1, cell[1], cell[2]]).0;
-        let sxn = self.sample_composite_voxel(Some(ch), [cell[0] - 1, cell[1], cell[2]]).0;
-        let syp = self.sample_composite_voxel(Some(ch), [cell[0], cell[1] + 1, cell[2]]).0;
-        let syn = self.sample_composite_voxel(Some(ch), [cell[0], cell[1] - 1, cell[2]]).0;
-        let szp = self.sample_composite_voxel(Some(ch), [cell[0], cell[1], cell[2] + 1]).0;
-        let szn = self.sample_composite_voxel(Some(ch), [cell[0], cell[1], cell[2] - 1]).0;
+        let sxp = self
+            .sample_composite_voxel(Some(ch), [cell[0] + 1, cell[1], cell[2]])
+            .0;
+        let sxn = self
+            .sample_composite_voxel(Some(ch), [cell[0] - 1, cell[1], cell[2]])
+            .0;
+        let syp = self
+            .sample_composite_voxel(Some(ch), [cell[0], cell[1] + 1, cell[2]])
+            .0;
+        let syn = self
+            .sample_composite_voxel(Some(ch), [cell[0], cell[1] - 1, cell[2]])
+            .0;
+        let szp = self
+            .sample_composite_voxel(Some(ch), [cell[0], cell[1], cell[2] + 1])
+            .0;
+        let szn = self
+            .sample_composite_voxel(Some(ch), [cell[0], cell[1], cell[2] - 1])
+            .0;
         let g = [sxp - sxn, syp - syn, szp - szn];
         if dot3(g, g) > 1e-12 {
             normalize3(g)
@@ -1109,8 +1108,10 @@ impl SparseColoredTsdfVolume {
 
         // QualiaDB SDFB requires strictly ascending `(refinement_level, coordinate)` keys.
         // Deduplicate shared physical brick coordinates across channels via CSG union (`min sdf`).
-        let mut dedup: BTreeMap<[u32; 3], (u16, [f32; TSDF_BRICK_VOXELS], [f32; TSDF_BRICK_VOXELS])> =
-            BTreeMap::new();
+        let mut dedup: BTreeMap<
+            [u32; 3],
+            (u16, [f32; TSDF_BRICK_VOXELS], [f32; TSDF_BRICK_VOXELS]),
+        > = BTreeMap::new();
         for (&(ch, bc), block) in &self.blocks {
             let coord = [
                 (bc[0] - min_bc[0]) as u32,
@@ -1118,7 +1119,11 @@ impl SparseColoredTsdfVolume {
                 (bc[2] - min_bc[2]) as u32,
             ];
             let entry = dedup.entry(coord).or_insert_with(|| {
-                (ch, [self.config.truncation_m; TSDF_BRICK_VOXELS], [0.0; TSDF_BRICK_VOXELS])
+                (
+                    ch,
+                    [self.config.truncation_m; TSDF_BRICK_VOXELS],
+                    [0.0; TSDF_BRICK_VOXELS],
+                )
             });
             for i in 0..TSDF_BRICK_VOXELS {
                 if block.weight[i] > 0.0 && (entry.2[i] <= 0.0 || block.sdf_m[i] < entry.1[i]) {
@@ -1585,8 +1590,10 @@ mod tests {
             48,
             0.16,
         );
-        vol.integrate_frame(channels[0], &f_a, Some(part_a)).unwrap();
-        vol.integrate_frame(channels[1], &f_b, Some(part_b)).unwrap();
+        vol.integrate_frame(channels[0], &f_a, Some(part_a))
+            .unwrap();
+        vol.integrate_frame(channels[1], &f_b, Some(part_b))
+            .unwrap();
         vol.carve_cross_volume_free_space();
 
         // Mid-gap voxel at x = 0.005 must remain empty (positive SDF) in both channels!
@@ -1597,7 +1604,9 @@ mod tests {
         assert!(sdf_1 > 0.0, "channel 1 bridged gap: {sdf_1}");
 
         // Export SDFB v2 payload and verify binary structure + checksum.
-        let (sdfb, header, dir) = vol.export_sdfb_v2(11, 22, SdfBrickEncoding::ScaledI16).unwrap();
+        let (sdfb, header, dir) = vol
+            .export_sdfb_v2(11, 22, SdfBrickEncoding::ScaledI16)
+            .unwrap();
         assert_eq!(&sdfb[0..4], b"SDFB");
         assert_eq!(header.brick_count as usize, dir.len());
         assert!(dir.len() > 0);
@@ -1657,9 +1666,7 @@ mod tests {
         let corner_dist = mesh
             .positions
             .iter()
-            .map(|p| {
-                ((p[0] - 0.08).powi(2) + (p[1] - 0.08).powi(2) + (p[2] - 0.08).powi(2)).sqrt()
-            })
+            .map(|p| ((p[0] - 0.08).powi(2) + (p[1] - 0.08).powi(2) + (p[2] - 0.08).powi(2)).sqrt())
             .fold(f32::INFINITY, f32::min);
         assert!(
             corner_dist < 0.025,

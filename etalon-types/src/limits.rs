@@ -1454,6 +1454,8 @@ mod tests {
             ..Default::default()
         };
         assert!(caps.is_webgpu_compliant());
-        assert!(!caps.flags.contains(DownlevelFlags::CLIP_CONTROL_ZERO_TO_ONE));
+        assert!(!caps
+            .flags
+            .contains(DownlevelFlags::CLIP_CONTROL_ZERO_TO_ONE));
     }
 }

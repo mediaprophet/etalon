@@ -10,8 +10,7 @@
 use std::f32::consts::PI;
 
 const RAW_DEFERRED_RESOLVE_WGSL: &str = include_str!("../shaders/deferred_resolve.wgsl");
-const DEFERRED_RESOLVE_CMF_START_MARKER: &str =
-    "fn eval_cmf_x(lambda: vec4<f32>) -> vec4<f32> {";
+const DEFERRED_RESOLVE_CMF_START_MARKER: &str = "fn eval_cmf_x(lambda: vec4<f32>) -> vec4<f32> {";
 const DEFERRED_RESOLVE_CMF_END_MARKER: &str =
     "// Convert CIE 1931 XYZ to linear sRGB primaries (D65 white point).";
 const DEFERRED_RESOLVE_CMF_ADAPTER_WGSL: &str = r#"
@@ -377,7 +376,10 @@ mod tests {
 
     #[test]
     fn deferred_resolve_cmf_cpu_wgsl_parity_under_1e6() {
-        use super::super::basis::{test_naga_eval::{parse_validate_and_eval, Val}, CIE1931_WYMAN_WGSL};
+        use super::super::basis::{
+            test_naga_eval::{parse_validate_and_eval, Val},
+            CIE1931_WYMAN_WGSL,
+        };
 
         assert!(DEFERRED_RESOLVE_WGSL.contains(CIE1931_WYMAN_WGSL));
         for packet in [

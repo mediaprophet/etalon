@@ -255,17 +255,12 @@ fn step_cosserat_rod_gpu_invocation(
             - qc[1] * nxt.quat_wxyz[1]
             - qc[2] * nxt.quat_wxyz[2]
             - qc[3] * nxt.quat_wxyz[3],
-        qc[0] * nxt.quat_wxyz[1]
-            + qc[1] * nxt.quat_wxyz[0]
-            + qc[2] * nxt.quat_wxyz[3]
+        qc[0] * nxt.quat_wxyz[1] + qc[1] * nxt.quat_wxyz[0] + qc[2] * nxt.quat_wxyz[3]
             - qc[3] * nxt.quat_wxyz[2],
-        qc[0] * nxt.quat_wxyz[2]
-            - qc[1] * nxt.quat_wxyz[3]
+        qc[0] * nxt.quat_wxyz[2] - qc[1] * nxt.quat_wxyz[3]
             + qc[2] * nxt.quat_wxyz[0]
             + qc[3] * nxt.quat_wxyz[1],
-        qc[0] * nxt.quat_wxyz[3]
-            + qc[1] * nxt.quat_wxyz[2]
-            - qc[2] * nxt.quat_wxyz[1]
+        qc[0] * nxt.quat_wxyz[3] + qc[1] * nxt.quat_wxyz[2] - qc[2] * nxt.quat_wxyz[1]
             + qc[3] * nxt.quat_wxyz[0],
     ];
     let sign_w = if dq[0] >= 0.0 { 1.0 } else { -1.0 };
@@ -333,9 +328,11 @@ fn step_cosserat_rod_gpu_invocation(
         a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
         a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
     ];
-    let q_len =
-        (next_q[0] * next_q[0] + next_q[1] * next_q[1] + next_q[2] * next_q[2] + next_q[3] * next_q[3])
-            .sqrt();
+    let q_len = (next_q[0] * next_q[0]
+        + next_q[1] * next_q[1]
+        + next_q[2] * next_q[2]
+        + next_q[3] * next_q[3])
+        .sqrt();
     cur.quat_wxyz = if q_len > 1e-6 {
         [
             next_q[0] / q_len,

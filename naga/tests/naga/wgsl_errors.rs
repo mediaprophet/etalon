@@ -5051,16 +5051,18 @@ fn invalid_clip_distances() {
 
 #[test]
 fn recognized_enable_subgroups_requires_capability() {
-    check(
+    check_success("enable subgroups;");
+    check_with_capabilities(
         "enable subgroups;",
         "\
-error: the `subgroups` enable extension is not supported
+error: the `subgroups` extension is not supported in the current environment
   ┌─ wgsl:1:8
   │
 1 │ enable subgroups;
-  │        ^^^^^^^^^ the `subgroups` enable extension is not supported in the current environment
+  │        ^^^^^^^^^ unsupported enable-extension
 
 ",
+        !Capabilities::SUBGROUP,
     );
 }
 

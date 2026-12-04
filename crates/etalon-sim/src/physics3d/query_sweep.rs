@@ -205,16 +205,15 @@ pub fn cast_capsule<const MAX_LEAVES: usize>(
     }
     let unit_dir = [dir[0] / dir_len, dir[1] / dir_len, dir[2] / dir_len];
     let ext = [radius, radius + half_height, radius];
-    let sweep_aabb = Aabb3D::from_center_half_extents(center, ext).union(
-        &Aabb3D::from_center_half_extents(
+    let sweep_aabb =
+        Aabb3D::from_center_half_extents(center, ext).union(&Aabb3D::from_center_half_extents(
             [
                 center[0] + unit_dir[0] * max_dist,
                 center[1] + unit_dir[1] * max_dist,
                 center[2] + unit_dir[2] * max_dist,
             ],
             ext,
-        ),
-    );
+        ));
 
     let mut candidates = [0u32; 128];
     let cand_count = bvh.overlap_aabb(&sweep_aabb, &mut candidates);
@@ -264,15 +263,25 @@ pub fn cast_capsule<const MAX_LEAVES: usize>(
             let cur_motor = motor_translate(cur_center);
 
             let (dist, pt_seg, pt_target, mut out_normal) = match *target_shape {
-                ColliderShape3D::SdfAnalytical { ref primitive } => {
-                    closest_segment_to_sdf(cur_center, half_height.max(0.0), primitive, target_motor)
-                }
-                ColliderShape3D::Cuboid { half_extents } => {
-                    closest_segment_to_cuboid(cur_center, half_height.max(0.0), half_extents, target_motor)
-                }
+                ColliderShape3D::SdfAnalytical { ref primitive } => closest_segment_to_sdf(
+                    cur_center,
+                    half_height.max(0.0),
+                    primitive,
+                    target_motor,
+                ),
+                ColliderShape3D::Cuboid { half_extents } => closest_segment_to_cuboid(
+                    cur_center,
+                    half_height.max(0.0),
+                    half_extents,
+                    target_motor,
+                ),
                 _ => {
-                    let (d, pa, pb, n) =
-                        gjk_segment_closest_distance(&seg_shape, &cur_motor, target_shape, target_motor);
+                    let (d, pa, pb, n) = gjk_segment_closest_distance(
+                        &seg_shape,
+                        &cur_motor,
+                        target_shape,
+                        target_motor,
+                    );
                     (d, pa, pb, n)
                 }
             };
@@ -280,9 +289,12 @@ pub fn cast_capsule<const MAX_LEAVES: usize>(
             let gap = dist - radius;
             if gap <= 1e-4 {
                 if dist <= 1e-4 {
-                    if let Some(np) =
-                        compute_narrowphase_contact(&full_capsule, &cur_motor, target_shape, target_motor)
-                    {
+                    if let Some(np) = compute_narrowphase_contact(
+                        &full_capsule,
+                        &cur_motor,
+                        target_shape,
+                        target_motor,
+                    ) {
                         out_normal = [-np.normal[0], -np.normal[1], -np.normal[2]];
                     }
                 }
@@ -383,7 +395,11 @@ pub fn cast_capsule_triangle_blocks(
                     continue;
                 }
                 // Refine interval `[prev_t, t]` via binary search when `s > 0`.
-                let mut lo = if s > 0 { ((s - 1) as f32 * dt_t).max(0.0) } else { 0.0 };
+                let mut lo = if s > 0 {
+                    ((s - 1) as f32 * dt_t).max(0.0)
+                } else {
+                    0.0
+                };
                 let mut hi = t;
                 let mut best_tri = hit;
                 if s > 0 {
@@ -658,7 +674,12 @@ fn gjk_segment_closest_distance(
         let vw = dot3(closest_v, w.point);
         if d2 - vw <= 1e-8 * d2.max(1e-4) {
             let d = d2.sqrt();
-            return (d, closest_a, closest_b, [closest_v[0] / d, closest_v[1] / d, closest_v[2] / d]);
+            return (
+                d,
+                closest_a,
+                closest_b,
+                [closest_v[0] / d, closest_v[1] / d, closest_v[2] / d],
+            );
         }
 
         let mut dup = false;
@@ -672,7 +693,12 @@ fn gjk_segment_closest_distance(
         }
         if dup {
             let d = d2.sqrt();
-            return (d, closest_a, closest_b, [closest_v[0] / d, closest_v[1] / d, closest_v[2] / d]);
+            return (
+                d,
+                closest_a,
+                closest_b,
+                [closest_v[0] / d, closest_v[1] / d, closest_v[2] / d],
+            );
         }
 
         simplex[len] = w;
@@ -753,7 +779,12 @@ fn reduce_dist_simplex(
             (pt, pa, pb, false)
         }
         4 => {
-            let faces = [(3usize, 2, 1, 0usize), (3, 1, 0, 2), (3, 0, 2, 1), (2, 1, 0, 3)];
+            let faces = [
+                (3usize, 2, 1, 0usize),
+                (3, 1, 0, 2),
+                (3, 0, 2, 1),
+                (2, 1, 0, 3),
+            ];
             let mut any_visible = false;
             let mut any_nondeg = false;
             let mut best_d2 = f32::INFINITY;
@@ -921,14 +952,7 @@ fn add_weighted2(a: [f32; 3], wa: f32, b: [f32; 3], wb: f32) -> [f32; 3] {
 }
 
 #[inline]
-fn add_weighted3(
-    a: [f32; 3],
-    wa: f32,
-    b: [f32; 3],
-    wb: f32,
-    c: [f32; 3],
-    wc: f32,
-) -> [f32; 3] {
+fn add_weighted3(a: [f32; 3], wa: f32, b: [f32; 3], wb: f32, c: [f32; 3], wc: f32) -> [f32; 3] {
     [
         a[0] * wa + b[0] * wb + c[0] * wc,
         a[1] * wa + b[1] * wb + c[1] * wc,

@@ -1231,10 +1231,11 @@ fn main(@builtin(subgroup_invocation_id) lane: u32) {
     _ = subgroupAdd(lane);
 }
 ";
-    let mut frontend = crate::front::wgsl::Frontend::new_with_options(crate::front::wgsl::Options {
-        capabilities: crate::valid::Capabilities::SUBGROUP,
-        ..crate::front::wgsl::Options::new()
-    });
+    let mut frontend =
+        crate::front::wgsl::Frontend::new_with_options(crate::front::wgsl::Options {
+            capabilities: crate::valid::Capabilities::SUBGROUP,
+            ..crate::front::wgsl::Options::new()
+        });
     assert!(frontend.parse(source).is_ok());
 
     let mut without_subgroups =
