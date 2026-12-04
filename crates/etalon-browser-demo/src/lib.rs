@@ -29,7 +29,9 @@ mod domain_tensor;
 #[cfg(target_arch = "wasm32")]
 mod backend_contracts;
 #[cfg(target_arch = "wasm32")]
-pub use backend_contracts::inspect_adapter_contract;
+pub use backend_contracts::{
+    inspect_adapter_contract, WebGl2TextureBudgetContract, MAX_COMBINED_TEXTURES_PER_PASS,
+};
 
 #[cfg(target_arch = "wasm32")]
 mod adapter_control;
