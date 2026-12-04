@@ -289,7 +289,7 @@ const SPECTRAL_NODES_NM: [f32; SPECTRAL_NODE_COUNT] = [
 const XYZ_D65_NORM: [f32; 3] = [0.235_013_57, 0.239_323_28, 0.235_023_28];
 const ILLUM_6504_Y_REF: f32 = 4.178_453_4;
 const PLANCK_C2_NM_K: f32 = 1.438_776_9e7;
-const PLANCK_10UM_C2_OVER_LAM_K: f32 = 1438.776_9;
+const PLANCK_10UM_C2_OVER_LAM_K: f32 = 1_438.776_9;
 
 #[inline]
 fn planck_relative_vis(lambda_nm: f32, temp_k: f32) -> f32 {

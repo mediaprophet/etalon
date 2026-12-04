@@ -4147,22 +4147,22 @@ fn main() {
         let (no_contraction_ids, float_arith_ids, int_arith_ids) =
             collect_decorated_results(&strict_words);
         assert!(
-            float_arith_ids.iter().any(|(op, _)| *op == spirv::Op::FAdd)
-                && float_arith_ids.iter().any(|(op, _)| *op == spirv::Op::FMul)
+            float_arith_ids.iter().any(|&(op, _)| op == spirv::Op::FAdd)
+                && float_arith_ids.iter().any(|&(op, _)| op == spirv::Op::FMul)
         );
         assert!(
-            int_arith_ids.iter().any(|(op, _)| *op == spirv::Op::IAdd)
-                && int_arith_ids.iter().any(|(op, _)| *op == spirv::Op::IMul)
+            int_arith_ids.iter().any(|&(op, _)| op == spirv::Op::IAdd)
+                && int_arith_ids.iter().any(|&(op, _)| op == spirv::Op::IMul)
         );
-        for (op, id) in &float_arith_ids {
+        for &(op, id) in &float_arith_ids {
             assert!(
-                no_contraction_ids.contains(id),
+                no_contraction_ids.contains(&id),
                 "missing NoContraction decoration on {op:?} result %{id}"
             );
         }
-        for (op, id) in &int_arith_ids {
+        for &(op, id) in &int_arith_ids {
             assert!(
-                !no_contraction_ids.contains(id),
+                !no_contraction_ids.contains(&id),
                 "unexpected NoContraction decoration on integer {op:?} result %{id}"
             );
         }

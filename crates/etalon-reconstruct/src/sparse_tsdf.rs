@@ -1609,7 +1609,7 @@ mod tests {
             .unwrap();
         assert_eq!(&sdfb[0..4], b"SDFB");
         assert_eq!(header.brick_count as usize, dir.len());
-        assert!(dir.len() > 0);
+        assert!(!dir.is_empty());
         assert_eq!(
             crc32c_castagnoli(&sdfb[SDFB_HEADER_BYTES..]),
             header.payload_crc32c

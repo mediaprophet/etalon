@@ -1,3 +1,5 @@
+enable subgroups;
+
 var<private> global: u32;
 var<private> global_1: u32;
 var<private> global_2: u32;

@@ -1,3 +1,5 @@
+enable subgroups;
+
 var<private> global: u32;
 
 fn function_() {

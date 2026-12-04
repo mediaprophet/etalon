@@ -1,3 +1,5 @@
+enable subgroups;
+
 fn function_() {
     subgroupBarrier();
     subgroupBarrier();

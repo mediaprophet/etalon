@@ -1,4 +1,5 @@
 enable etalon_int16;
+enable subgroups;
 
 struct UniformCompatible {
     val_u32_: u32,
