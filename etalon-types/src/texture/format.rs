@@ -802,7 +802,48 @@ impl TextureFormat {
     /// Returns `true` for BCn compressed formats.
     #[must_use]
     pub fn is_bcn(&self) -> bool {
-        self.required_features() == Features::TEXTURE_COMPRESSION_BC
+        matches!(
+            *self,
+            Self::Bc1RgbaUnorm
+                | Self::Bc1RgbaUnormSrgb
+                | Self::Bc2RgbaUnorm
+                | Self::Bc2RgbaUnormSrgb
+                | Self::Bc3RgbaUnorm
+                | Self::Bc3RgbaUnormSrgb
+                | Self::Bc4RUnorm
+                | Self::Bc4RSnorm
+                | Self::Bc5RgUnorm
+                | Self::Bc5RgSnorm
+                | Self::Bc6hRgbUfloat
+                | Self::Bc6hRgbFloat
+                | Self::Bc7RgbaUnorm
+                | Self::Bc7RgbaUnormSrgb
+        )
+    }
+
+    /// Returns `true` if `device_features` admits using this texture format.
+    ///
+    /// BC1–BC5 (`S3TC` + `RGTC`) formats are admitted when either
+    /// [`Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC`] or [`Features::TEXTURE_COMPRESSION_BC`]
+    /// is enabled on the device.
+    #[must_use]
+    pub fn is_supported_by(&self, device_features: Features) -> bool {
+        if device_features.contains(self.required_features()) {
+            return true;
+        }
+        matches!(
+            *self,
+            Self::Bc1RgbaUnorm
+                | Self::Bc1RgbaUnormSrgb
+                | Self::Bc2RgbaUnorm
+                | Self::Bc2RgbaUnormSrgb
+                | Self::Bc3RgbaUnorm
+                | Self::Bc3RgbaUnormSrgb
+                | Self::Bc4RUnorm
+                | Self::Bc4RSnorm
+                | Self::Bc5RgUnorm
+                | Self::Bc5RgSnorm
+        ) && device_features.contains(Features::TEXTURE_COMPRESSION_BC)
     }
 
     /// Returns `true` for ASTC compressed formats.
@@ -882,8 +923,9 @@ impl TextureFormat {
             | Self::Bc4RUnorm
             | Self::Bc4RSnorm
             | Self::Bc5RgUnorm
-            | Self::Bc5RgSnorm
-            | Self::Bc6hRgbUfloat
+            | Self::Bc5RgSnorm => Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC,
+
+            Self::Bc6hRgbUfloat
             | Self::Bc6hRgbFloat
             | Self::Bc7RgbaUnorm
             | Self::Bc7RgbaUnormSrgb => Features::TEXTURE_COMPRESSION_BC,
@@ -2792,6 +2834,46 @@ mod tests {
             } else {
                 assert!(!format.has_stencil_aspect());
             }
+        }
+    }
+
+    #[test]
+    fn bc_split_required_features_and_support() {
+        let s3tc_rgtc_formats = [
+            TextureFormat::Bc1RgbaUnorm,
+            TextureFormat::Bc1RgbaUnormSrgb,
+            TextureFormat::Bc2RgbaUnorm,
+            TextureFormat::Bc2RgbaUnormSrgb,
+            TextureFormat::Bc3RgbaUnorm,
+            TextureFormat::Bc3RgbaUnormSrgb,
+            TextureFormat::Bc4RUnorm,
+            TextureFormat::Bc4RSnorm,
+            TextureFormat::Bc5RgUnorm,
+            TextureFormat::Bc5RgSnorm,
+        ];
+        let bptc_formats = [
+            TextureFormat::Bc6hRgbUfloat,
+            TextureFormat::Bc6hRgbFloat,
+            TextureFormat::Bc7RgbaUnorm,
+            TextureFormat::Bc7RgbaUnormSrgb,
+        ];
+
+        for format in s3tc_rgtc_formats {
+            assert!(format.is_bcn());
+            assert_eq!(
+                format.required_features(),
+                Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC
+            );
+            assert!(format.is_supported_by(Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC));
+            assert!(format.is_supported_by(Features::TEXTURE_COMPRESSION_BC));
+            assert!(!format.is_supported_by(Features::empty()));
+        }
+
+        for format in bptc_formats {
+            assert!(format.is_bcn());
+            assert_eq!(format.required_features(), Features::TEXTURE_COMPRESSION_BC);
+            assert!(!format.is_supported_by(Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC));
+            assert!(format.is_supported_by(Features::TEXTURE_COMPRESSION_BC));
         }
     }
 }

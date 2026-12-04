@@ -128,3 +128,28 @@ fn evaluate_sggx_ground_brdf(
 
     return (diffuse_brdf + vec3<f32>(specular_brdf)) * sggx.light_dir.w;
 }
+
+fn evaluate_nilson_kuusk_gap_probability(
+    lai: f32,
+    clumping_omega: f32,
+    cos_theta: f32
+) -> f32 {
+    let mu = max(cos_theta, 0.05);
+    let g_ross = 0.5;
+    let tau = (g_ross * clamp(clumping_omega, 0.05, 1.5) * max(lai, 0.0)) / mu;
+    return clamp(exp(-tau), 0.0, 1.0);
+}
+
+fn evaluate_spectral_go_crown_transmittance(
+    lai: f32,
+    clumping_omega: f32,
+    cos_theta: f32,
+    single_scattering_albedo: vec3<f32>
+) -> vec3<f32> {
+    let mu = max(cos_theta, 0.05);
+    let g_ross = 0.5;
+    let tau_clumped = (g_ross * clamp(clumping_omega, 0.05, 1.5) * max(lai, 0.0)) / mu;
+    let omega = clamp(single_scattering_albedo, vec3<f32>(0.0), vec3<f32>(0.999));
+    let atten = sqrt(max(vec3<f32>(1.0) - omega, vec3<f32>(0.001)));
+    return clamp(exp(-tau_clumped * atten), vec3<f32>(0.0), vec3<f32>(1.0));
+}

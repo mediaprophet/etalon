@@ -24,6 +24,7 @@ pub mod fracture_csg;
 pub mod gjk_epa;
 pub mod joints;
 pub mod manifold;
+pub mod quad_bvh64;
 pub mod query_ray;
 pub mod query_sweep;
 pub mod ragdoll;
@@ -55,16 +56,35 @@ pub use manifold::{
     ContactManifold3D, ContactPoint3D, MAX_MANIFOLD_CONTACTS, MAX_MANIFOLD_POINTS,
     PERSISTENT_CONTACT_THRESHOLD_SQ,
 };
+pub use quad_bvh64::{
+    build_quad_bvh64_sah_into, collide_capsule_triangle_block,
+    collide_segment_capsule_triangle_block, collide_sphere_triangle_block,
+    cook_triangle_blocks_soa4_into, f16_to_f32, overlap_quad_bvh64_aabb, pack_quad_bvh64_leaf,
+    raycast_quad_bvh64_candidates, raycast_triangle_block_soa4, round_f32_to_f16_neg_inf,
+    round_f32_to_f16_pos_inf, simd_ray_aabb_4, triangle_aabb_in_block, unpack_quad_bvh64_leaf,
+    QuadBvh64, QuadBvh64Node, TriEdgeKey, TriangleBlockContact, TriangleBlockSoA4,
+    QUAD_BVH64_EMPTY, QUAD_BVH64_LEAF_FLAG, QUAD_BVH64_SAH_BINS, TRI_EDGE0_ACTIVE,
+    TRI_EDGE1_ACTIVE, TRI_EDGE2_ACTIVE, TRI_VERT0_ACTIVE, TRI_VERT1_ACTIVE, TRI_VERT2_ACTIVE,
+};
 pub use query_ray::{
     cast_ray, ray_sdf_local, ray_sphere_local, ray_triangle_moller_trumbore, raycast_collider,
     RayHit3D,
 };
-pub use query_sweep::{cast_capsule, cast_sphere, overlap_aabb, ShapeCastHit3D};
-pub use ragdoll::{ArticulatedRagdoll, RagdollLimbBinding, RagdollMode};
+pub use query_sweep::{
+    cast_capsule, cast_capsule_triangle_blocks, cast_sphere, overlap_aabb, ShapeCastHit3D,
+};
+pub use ragdoll::{
+    solve_ragdoll_joint_pd, ArticulatedRagdoll, RagdollJointMotorPd, RagdollLimbBinding,
+    RagdollMode, SwingTwistConeLimits,
+};
 pub use response_ode::{
     step_spring, step_thermal, DrivenSpring, ODEFunction4D, ODEState4D, ResponseOdeError,
     ResponseOdeResult, Rk4Integrator4D, SpringState, ThermalTargets,
 };
 pub use sdf_collider::{evaluate_smooth_minimum_sdf, SdfPrimitive};
 pub use shapes::{ColliderShape3D, MAX_CONVEX_HULL_POINTS};
-pub use xpbd_solver::{step_xpbd_world, RigidBody3D, RigidBodyType3D};
+pub use xpbd_solver::{
+    build_islands_zero_heap, compute_narrowphase_world64, step_xpbd_world,
+    step_xpbd_world64, step_xpbd_world_configured, ConstraintColoring, RigidBody3D,
+    RigidBodyType3D, SimIslandBuilder, WorldMotor64, XpbdSolverConfig,
+};

@@ -21,6 +21,7 @@ pub(crate) struct EnableExtensions {
     etalon_int16: bool,
     clip_distances: bool,
     etalon_cooperative_matrix: bool,
+    subgroups: bool,
     draw_index: bool,
     primitive_index: bool,
     per_vertex: bool,
@@ -40,6 +41,7 @@ impl EnableExtensions {
             dual_source_blending: false,
             clip_distances: false,
             etalon_cooperative_matrix: false,
+            subgroups: false,
             draw_index: false,
             primitive_index: false,
             per_vertex: false,
@@ -66,6 +68,7 @@ impl EnableExtensions {
             ImplementedEnableExtension::EtalonCooperativeMatrix => {
                 &mut self.etalon_cooperative_matrix
             }
+            ImplementedEnableExtension::Subgroups => &mut self.subgroups,
             ImplementedEnableExtension::DrawIndex => &mut self.draw_index,
             ImplementedEnableExtension::PrimitiveIndex => &mut self.primitive_index,
             ImplementedEnableExtension::EtalonPerVertex => &mut self.per_vertex,
@@ -91,6 +94,7 @@ impl EnableExtensions {
             ImplementedEnableExtension::EtalonInt16 => self.etalon_int16,
             ImplementedEnableExtension::ClipDistances => self.clip_distances,
             ImplementedEnableExtension::EtalonCooperativeMatrix => self.etalon_cooperative_matrix,
+            ImplementedEnableExtension::Subgroups => self.subgroups,
             ImplementedEnableExtension::DrawIndex => self.draw_index,
             ImplementedEnableExtension::PrimitiveIndex => self.primitive_index,
             ImplementedEnableExtension::EtalonPerVertex => self.per_vertex,
@@ -173,7 +177,7 @@ impl EnableExtension {
             Self::COOPERATIVE_MATRIX => {
                 Self::Implemented(ImplementedEnableExtension::EtalonCooperativeMatrix)
             }
-            Self::SUBGROUPS => Self::Unimplemented(UnimplementedEnableExtension::Subgroups),
+            Self::SUBGROUPS => Self::Implemented(ImplementedEnableExtension::Subgroups),
             Self::DRAW_INDEX => Self::Implemented(ImplementedEnableExtension::DrawIndex),
             Self::PRIMITIVE_INDEX => Self::Implemented(ImplementedEnableExtension::PrimitiveIndex),
             Self::PER_VERTEX => Self::Implemented(ImplementedEnableExtension::EtalonPerVertex),
@@ -196,6 +200,7 @@ impl EnableExtension {
                     Self::RAY_QUERY_VERTEX_RETURN
                 }
                 ImplementedEnableExtension::EtalonCooperativeMatrix => Self::COOPERATIVE_MATRIX,
+                ImplementedEnableExtension::Subgroups => Self::SUBGROUPS,
                 ImplementedEnableExtension::DualSourceBlending => Self::DUAL_SOURCE_BLENDING,
                 ImplementedEnableExtension::F16 => Self::F16,
                 ImplementedEnableExtension::ClipDistances => Self::CLIP_DISTANCES,
@@ -207,9 +212,7 @@ impl EnableExtension {
                 ImplementedEnableExtension::EtalonInt16 => Self::INT16,
                 ImplementedEnableExtension::EtalonDebugPrintf => Self::DEBUG_PRINTF,
             },
-            Self::Unimplemented(kind) => match kind {
-                UnimplementedEnableExtension::Subgroups => Self::SUBGROUPS,
-            },
+            Self::Unimplemented(kind) => match kind {},
         }
     }
 }
@@ -247,6 +250,12 @@ pub enum ImplementedEnableExtension {
     EtalonRayTracingPipeline,
     /// Enables the `etalon_cooperative_matrix` extension, native only.
     EtalonCooperativeMatrix,
+    /// Enables subgroup built-ins and operations in WGSL.
+    ///
+    /// In the WGSL standard, this corresponds to [`enable subgroups;`].
+    ///
+    /// [`enable subgroups;`]: https://www.w3.org/TR/WGSL/#extension-subgroups
+    Subgroups,
     /// Enables the `draw_index` builtin. Not currently part of the WGSL spec but probably will be at some point.
     DrawIndex,
     /// Enables the `@builtin(primitive_index)` attribute in WGSL.
@@ -276,6 +285,7 @@ impl ImplementedEnableExtension {
         Self::EtalonRayQueryVertexReturn,
         Self::EtalonRayTracingPipeline,
         Self::EtalonCooperativeMatrix,
+        Self::Subgroups,
         Self::DrawIndex,
         Self::PrimitiveIndex,
         Self::EtalonPerVertex,
@@ -300,6 +310,7 @@ impl ImplementedEnableExtension {
             Self::EtalonRayQuery => C::RAY_QUERY,
             Self::EtalonRayQueryVertexReturn => C::RAY_HIT_VERTEX_POSITION,
             Self::EtalonCooperativeMatrix => C::COOPERATIVE_MATRIX,
+            Self::Subgroups => C::SUBGROUP,
             Self::EtalonRayTracingPipeline => C::RAY_TRACING_PIPELINE,
             Self::DrawIndex => C::DRAW_INDEX,
             Self::PrimitiveIndex => C::PRIMITIVE_INDEX,
@@ -332,19 +343,10 @@ fn test_manual_variants_array_is_correct() {
 /// A variant of [`EnableExtension::Unimplemented`].
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
-pub enum UnimplementedEnableExtension {
-    /// Enables subgroup built-ins in all languages.
-    ///
-    /// In the WGSL standard, this corresponds to [`enable subgroups;`].
-    ///
-    /// [`enable subgroups;`]: https://www.w3.org/TR/WGSL/#extension-subgroups
-    Subgroups,
-}
+pub enum UnimplementedEnableExtension {}
 
 impl UnimplementedEnableExtension {
     pub(crate) const fn tracking_issue_num(self) -> u16 {
-        match self {
-            Self::Subgroups => 5555,
-        }
+        match self {}
     }
 }

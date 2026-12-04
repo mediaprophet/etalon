@@ -196,3 +196,33 @@ fn shadow_mask_fragment(input: ShadowVertexOutput) {
         discard;
     }
 }
+
+fn eval_canopy_optical_transmittance(
+    path_lai: f32,
+    clumping_omega: f32,
+    cos_zenith: f32
+) -> f32 {
+    let lai = max(path_lai, 0.0);
+    let omega = clamp(clumping_omega, 0.05, 1.5);
+    let mu = max(cos_zenith, 0.05);
+    let g_ross = 0.5;
+    let optical_depth = (g_ross * omega * lai) / mu;
+    return clamp(exp(-optical_depth), 0.0, 1.0);
+}
+
+fn march_heightfield_canopy_shadow_4step(
+    heights_above_ray: vec4<f32>,
+    step_len_m: f32,
+    extinction_k: f32
+) -> f32 {
+    let step_m = max(step_len_m, 0.0);
+    let k = max(extinction_k, 0.0);
+    let penumbra_m = max(step_m * 0.25, 0.5);
+    let occ = clamp(
+        heights_above_ray / vec4<f32>(penumbra_m),
+        vec4<f32>(0.0),
+        vec4<f32>(1.0)
+    );
+    let optical_depth = dot(occ, vec4<f32>(1.0)) * k * step_m;
+    return clamp(exp(-optical_depth), 0.0, 1.0);
+}

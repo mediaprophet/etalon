@@ -244,6 +244,26 @@ bitflags::bitflags! {
         /// `GL_ARB_shader_image_load_store`; GLES needs `GL_NV_image_formats`
         /// (which itself depends on `GL_EXT_texture_norm16`).
         const TEXTURE_FORMAT_NORM16_STORAGE = 1 << 20;
+        /// Supports native `[0, 1]` clip-space depth via `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`.
+        const CLIP_CONTROL_ZERO_TO_ONE = 1 << 21;
+    }
+}
+
+#[cfg(not(webgl))]
+pub(super) type ClipControlFun = unsafe extern "system" fn(u32, u32);
+
+#[cfg(not(webgl))]
+pub(super) unsafe fn load_clip_control(
+    mut loader: impl FnMut(&str) -> *const core::ffi::c_void,
+) -> Option<ClipControlFun> {
+    let mut ptr = loader("glClipControl");
+    if ptr.is_null() {
+        ptr = loader("glClipControlEXT");
+    }
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { core::mem::transmute::<*const core::ffi::c_void, ClipControlFun>(ptr) })
     }
 }
 
@@ -292,6 +312,7 @@ struct AdapterShared {
     program_cache: Mutex<ProgramCache>,
     es: bool,
     emulate_readonly_storage: bool,
+    clip_control_zero_to_one: bool,
 
     /// Result of `gl.get_parameter_i32(glow::MAX_SAMPLES)`.
     /// Cached here so it doesn't need to be queried every time texture format capabilities are requested.
@@ -313,6 +334,7 @@ impl fmt::Debug for AdapterShared {
             program_cache: _,
             es,
             emulate_readonly_storage,
+            clip_control_zero_to_one,
             max_msaa_samples,
         } = self;
         f.debug_struct("AdapterShared")
@@ -325,6 +347,7 @@ impl fmt::Debug for AdapterShared {
             .field("next_shader_id", next_shader_id)
             .field("es", es)
             .field("emulate_readonly_storage", emulate_readonly_storage)
+            .field("clip_control_zero_to_one", clip_control_zero_to_one)
             .field("max_msaa_samples", max_msaa_samples)
             .finish_non_exhaustive()
     }

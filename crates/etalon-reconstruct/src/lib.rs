@@ -19,6 +19,7 @@ mod export;
 mod mesh;
 mod occupancy;
 mod raster;
+pub mod sparse_tsdf;
 mod surface;
 
 pub use camera::{Aabb, OrthoCamera, ViewKind};
@@ -30,6 +31,12 @@ pub use occupancy::{
     MAT_EPICARDIAL_FAT, MAT_LUMEN, MAT_MYOCARDIUM,
 };
 pub use raster::{Raster, Silhouette};
+pub use sparse_tsdf::{
+    graph_color_volumes, BlockCoord, DepthNormalRgbFrame, DepthProjection, SdfBrickDirectoryEntry,
+    SdfBrickEncoding, SdfBrickHeader, SparseColoredTsdfVolume, SparseTsdfConfig, TsdfBlock8x8x8,
+    SDFB_HEADER_BYTES, SDFB_MAGIC, SDFB_RECORD_BYTES, SDFB_VERSION_V2, TSDF_BRICK_DIM,
+    TSDF_BRICK_VOXELS,
+};
 
 use std::path::{Path, PathBuf};
 

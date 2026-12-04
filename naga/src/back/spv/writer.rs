@@ -4054,3 +4054,131 @@ fn test_write_physical_layout() {
     writer.write_physical_layout();
     assert_eq!(writer.physical_layout.bound, 3);
 }
+
+#[cfg(all(test, feature = "wgsl-in"))]
+mod tests {
+    use alloc::{collections::BTreeSet, vec::Vec};
+
+    use crate::back::spv::{write_vec, Options, PipelineOptions, WriterFlags};
+
+    fn collect_decorated_results(
+        words: &[u32],
+    ) -> (
+        BTreeSet<u32>,
+        Vec<(spirv::Op, u32)>,
+        Vec<(spirv::Op, u32)>,
+    ) {
+        let mut no_contraction_ids = BTreeSet::new();
+        let mut float_arith_ids = Vec::new();
+        let mut int_arith_ids = Vec::new();
+
+        let mut cursor = 5;
+        while cursor < words.len() {
+            let word0 = words[cursor];
+            let word_count = (word0 >> 16) as usize;
+            let opcode = (word0 & 0xFFFF) as u16;
+            if opcode == spirv::Op::Decorate as u16
+                && word_count >= 3
+                && words[cursor + 2] == spirv::Decoration::NoContraction as u32
+            {
+                no_contraction_ids.insert(words[cursor + 1]);
+            } else if word_count >= 3 {
+                if let Some(op) = spirv::Op::from_u32(opcode as u32) {
+                    match op {
+                        spirv::Op::FAdd
+                        | spirv::Op::FSub
+                        | spirv::Op::FMul
+                        | spirv::Op::FDiv
+                        | spirv::Op::FRem
+                        | spirv::Op::VectorTimesScalar
+                        | spirv::Op::MatrixTimesScalar
+                        | spirv::Op::VectorTimesMatrix
+                        | spirv::Op::MatrixTimesVector
+                        | spirv::Op::MatrixTimesMatrix => float_arith_ids.push((op, words[cursor + 2])),
+                        spirv::Op::IAdd | spirv::Op::ISub | spirv::Op::IMul => {
+                            int_arith_ids.push((op, words[cursor + 2]));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            cursor += word_count;
+        }
+        (no_contraction_ids, float_arith_ids, int_arith_ids)
+    }
+
+    #[test]
+    fn ieee_strict_math_emits_no_contraction_decorations() {
+        let source = r#"
+@group(0) @binding(0) var<storage, read> input_f: array<f32>;
+@group(0) @binding(1) var<storage, read_write> output_f: array<f32>;
+@group(0) @binding(2) var<storage, read_write> output_i: array<u32>;
+@group(0) @binding(3) var<storage, read> input_i: array<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+    let a = input_f[0];
+    let b = input_f[1];
+    let c = input_f[2];
+    let prod = a * b;
+    let sum = prod + c;
+    let diff = sum - a;
+    let quot = diff / b;
+    let rem = quot % c;
+    let v = vec2<f32>(a, b) * c;
+    let m = mat2x2<f32>(a, b, c, sum) + mat2x2<f32>(b, c, a, diff);
+    output_f[0] = rem + v.x + (m * vec2<f32>(1.0, 2.0)).y;
+    output_i[0] = input_i[0] * input_i[1] + input_i[2];
+}
+"#;
+        let module = crate::front::wgsl::parse_str(source).unwrap();
+        let info = crate::valid::Validator::new(
+            crate::valid::ValidationFlags::all(),
+            crate::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+        let pipeline = PipelineOptions {
+            shader_stage: crate::ShaderStage::Compute,
+            entry_point: "main".into(),
+        };
+
+        let mut strict_options = Options::default();
+        strict_options.flags |= WriterFlags::IEEE_STRICT_MATH;
+        let strict_words = write_vec(&module, &info, &strict_options, Some(&pipeline)).unwrap();
+        let (no_contraction_ids, float_arith_ids, int_arith_ids) =
+            collect_decorated_results(&strict_words);
+        assert!(
+            float_arith_ids
+                .iter()
+                .any(|(op, _)| *op == spirv::Op::FAdd)
+                && float_arith_ids
+                    .iter()
+                    .any(|(op, _)| *op == spirv::Op::FMul)
+        );
+        assert!(
+            int_arith_ids.iter().any(|(op, _)| *op == spirv::Op::IAdd)
+                && int_arith_ids.iter().any(|(op, _)| *op == spirv::Op::IMul)
+        );
+        for (op, id) in &float_arith_ids {
+            assert!(
+                no_contraction_ids.contains(id),
+                "missing NoContraction decoration on {op:?} result %{id}"
+            );
+        }
+        for (op, id) in &int_arith_ids {
+            assert!(
+                !no_contraction_ids.contains(id),
+                "unexpected NoContraction decoration on integer {op:?} result %{id}"
+            );
+        }
+
+        let relaxed_words =
+            write_vec(&module, &info, &Options::default(), Some(&pipeline)).unwrap();
+        let (relaxed_decorations, _, _) = collect_decorated_results(&relaxed_words);
+        assert!(
+            relaxed_decorations.is_empty(),
+            "expected no NoContraction decorations when IEEE_STRICT_MATH is disabled"
+        );
+    }
+}

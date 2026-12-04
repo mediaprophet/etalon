@@ -108,7 +108,11 @@ pub use input::{
     KEY_ARROW_RIGHT, KEY_ARROW_UP, KEY_D, KEY_E, KEY_ESCAPE, KEY_Q, KEY_S, KEY_SHIFT, KEY_SPACE,
     KEY_TAB, KEY_W, MAX_TOUCH_POINTS,
 };
-pub use kinematics::{RoverKinematics, VehicleChassisConfig, VehicleState, WheelConfig};
+pub use kinematics::{
+    DriveLayout, LandVehicle6Dof, PowertrainConfig, RoverKinematics, SuspensionCastMode,
+    VehicleChassisConfig, VehicleConfig6Dof, VehicleInput6Dof, VehicleState, WheelConfig,
+    WheelMount6Dof, WheelSide, WheelState6Dof, MAX_GEARS, MAX_VEHICLE_WHEELS,
+};
 pub use leaf_biophysics::{
     LeafEconomicsProfile, LeafVascularSkeleton, VeinEdge, MAX_VEIN_EDGES, NO_PARENT_VEIN,
 };
@@ -125,14 +129,21 @@ pub use optics::{
     PURE_WATER_RAYLEIGH_RGB, WAVELENGTH_BLUE_NM, WAVELENGTH_GREEN_NM, WAVELENGTH_RED_NM,
 };
 pub use physics3d::{
-    cast_capsule, cast_ray, cast_sphere, compute_narrowphase_contact,
+    build_islands_zero_heap, build_quad_bvh64_sah_into, cast_capsule,
+    cast_capsule_triangle_blocks, cast_ray, cast_sphere, collide_capsule_triangle_block,
+    collide_segment_capsule_triangle_block, collide_sphere_triangle_block,
+    compute_narrowphase_contact, compute_narrowphase_world64, cook_triangle_blocks_soa4_into,
     couple_rigid_body_with_botanical_stem, couple_rigid_body_with_hydro,
     couple_rigid_body_with_soil, evaluate_and_fracture_body, gjk_intersect, overlap_aabb,
-    step_spring, step_thermal, step_xpbd_world, Aabb3D, ArticulatedRagdoll, BallMotorJoint,
-    BroadphaseBvh, ColliderShape3D, ContactManifold3D, ContactPoint3D, DrivenSpring,
-    FixedMotorJoint, FractureOutcome3D, MotorJoint3D, NarrowphaseContact, RagdollMode, RayHit3D,
-    RevoluteMotorJoint, RigidBody3D, RigidBodyType3D, SdfPrimitive, ShapeCastHit3D, SpringState,
-    SpringSuspensionJoint, ThermalTargets,
+    overlap_quad_bvh64_aabb, raycast_quad_bvh64_candidates, raycast_triangle_block_soa4,
+    solve_ragdoll_joint_pd, step_spring, step_thermal, step_xpbd_world, step_xpbd_world64,
+    step_xpbd_world_configured, Aabb3D, ArticulatedRagdoll, BallMotorJoint, BroadphaseBvh,
+    ColliderShape3D, ConstraintColoring, ContactManifold3D, ContactPoint3D, DrivenSpring,
+    FixedMotorJoint, FractureOutcome3D, MotorJoint3D, NarrowphaseContact, QuadBvh64,
+    QuadBvh64Node, RagdollJointMotorPd, RagdollMode, RayHit3D, RevoluteMotorJoint, RigidBody3D,
+    RigidBodyType3D, SdfPrimitive, ShapeCastHit3D, SimIslandBuilder, SpringState,
+    SpringSuspensionJoint, SwingTwistConeLimits, ThermalTargets, TriEdgeKey,
+    TriangleBlockContact, TriangleBlockSoA4, WorldMotor64, XpbdSolverConfig,
 };
 pub use ripple::{InteractiveRippleBuffer, RIPPLE_GRID_DIM, RIPPLE_TOTAL_CELLS};
 pub use space_weather::{

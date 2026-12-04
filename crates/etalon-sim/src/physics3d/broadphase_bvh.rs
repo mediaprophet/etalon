@@ -432,6 +432,43 @@ impl<const MAX_LEAVES: usize> BroadphaseBvh<MAX_LEAVES> {
         }
         count
     }
+
+    /// Compiles all currently active leaves into a 64-byte quantized [`super::quad_bvh64::QuadBvh64`]
+    /// using caller-provided scratch index buffers (`scratch_ids`, `scratch_aabbs`,
+    /// `scratch_order`).
+    pub fn build_quad_bvh64<const MAX_NODES: usize, const MAX_PRIMS: usize>(
+        &self,
+        out_bvh: &mut super::quad_bvh64::QuadBvh64<MAX_NODES, MAX_PRIMS>,
+        scratch_ids: &mut [u32],
+        scratch_aabbs: &mut [Aabb3D],
+        scratch_order: &mut [usize],
+    ) -> usize {
+        let cap = scratch_ids
+            .len()
+            .min(scratch_aabbs.len())
+            .min(scratch_order.len());
+        let mut count = 0usize;
+        let mut i = 0usize;
+        while i < MAX_LEAVES && count < cap {
+            if self.leaves[i].active {
+                scratch_ids[count] = self.leaves[i].collider_id;
+                scratch_aabbs[count] = self.leaves[i].fat_aabb;
+                count += 1;
+            }
+            i += 1;
+        }
+        let _ = scratch_order;
+        let n_built = out_bvh.build_sah(&scratch_aabbs[..count]);
+        let mut p = 0usize;
+        while p < out_bvh.prim_count {
+            let local_idx = out_bvh.prim_indices[p] as usize;
+            if local_idx < count {
+                out_bvh.prim_indices[p] = scratch_ids[local_idx];
+            }
+            p += 1;
+        }
+        n_built
+    }
 }
 
 #[cfg(test)]

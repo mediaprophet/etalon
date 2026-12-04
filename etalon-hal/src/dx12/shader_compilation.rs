@@ -96,6 +96,7 @@ impl CompilerContainer {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn compile(
         &self,
         device: &super::Device,
@@ -104,6 +105,20 @@ impl CompilerContainer {
         raw_ep: &str,
         stage_bit: wgt::ShaderStages,
         full_stage: &str,
+    ) -> Result<super::CompiledShader, crate::PipelineError> {
+        self.compile_with_strict_math(device, source, source_name, raw_ep, stage_bit, full_stage, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn compile_with_strict_math(
+        &self,
+        device: &super::Device,
+        source: &str,
+        source_name: Option<&CStr>,
+        raw_ep: &str,
+        stage_bit: wgt::ShaderStages,
+        full_stage: &str,
+        ieee_strict_math: bool,
     ) -> Result<super::CompiledShader, crate::PipelineError> {
         match self {
             CompilerContainer::Fxc(CompilerFxc { fxc }) => compile_fxc(
@@ -114,6 +129,7 @@ impl CompilerContainer {
                 stage_bit,
                 full_stage,
                 fxc,
+                ieee_strict_math,
             ),
             CompilerContainer::DynamicDxc(CompilerDynamicDxc { compiler, .. })
             | CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
@@ -124,6 +140,7 @@ impl CompilerContainer {
                 stage_bit,
                 full_stage,
                 compiler,
+                ieee_strict_math,
             ),
         }
     }
@@ -211,6 +228,7 @@ impl FxcLib {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_fxc(
     device: &super::Device,
     source: &str,
@@ -219,9 +237,13 @@ fn compile_fxc(
     stage_bit: wgt::ShaderStages,
     full_stage: &str,
     fxc: &FxcLib,
+    ieee_strict_math: bool,
 ) -> Result<super::CompiledShader, crate::PipelineError> {
     profiling::scope!("compile_fxc");
     let mut compile_flags = Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
+    if ieee_strict_math {
+        compile_flags |= Fxc::D3DCOMPILE_IEEE_STRICTNESS;
+    }
     if device
         .shared
         .private_caps
@@ -436,6 +458,7 @@ fn as_err_str(blob: &Dxc::IDxcBlobUtf8) -> Result<&str, crate::DeviceError> {
         .map_err(|_| crate::DeviceError::Unexpected)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_dxc(
     device: &crate::dx12::Device,
     source: &str,
@@ -444,6 +467,7 @@ fn compile_dxc(
     stage_bit: wgt::ShaderStages,
     full_stage: &str,
     compiler: &Dxc::IDxcCompiler3,
+    ieee_strict_math: bool,
 ) -> Result<crate::dx12::CompiledShader, crate::PipelineError> {
     profiling::scope!("compile_dxc");
 
@@ -454,7 +478,7 @@ fn compile_dxc(
     let raw_ep = OPCWSTR::new(raw_ep);
     let full_stage = OPCWSTR::new(full_stage);
 
-    let mut compile_args = arrayvec::ArrayVec::<PCWSTR, 13>::new_const();
+    let mut compile_args = arrayvec::ArrayVec::<PCWSTR, 14>::new_const();
 
     if let Some(source_name) = source_name.as_ref() {
         compile_args.push(source_name.ptr())
@@ -470,6 +494,10 @@ fn compile_dxc(
         windows::core::w!("-no-warnings"),
         Dxc::DXC_ARG_ENABLE_STRICTNESS,
     ]);
+
+    if ieee_strict_math {
+        compile_args.push(Dxc::DXC_ARG_IEEE_STRICTNESS);
+    }
 
     if device
         .shared

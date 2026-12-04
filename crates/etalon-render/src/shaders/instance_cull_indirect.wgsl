@@ -39,23 +39,46 @@ struct InstanceCullDescriptorGpu {
     epistemic_and_lod: vec4<f32>,
 };
 
+// 48-byte SubmeshSliceGpu matching Rust mesh_slab::SubmeshSlice byte-for-byte
 struct SubmeshSliceGpu {
-    index_count: u32,
     first_index: u32,
+    index_count: u32,
     base_vertex: i32,
-    material_slot: u32,
+    rep_kind: u32,
     aabb_min: vec4<f32>,
     aabb_max: vec4<f32>,
 };
 
+// 256-byte ResidentAssetEntryGpu matching Rust mesh_slab::ResidentAssetEntry byte-for-byte
 struct ResidentAssetEntryGpu {
     lods: array<SubmeshSliceGpu, 4>,
     impostor_atlas_uv: vec4<f32>,
+    bounding_sphere: vec4<f32>,
     surfel_slice_offset: u32,
     surfel_count: u32,
     sdf_brick_offset: u32,
-    flags: u32,
+    asset_id: u32,
+    packed_header_indices: u32,
+    packed_impostor_and_flags: u32,
+    total_vertex_offset: u32,
+    total_vertex_count: u32,
 };
+
+fn unpack_proc_header_index(entry: ResidentAssetEntryGpu) -> u32 {
+    return entry.packed_header_indices & 0xFFFFu;
+}
+
+fn unpack_eont_header_index(entry: ResidentAssetEntryGpu) -> u32 {
+    return (entry.packed_header_indices >> 16u) & 0xFFFFu;
+}
+
+fn unpack_impostor_atlas_layer(entry: ResidentAssetEntryGpu) -> u32 {
+    return entry.packed_impostor_and_flags & 0xFFFFu;
+}
+
+fn unpack_asset_flags(entry: ResidentAssetEntryGpu) -> u32 {
+    return (entry.packed_impostor_and_flags >> 16u) & 0xFFFFu;
+}
 
 struct DrawIndexedIndirectCommandGpu {
     index_count: u32,

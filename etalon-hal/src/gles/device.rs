@@ -32,6 +32,7 @@ struct CompilationContext<'a> {
     emulated_storage_uniforms: &'a mut Vec<(u8, String, String)>,
     multiview_mask: Option<NonZeroU32>,
     clip_distance_count: &'a mut u32,
+    clip_control_zero_to_one: bool,
 }
 
 impl CompilationContext<'_> {
@@ -465,6 +466,14 @@ impl super::Device {
                 crate::PipelineError::Linkage(map_naga_stage(naga_stage), msg)
             })?;
 
+            if naga_stage == naga::ShaderStage::Vertex && context.clip_control_zero_to_one {
+                // With GL_ZERO_TO_ONE active, keep Naga's WebGPU Y-flip while preserving [0, 1] Z.
+                output = output.replace(
+                    "gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);",
+                    "gl_Position.y = -gl_Position.y;",
+                );
+            }
+
             log::debug!("Naga generated shader:\n{output}");
 
             context.consume_reflection(
@@ -588,6 +597,8 @@ impl super::Device {
                 emulated_storage_uniforms: &mut emulated_storage_uniform_names,
                 multiview_mask,
                 clip_distance_count: &mut clip_distance_count,
+                clip_control_zero_to_one: private_caps
+                    .contains(PrivateCapabilities::CLIP_CONTROL_ZERO_TO_ONE),
             };
 
             let shader = Self::create_shader(gl, naga_stage, stage, context, program)?;

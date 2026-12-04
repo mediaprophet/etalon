@@ -294,6 +294,7 @@ impl<W: Write> Writer<W> {
             mesh_shaders: bool,
             primitive_index: bool,
             cooperative_matrix: bool,
+            subgroups: bool,
             draw_index: bool,
             ray_tracing_pipeline: bool,
             per_vertex: bool,
@@ -302,6 +303,7 @@ impl<W: Write> Writer<W> {
         }
         let mut needed = RequiredEnabled {
             mesh_shaders: module.uses_mesh_shaders(),
+            subgroups: module.uses_subgroups(),
             ..Default::default()
         };
 
@@ -469,6 +471,10 @@ impl<W: Write> Writer<W> {
         }
         if needed.cooperative_matrix {
             writeln!(self.out, "enable etalon_cooperative_matrix;")?;
+            any_written = true;
+        }
+        if needed.subgroups {
+            writeln!(self.out, "enable subgroups;")?;
             any_written = true;
         }
         if needed.ray_tracing_pipeline {
@@ -2212,5 +2218,68 @@ fn map_binding_to_attribute(binding: &crate::Binding) -> Vec<Attribute> {
             }
             attrs
         }
+    }
+}
+
+#[cfg(all(test, feature = "wgsl-in"))]
+mod tests {
+    use super::WriterFlags;
+
+    #[test]
+    fn round_trip_enable_subgroups() {
+        let source = r#"
+enable subgroups;
+
+@group(0) @binding(0)
+var<storage, read_write> out_buf: array<u32>;
+
+@compute @workgroup_size(32)
+fn main(@builtin(subgroup_invocation_id) lane: u32) {
+    out_buf[lane] = subgroupAdd(lane);
+}
+"#;
+        let module = crate::front::wgsl::parse_str(source).unwrap();
+        let info = crate::valid::Validator::new(
+            crate::valid::ValidationFlags::all(),
+            crate::valid::Capabilities::SUBGROUP,
+        )
+        .validate(&module)
+        .unwrap();
+        let written = crate::back::wgsl::write_string(&module, &info, WriterFlags::empty()).unwrap();
+        assert!(
+            written.starts_with("enable subgroups;\n"),
+            "expected `enable subgroups;` in output:\n{written}"
+        );
+
+        let reparsed = crate::front::wgsl::parse_str(&written).unwrap();
+        crate::valid::Validator::new(
+            crate::valid::ValidationFlags::all(),
+            crate::valid::Capabilities::SUBGROUP,
+        )
+        .validate(&reparsed)
+        .unwrap();
+
+        let barrier_source = r#"
+enable subgroups;
+
+@compute @workgroup_size(32)
+fn main() {
+    subgroupBarrier();
+}
+"#;
+        let barrier_module = crate::front::wgsl::parse_str(barrier_source).unwrap();
+        let barrier_info = crate::valid::Validator::new(
+            crate::valid::ValidationFlags::all(),
+            crate::valid::Capabilities::SUBGROUP | crate::valid::Capabilities::SUBGROUP_BARRIER,
+        )
+        .validate(&barrier_module)
+        .unwrap();
+        let written_barrier =
+            crate::back::wgsl::write_string(&barrier_module, &barrier_info, WriterFlags::empty())
+                .unwrap();
+        assert!(
+            written_barrier.starts_with("enable subgroups;\n"),
+            "expected `enable subgroups;` for subgroupBarrier in output:\n{written_barrier}"
+        );
     }
 }

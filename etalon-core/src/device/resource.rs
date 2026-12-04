@@ -2148,7 +2148,7 @@ impl Device {
 
         let mut hal_view_formats = Vec::new();
         for format in desc.view_formats.iter() {
-            self.require_features(format.required_features())
+            self.require_texture_format_features(*format)
                 .map_err(|error| CreateTextureError::MissingFeatures(*format, error))?;
             if desc.format == *format {
                 continue;
@@ -5601,11 +5601,22 @@ impl Device {
         format_features
     }
 
+    fn require_texture_format_features(
+        &self,
+        format: TextureFormat,
+    ) -> Result<(), MissingFeatures> {
+        if format.is_supported_by(self.features) {
+            Ok(())
+        } else {
+            Err(MissingFeatures(format.required_features()))
+        }
+    }
+
     pub(crate) fn describe_format_features(
         &self,
         format: TextureFormat,
     ) -> Result<wgt::TextureFormatFeatures, MissingFeatures> {
-        self.require_features(format.required_features())?;
+        self.require_texture_format_features(format)?;
 
         let using_device_features = self
             .features

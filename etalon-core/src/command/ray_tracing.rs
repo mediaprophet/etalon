@@ -34,18 +34,87 @@ use crate::{lock::RwLockWriteGuard, resource::RawResourceAccess};
 struct BlasStore<'a> {
     blas: Arc<Blas>,
     entries: hal::AccelerationStructureEntries<'a, dyn hal::DynBuffer>,
+    mode: hal::AccelerationStructureBuildMode,
     scratch_buffer_offset: u64,
 }
 
 struct UnsafeTlasStore<'a> {
     tlas: Arc<Tlas>,
     entries: hal::AccelerationStructureEntries<'a, dyn hal::DynBuffer>,
+    mode: hal::AccelerationStructureBuildMode,
     scratch_buffer_offset: u64,
 }
 
 struct TlasStore<'a> {
     internal: UnsafeTlasStore<'a>,
     range: Range<usize>,
+}
+
+fn resolve_acceleration_structure_build_mode(
+    update_mode: wgt::AccelerationStructureUpdateMode,
+    flags: wgt::AccelerationStructureFlags,
+    is_built: bool,
+    geometry_compatible: bool,
+    update_scratch_size: u64,
+    is_idle_compaction_state: bool,
+) -> hal::AccelerationStructureBuildMode {
+    if update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate
+        && flags.contains(wgt::AccelerationStructureFlags::ALLOW_UPDATE)
+        && is_built
+        && geometry_compatible
+        && update_scratch_size > 0
+        && is_idle_compaction_state
+    {
+        hal::AccelerationStructureBuildMode::Update
+    } else {
+        hal::AccelerationStructureBuildMode::Build
+    }
+}
+
+fn is_blas_built(blas: &Blas, as_actions: &[AsAction]) -> bool {
+    blas.built_index.read().is_some()
+        || as_actions.iter().any(|action| {
+            matches!(
+                action,
+                AsAction::Build(build) if build.blas_s_built.iter().any(|built| core::ptr::eq(&**built, blas))
+            )
+        })
+}
+
+fn is_tlas_built(tlas: &Tlas, as_actions: &[AsAction]) -> bool {
+    tlas.built_index.read().is_some()
+        || as_actions.iter().any(|action| {
+            matches!(
+                action,
+                AsAction::Build(build) if build.tlas_s_built.iter().any(|built| core::ptr::eq(&*built.tlas, tlas))
+            )
+        })
+}
+
+fn blas_geometries_match_creation_sizes(blas: &Blas, geometries: &ArcBlasGeometries) -> bool {
+    match (geometries, &blas.sizes) {
+        (
+            ArcBlasGeometries::TriangleGeometries(tris),
+            wgt::BlasGeometrySizeDescriptors::Triangles { descriptors },
+        ) => {
+            tris.len() == descriptors.len()
+                && tris.iter().zip(descriptors.iter()).all(|(mesh, desc)| {
+                    mesh.size.vertex_count == desc.vertex_count
+                        && mesh.size.index_count == desc.index_count
+                })
+        }
+        (
+            ArcBlasGeometries::AabbGeometries(aabbs),
+            wgt::BlasGeometrySizeDescriptors::AABBs { descriptors },
+        ) => {
+            aabbs.len() == descriptors.len()
+                && aabbs
+                    .iter()
+                    .zip(descriptors.iter())
+                    .all(|(aabb, desc)| aabb.size.primitive_count == desc.primitive_count)
+        }
+        _ => false,
+    }
 }
 
 impl super::CommandEncoder {
@@ -226,11 +295,7 @@ pub(crate) fn build_acceleration_structures(
         let tlas = &package.tlas;
         state.tracker.tlas_s.insert_single(tlas.clone());
 
-        let scratch_buffer_offset = scratch_buffer_tlas_size;
-        scratch_buffer_tlas_size = scratch_buffer_tlas_size.saturating_add(align_to(
-            tlas.size_info.build_scratch_size,
-            u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
-        ));
+        let tlas_previously_built = is_tlas_built(tlas, state.as_actions);
 
         let first_byte_index = instance_buffer_staging_source.len();
 
@@ -297,6 +362,36 @@ pub(crate) fn build_acceleration_structures(
             ));
         }
 
+        let mode = resolve_acceleration_structure_build_mode(
+            tlas.update_mode,
+            tlas.flags,
+            tlas_previously_built,
+            instance_count > 0 && instance_count == tlas.max_instance_count,
+            tlas.size_info.update_scratch_size,
+            true,
+        );
+        if tlas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate
+            && mode == hal::AccelerationStructureBuildMode::Build
+        {
+            log::debug!(
+                "TLAS {:?} PreferUpdate falling back to rebuild (built={tlas_previously_built}, flags={:?}, instances={instance_count}/{}, update_scratch={})",
+                tlas.error_ident(),
+                tlas.flags,
+                tlas.max_instance_count,
+                tlas.size_info.update_scratch_size,
+            );
+        }
+
+        let required_scratch_size = match mode {
+            hal::AccelerationStructureBuildMode::Build => tlas.size_info.build_scratch_size,
+            hal::AccelerationStructureBuildMode::Update => tlas.size_info.update_scratch_size,
+        };
+        let scratch_buffer_offset = scratch_buffer_tlas_size;
+        scratch_buffer_tlas_size = scratch_buffer_tlas_size.saturating_add(align_to(
+            required_scratch_size,
+            u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
+        ));
+
         tlas_storage.push(TlasStore {
             internal: UnsafeTlasStore {
                 tlas: tlas.clone(),
@@ -307,6 +402,7 @@ pub(crate) fn build_acceleration_structures(
                         count: instance_count,
                     },
                 ),
+                mode,
                 scratch_buffer_offset,
             },
             range: first_byte_index..instance_buffer_staging_source.len(),
@@ -341,20 +437,23 @@ pub(crate) fn build_acceleration_structures(
             UnsafeTlasStore {
                 ref tlas,
                 ref entries,
+                mode,
                 ref scratch_buffer_offset,
             },
         ..
     } in &tlas_storage
     {
-        if tlas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate {
-            log::warn!("build_acceleration_structures called with PreferUpdate, but only rebuild is implemented");
-        }
+        let raw = tlas.try_raw(state.snatch_guard)?;
+        let source_acceleration_structure = match mode {
+            hal::AccelerationStructureBuildMode::Build => None,
+            hal::AccelerationStructureBuildMode::Update => Some(raw),
+        };
         tlas_descriptors.push(hal::BuildAccelerationStructureDescriptor {
             entries,
-            mode: hal::AccelerationStructureBuildMode::Build,
+            mode,
             flags: tlas.flags,
-            source_acceleration_structure: None,
-            destination_acceleration_structure: tlas.try_raw(state.snatch_guard)?,
+            source_acceleration_structure,
+            destination_acceleration_structure: raw,
             scratch_buffer: scratch_buffer.raw(),
             scratch_buffer_offset: *scratch_buffer_offset,
         })
@@ -362,6 +461,9 @@ pub(crate) fn build_acceleration_structures(
 
     let blas_present = !blas_storage.is_empty();
     let tlas_present = !tlas_storage.is_empty();
+    let tlas_uses_update = tlas_descriptors
+        .iter()
+        .any(|desc| desc.mode == hal::AccelerationStructureBuildMode::Update);
 
     let raw_encoder = &mut state.raw_encoder;
 
@@ -381,6 +483,7 @@ pub(crate) fn build_acceleration_structures(
         *raw_encoder,
         blas_present,
         tlas_present,
+        tlas_uses_update,
         input_barriers,
         &descriptors,
         scratch_buffer_barrier,
@@ -595,6 +698,32 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
 ) -> Result<(), BuildAccelerationStructureError> {
     for entry in blas_iter {
         let blas = &entry.blas;
+        let blas_previously_built = is_blas_built(blas, state.as_actions);
+        let is_idle_compaction_state = matches!(*blas.compacted_state.lock(), BlasCompactState::Idle);
+        let geometry_compatible = blas_geometries_match_creation_sizes(blas, &entry.geometries);
+        let mode = resolve_acceleration_structure_build_mode(
+            blas.update_mode,
+            blas.flags,
+            blas_previously_built,
+            geometry_compatible,
+            blas.size_info.update_scratch_size,
+            is_idle_compaction_state,
+        );
+        if blas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate
+            && mode == hal::AccelerationStructureBuildMode::Build
+        {
+            log::debug!(
+                "BLAS {:?} PreferUpdate falling back to rebuild (built={blas_previously_built}, flags={:?}, compatible={geometry_compatible}, update_scratch={}, idle_compaction={is_idle_compaction_state})",
+                blas.error_ident(),
+                blas.flags,
+                blas.size_info.update_scratch_size,
+            );
+        }
+        let required_scratch_size = match mode {
+            hal::AccelerationStructureBuildMode::Build => blas.size_info.build_scratch_size,
+            hal::AccelerationStructureBuildMode::Update => blas.size_info.update_scratch_size,
+        };
+
         state.tracker.blas_s.insert_single(blas.clone());
 
         build_command.blas_s_built.push(blas.clone());
@@ -934,13 +1063,14 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                 {
                     let scratch_buffer_offset = *scratch_buffer_blas_size;
                     *scratch_buffer_blas_size = scratch_buffer_blas_size.saturating_add(align_to(
-                        blas.size_info.build_scratch_size,
+                        required_scratch_size,
                         u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
                     ));
 
                     blas_storage.push(BlasStore {
                         blas: blas.clone(),
                         entries: hal::AccelerationStructureEntries::Triangles(triangle_entries),
+                        mode,
                         scratch_buffer_offset,
                     });
                 }
@@ -1063,13 +1193,14 @@ fn iter_blas<'snatch_guard: 'buffers, 'buffers>(
                 {
                     let scratch_buffer_offset = *scratch_buffer_blas_size;
                     *scratch_buffer_blas_size = scratch_buffer_blas_size.saturating_add(align_to(
-                        blas.size_info.build_scratch_size,
+                        required_scratch_size,
                         u64::from(state.device.alignments.ray_tracing_scratch_buffer_alignment),
                     ));
 
                     blas_storage.push(BlasStore {
                         blas: blas.clone(),
                         entries: hal::AccelerationStructureEntries::AABBs(aabb_entries),
+                        mode,
                         scratch_buffer_offset,
                     });
                 }
@@ -1098,11 +1229,9 @@ fn map_blas<'a>(
     let BlasStore {
         blas,
         entries,
+        mode,
         scratch_buffer_offset,
     } = storage;
-    if blas.update_mode == wgt::AccelerationStructureUpdateMode::PreferUpdate {
-        log::debug!("only rebuild implemented")
-    }
     let raw = blas.try_raw(snatch_guard)?;
 
     let state_lock = blas.compacted_state.lock();
@@ -1118,11 +1247,15 @@ fn map_blas<'a>(
     {
         blases_compactable.push((blas.compaction_buffer.as_ref().unwrap().as_ref(), raw));
     }
+    let source_acceleration_structure = match *mode {
+        hal::AccelerationStructureBuildMode::Build => None,
+        hal::AccelerationStructureBuildMode::Update => Some(raw),
+    };
     Ok(hal::BuildAccelerationStructureDescriptor {
         entries,
-        mode: hal::AccelerationStructureBuildMode::Build,
+        mode: *mode,
         flags: blas.flags,
-        source_acceleration_structure: None,
+        source_acceleration_structure,
         destination_acceleration_structure: raw,
         scratch_buffer,
         scratch_buffer_offset: *scratch_buffer_offset,
@@ -1133,6 +1266,7 @@ fn build_blas<'a>(
     cmd_buf_raw: &mut dyn hal::DynCommandEncoder,
     blas_present: bool,
     tlas_present: bool,
+    tlas_uses_update: bool,
     input_barriers: Vec<hal::BufferBarrier<dyn hal::DynBuffer>>,
     blas_descriptors: &[hal::BuildAccelerationStructureDescriptor<
         'a,
@@ -1150,11 +1284,20 @@ fn build_blas<'a>(
     }
 
     if blas_present {
+        let blas_uses_update = blas_descriptors
+            .iter()
+            .any(|desc| desc.mode == hal::AccelerationStructureBuildMode::Update);
+        let to = if blas_uses_update {
+            hal::AccelerationStructureUses::BUILD_OUTPUT
+                | hal::AccelerationStructureUses::BUILD_INPUT
+        } else {
+            hal::AccelerationStructureUses::BUILD_OUTPUT
+        };
         unsafe {
             cmd_buf_raw.place_acceleration_structure_barrier(hal::AccelerationStructureBarrier {
                 usage: hal::StateTransition {
                     from: hal::AccelerationStructureUses::BUILD_INPUT,
-                    to: hal::AccelerationStructureUses::BUILD_OUTPUT,
+                    to,
                 },
             });
 
@@ -1191,6 +1334,9 @@ fn build_blas<'a>(
     if tlas_present {
         source_usage |= hal::AccelerationStructureUses::SHADER_INPUT;
         destination_usage |= hal::AccelerationStructureUses::BUILD_OUTPUT;
+        if tlas_uses_update {
+            destination_usage |= hal::AccelerationStructureUses::BUILD_INPUT;
+        }
     }
     unsafe {
         cmd_buf_raw.place_acceleration_structure_barrier(hal::AccelerationStructureBarrier {
@@ -1199,5 +1345,94 @@ fn build_blas<'a>(
                 to: destination_usage,
             },
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_acceleration_structure_build_mode;
+
+    #[test]
+    fn prefer_update_resolves_update_only_when_supported_and_built() {
+        use hal::AccelerationStructureBuildMode as Mode;
+        use wgt::{AccelerationStructureFlags as Flags, AccelerationStructureUpdateMode as UpdateMode};
+
+        assert_eq!(
+            resolve_acceleration_structure_build_mode(
+                UpdateMode::PreferUpdate,
+                Flags::ALLOW_UPDATE,
+                true,
+                true,
+                64,
+                true,
+            ),
+            Mode::Update
+        );
+        assert_eq!(
+            resolve_acceleration_structure_build_mode(
+                UpdateMode::Build,
+                Flags::ALLOW_UPDATE,
+                true,
+                true,
+                64,
+                true,
+            ),
+            Mode::Build
+        );
+        assert_eq!(
+            resolve_acceleration_structure_build_mode(
+                UpdateMode::PreferUpdate,
+                Flags::empty(),
+                true,
+                true,
+                64,
+                true,
+            ),
+            Mode::Build
+        );
+        assert_eq!(
+            resolve_acceleration_structure_build_mode(
+                UpdateMode::PreferUpdate,
+                Flags::ALLOW_UPDATE,
+                false,
+                true,
+                64,
+                true,
+            ),
+            Mode::Build
+        );
+        assert_eq!(
+            resolve_acceleration_structure_build_mode(
+                UpdateMode::PreferUpdate,
+                Flags::ALLOW_UPDATE,
+                true,
+                false,
+                64,
+                true,
+            ),
+            Mode::Build
+        );
+        assert_eq!(
+            resolve_acceleration_structure_build_mode(
+                UpdateMode::PreferUpdate,
+                Flags::ALLOW_UPDATE,
+                true,
+                true,
+                0,
+                true,
+            ),
+            Mode::Build
+        );
+        assert_eq!(
+            resolve_acceleration_structure_build_mode(
+                UpdateMode::PreferUpdate,
+                Flags::ALLOW_UPDATE,
+                true,
+                true,
+                64,
+                false,
+            ),
+            Mode::Build
+        );
     }
 }

@@ -3,7 +3,8 @@
 //! Models compliant axial spines, teleost fin rays, flexible tails, hydrostatic tentacles,
 //! and botanical FSPM metamers with centerline positions, $SO(3)$ material frames, Darboux
 //! bending/twist strain, internal hydrostatic cavity pressure $P_{\text{cav}}\pi r^2$,
-//! anisotropic fluid/wind drag, gravitropic/phototropic auxin tropism, and WGSL compute kernel.
+//! anisotropic fluid/wind drag, gravitropic/phototropic auxin tropism, and race-free ping-pong
+//! WGSL compute kernel.
 
 use super::SkeletalError;
 
@@ -95,6 +96,19 @@ impl Default for CosseratEnvironment {
     }
 }
 
+/// GPU-aligned 32-byte uniform parameters matching `COSSERAT_ROD_WGSL`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct CosseratParamsGpu {
+    pub node_count: u32,
+    pub dt: f32,
+    pub gravity_y: f32,
+    pub auxin_rate: f32,
+    pub light_dir: [f32; 4],
+}
+
+const _: [(); 32] = [(); core::mem::size_of::<CosseratParamsGpu>()];
+
 /// GPU-aligned 64-byte Cosserat element buffer matching `COSSERAT_ROD_WGSL`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -107,6 +121,7 @@ pub struct CosseratElementGpu {
 
 const _: [(); 64] = [(); core::mem::size_of::<CosseratElementGpu>()];
 
+/// Race-free ping-pong WGSL compute shader (`elements_src` read-only, `elements_dst` read_write).
 pub const COSSERAT_ROD_WGSL: &str = r#"
 struct CosseratParams {
     node_count: u32,
@@ -124,7 +139,8 @@ struct CosseratElementGpu {
 };
 
 @group(0) @binding(0) var<uniform> params: CosseratParams;
-@group(0) @binding(1) var<storage, read_write> elements: array<CosseratElementGpu>;
+@group(0) @binding(1) var<storage, read> elements_src: array<CosseratElementGpu>;
+@group(0) @binding(2) var<storage, read_write> elements_dst: array<CosseratElementGpu>;
 
 fn quat_conj(q: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(q.x, -q.y, -q.z, -q.w);
@@ -144,21 +160,27 @@ fn rotate_z(q: vec4<f32>) -> vec3<f32> {
     let y = q.z;
     let z = q.w;
     let w = q.x;
-    return normalize(vec3<f32>(
+    let raw = vec3<f32>(
         2.0 * (x * z + w * y),
         2.0 * (y * z - w * x),
         1.0 - 2.0 * (x * x + y * y)
-    ));
+    );
+    let len_v = length(raw);
+    return select(vec3<f32>(0.0, 0.0, 1.0), raw / max(len_v, 1e-6), len_v > 1e-6);
 }
 
 @compute @workgroup_size(64)
 fn step_cosserat_rod(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
-    if (idx + 1u >= params.node_count) {
+    if (idx >= params.node_count) {
         return;
     }
-    var cur = elements[idx];
-    let nxt = elements[idx + 1u];
+    var cur = elements_src[idx];
+    if (idx + 1u >= params.node_count) {
+        elements_dst[idx] = cur;
+        return;
+    }
+    let nxt = elements_src[idx + 1u];
     let d3 = rotate_z(cur.quat_wxyz);
     let r = max(cur.pos_radius.w, 1e-4);
     let hydro_force = cur.k_bend_pressure.w * 3.14159265 * r * r;
@@ -166,19 +188,197 @@ fn step_cosserat_rod(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sign_w = select(-1.0, 1.0, dq.x >= 0.0);
     let darboux = (2.0 / max(0.01, length(nxt.pos_radius.xyz - cur.pos_radius.xyz))) * sign_w * dq.yzw;
     let bend_err = darboux - cur.rest_darboux_auxin.xyz;
-    let tropism = cross(d3, normalize(params.light_dir.xyz)) * cur.rest_darboux_auxin.w * params.auxin_rate;
+    let light_len = length(params.light_dir.xyz);
+    let light_n = select(
+        vec3<f32>(0.0, 1.0, 0.0),
+        params.light_dir.xyz / max(light_len, 1e-6),
+        light_len > 1e-6
+    );
+    let tropism = cross(d3, light_n) * cur.rest_darboux_auxin.w * params.auxin_rate;
     let delta_axis = (-cur.k_bend_pressure.xyz * bend_err + tropism) * params.dt;
     let step_q = normalize(vec4<f32>(1.0, 0.5 * delta_axis.x, 0.5 * delta_axis.y, 0.5 * delta_axis.z));
-    cur.quat_wxyz = normalize(quat_mul(cur.quat_wxyz, step_q));
+    let next_q = quat_mul(cur.quat_wxyz, step_q);
+    let q_len = length(next_q);
+    cur.quat_wxyz = select(
+        vec4<f32>(1.0, 0.0, 0.0, 0.0),
+        next_q / max(q_len, 1e-6),
+        q_len > 1e-6
+    );
     if (idx > 0u) {
         cur.pos_radius = vec4<f32>(
             cur.pos_radius.xyz + d3 * (hydro_force * params.dt * 1e-4) + vec3<f32>(0.0, params.gravity_y * params.dt * params.dt, 0.0),
             r
         );
     }
-    elements[idx] = cur;
+    elements_dst[idx] = cur;
 }
 "#;
+
+#[inline]
+fn rotate_z_f32(q: [f32; 4]) -> [f32; 3] {
+    let [w, x, y, z] = q;
+    let raw = [
+        2.0 * (x * z + w * y),
+        2.0 * (y * z - w * x),
+        1.0 - 2.0 * (x * x + y * y),
+    ];
+    let len = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+    if len > 1e-6 {
+        [raw[0] / len, raw[1] / len, raw[2] / len]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+#[inline]
+fn step_cosserat_rod_gpu_invocation(
+    idx: usize,
+    params: &CosseratParamsGpu,
+    elements_src: &[CosseratElementGpu],
+) -> CosseratElementGpu {
+    let mut cur = elements_src[idx];
+    if idx + 1 >= params.node_count as usize {
+        return cur;
+    }
+    let nxt = elements_src[idx + 1];
+    let d3 = rotate_z_f32(cur.quat_wxyz);
+    let r = cur.pos_radius[3].max(1e-4);
+    let hydro_force = cur.k_bend_pressure[3] * core::f32::consts::PI * r * r;
+    let qc = [
+        cur.quat_wxyz[0],
+        -cur.quat_wxyz[1],
+        -cur.quat_wxyz[2],
+        -cur.quat_wxyz[3],
+    ];
+    let dq = [
+        qc[0] * nxt.quat_wxyz[0]
+            - qc[1] * nxt.quat_wxyz[1]
+            - qc[2] * nxt.quat_wxyz[2]
+            - qc[3] * nxt.quat_wxyz[3],
+        qc[0] * nxt.quat_wxyz[1]
+            + qc[1] * nxt.quat_wxyz[0]
+            + qc[2] * nxt.quat_wxyz[3]
+            - qc[3] * nxt.quat_wxyz[2],
+        qc[0] * nxt.quat_wxyz[2]
+            - qc[1] * nxt.quat_wxyz[3]
+            + qc[2] * nxt.quat_wxyz[0]
+            + qc[3] * nxt.quat_wxyz[1],
+        qc[0] * nxt.quat_wxyz[3]
+            + qc[1] * nxt.quat_wxyz[2]
+            - qc[2] * nxt.quat_wxyz[1]
+            + qc[3] * nxt.quat_wxyz[0],
+    ];
+    let sign_w = if dq[0] >= 0.0 { 1.0 } else { -1.0 };
+    let dx = nxt.pos_radius[0] - cur.pos_radius[0];
+    let dy = nxt.pos_radius[1] - cur.pos_radius[1];
+    let dz = nxt.pos_radius[2] - cur.pos_radius[2];
+    let seg_len = (dx * dx + dy * dy + dz * dz).sqrt().max(0.01);
+    let darboux_scale = (2.0 / seg_len) * sign_w;
+    let darboux = [
+        darboux_scale * dq[1],
+        darboux_scale * dq[2],
+        darboux_scale * dq[3],
+    ];
+    let bend_err = [
+        darboux[0] - cur.rest_darboux_auxin[0],
+        darboux[1] - cur.rest_darboux_auxin[1],
+        darboux[2] - cur.rest_darboux_auxin[2],
+    ];
+    let light_len = (params.light_dir[0] * params.light_dir[0]
+        + params.light_dir[1] * params.light_dir[1]
+        + params.light_dir[2] * params.light_dir[2])
+        .sqrt();
+    let light_n = if light_len > 1e-6 {
+        [
+            params.light_dir[0] / light_len,
+            params.light_dir[1] / light_len,
+            params.light_dir[2] / light_len,
+        ]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let tropism_gain = cur.rest_darboux_auxin[3] * params.auxin_rate;
+    let tropism = [
+        (d3[1] * light_n[2] - d3[2] * light_n[1]) * tropism_gain,
+        (d3[2] * light_n[0] - d3[0] * light_n[2]) * tropism_gain,
+        (d3[0] * light_n[1] - d3[1] * light_n[0]) * tropism_gain,
+    ];
+    let delta_axis = [
+        (-cur.k_bend_pressure[0] * bend_err[0] + tropism[0]) * params.dt,
+        (-cur.k_bend_pressure[1] * bend_err[1] + tropism[1]) * params.dt,
+        (-cur.k_bend_pressure[2] * bend_err[2] + tropism[2]) * params.dt,
+    ];
+    let raw_step = [
+        1.0f32,
+        0.5 * delta_axis[0],
+        0.5 * delta_axis[1],
+        0.5 * delta_axis[2],
+    ];
+    let step_len = (raw_step[0] * raw_step[0]
+        + raw_step[1] * raw_step[1]
+        + raw_step[2] * raw_step[2]
+        + raw_step[3] * raw_step[3])
+        .sqrt();
+    let step_q = [
+        raw_step[0] / step_len,
+        raw_step[1] / step_len,
+        raw_step[2] / step_len,
+        raw_step[3] / step_len,
+    ];
+    let a = cur.quat_wxyz;
+    let b = step_q;
+    let next_q = [
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ];
+    let q_len =
+        (next_q[0] * next_q[0] + next_q[1] * next_q[1] + next_q[2] * next_q[2] + next_q[3] * next_q[3])
+            .sqrt();
+    cur.quat_wxyz = if q_len > 1e-6 {
+        [
+            next_q[0] / q_len,
+            next_q[1] / q_len,
+            next_q[2] / q_len,
+            next_q[3] / q_len,
+        ]
+    } else {
+        [1.0, 0.0, 0.0, 0.0]
+    };
+    if idx > 0 {
+        let step_h = hydro_force * params.dt * 1e-4;
+        let gy = params.gravity_y * params.dt * params.dt;
+        cur.pos_radius = [
+            cur.pos_radius[0] + d3[0] * step_h,
+            cur.pos_radius[1] + d3[1] * step_h + gy,
+            cur.pos_radius[2] + d3[2] * step_h,
+            r,
+        ];
+    }
+    cur
+}
+
+/// CPU reference matching the ping-pong `COSSERAT_ROD_WGSL` compute shader (`HotZeroHeap`).
+pub fn step_cosserat_rod_gpu_ping_pong_zero_heap(
+    params: &CosseratParamsGpu,
+    elements_src: &[CosseratElementGpu],
+    elements_dst: &mut [CosseratElementGpu],
+) -> Result<(), SkeletalError> {
+    let n = params.node_count as usize;
+    if n < 2 || n > MAX_COSSERAT_NODES || !params.dt.is_finite() || params.dt <= 0.0 {
+        return Err(SkeletalError::InvalidInput);
+    }
+    if elements_src.len() < n || elements_dst.len() < n {
+        return Err(SkeletalError::OutputTooSmall);
+    }
+    let mut idx = 0usize;
+    while idx < n {
+        elements_dst[idx] = step_cosserat_rod_gpu_invocation(idx, params, elements_src);
+        idx += 1;
+    }
+    Ok(())
+}
 
 #[inline]
 fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -584,5 +784,97 @@ mod tests {
         )
         .validate(&module)
         .unwrap();
+
+        let mut saw_params = false;
+        let mut saw_src_ro = false;
+        let mut saw_dst_rw = false;
+        for (_, gv) in module.global_variables.iter() {
+            if let Some(binding) = gv.binding {
+                match (binding.group, binding.binding) {
+                    (0, 0) => {
+                        assert_eq!(gv.space, naga::AddressSpace::Uniform);
+                        saw_params = true;
+                    }
+                    (0, 1) => {
+                        assert_eq!(
+                            gv.space,
+                            naga::AddressSpace::Storage {
+                                access: naga::StorageAccess::LOAD
+                            }
+                        );
+                        saw_src_ro = true;
+                    }
+                    (0, 2) => {
+                        assert_eq!(
+                            gv.space,
+                            naga::AddressSpace::Storage {
+                                access: naga::StorageAccess::LOAD | naga::StorageAccess::STORE
+                            }
+                        );
+                        saw_dst_rw = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(saw_params && saw_src_ro && saw_dst_rw);
+    }
+
+    #[test]
+    fn cosserat_ping_pong_dispatch_is_order_independent_and_race_free() {
+        const N: usize = 8;
+        let params = CosseratParamsGpu {
+            node_count: N as u32,
+            dt: 0.002,
+            gravity_y: -9.81,
+            auxin_rate: 1.5,
+            light_dir: [0.0, 1.0, 0.0, 0.0],
+        };
+        let mut src = [CosseratElementGpu::default(); N];
+        for i in 0..N {
+            src[i] = CosseratElementGpu {
+                pos_radius: [0.0, 0.0, (i as f32) * 0.1, 0.02],
+                quat_wxyz: [0.9961947, 0.0, 0.08715574, 0.0],
+                k_bend_pressure: [2.5, 2.5, 1.8, 12000.0],
+                rest_darboux_auxin: [0.0, 0.0, 0.0, 1.0],
+            };
+        }
+
+        let mut dst_fwd = [CosseratElementGpu::default(); N];
+        step_cosserat_rod_gpu_ping_pong_zero_heap(&params, &src, &mut dst_fwd).unwrap();
+
+        let mut dst_rev = [CosseratElementGpu::default(); N];
+        for idx in (0..N).rev() {
+            dst_rev[idx] = step_cosserat_rod_gpu_invocation(idx, &params, &src);
+        }
+
+        let mut dst_par = [CosseratElementGpu::default(); N];
+        for parity in [1usize, 0usize] {
+            for idx in (0..N).filter(|i| i % 2 == parity) {
+                dst_par[idx] = step_cosserat_rod_gpu_invocation(idx, &params, &src);
+            }
+        }
+
+        for i in 0..N {
+            assert_eq!(dst_fwd[i], dst_rev[i], "reverse schedule mismatch at {i}");
+            assert_eq!(dst_fwd[i], dst_par[i], "parity schedule mismatch at {i}");
+        }
+        assert_eq!(dst_fwd[N - 1], src[N - 1]);
+
+        // Multi-step ping-pong alternation keeps tip element intact and states finite.
+        let mut buf_a = src;
+        let mut buf_b = [CosseratElementGpu::default(); N];
+        for step in 0..16 {
+            if step % 2 == 0 {
+                step_cosserat_rod_gpu_ping_pong_zero_heap(&params, &buf_a, &mut buf_b).unwrap();
+            } else {
+                step_cosserat_rod_gpu_ping_pong_zero_heap(&params, &buf_b, &mut buf_a).unwrap();
+            }
+        }
+        assert_eq!(buf_a[N - 1], src[N - 1]);
+        for el in &buf_a {
+            assert!(el.pos_radius.iter().all(|v| v.is_finite()));
+            assert!(el.quat_wxyz.iter().all(|v| v.is_finite()));
+        }
     }
 }

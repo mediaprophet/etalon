@@ -105,6 +105,13 @@ impl From<(Featuresetalon, FeaturesWebGPU)> for Features {
     }
 }
 
+impl From<(Featuresetalon, Featuresetalon2, FeaturesWebGPU)> for Features {
+    fn from(value: (Featuresetalon, Featuresetalon2, FeaturesWebGPU)) -> Self {
+        let (etalon, etalon2, webgpu) = value;
+        Self::from_all_parts(etalon, etalon2, webgpu)
+    }
+}
+
 impl From<Features> for FeatureBits {
     fn from(value: Features) -> Self {
         value.bits()
@@ -211,6 +218,7 @@ macro_rules! features {
         )*
     ) => {
         crate::bitflags_array! {
+            @no_from_internal_flags
             $(#[$outer])*
             pub struct ($name, $name_bits): [$T; $Len];
 
@@ -267,8 +275,8 @@ features! {
     /// Corresponds to [WebGPU `GPUFeatureName`](
     /// https://gpuweb.github.io/gpuweb/#enumdef-gpufeaturename).
     #[repr(C)]
-    #[derive(Default, Debug, Copy, Clone, PartialEq, Eq, Hash)]
-    pub struct (Features, FeatureBits): [u64; 2];
+    #[derive(Default, Copy, Clone, PartialEq, Eq, Hash)]
+    pub struct (Features, FeatureBits): [u64; 3];
 
     /// Features that are not guaranteed to be supported.
     ///
@@ -1206,7 +1214,44 @@ features! {
         #[name("etalon-external-memory-host")]
         const EXPERIMENTAL_EXTERNAL_MEMORY_HOST = 1 << 25;
 
-        // Adding a new feature? All bits in the first u64 are used. Use the second u64 (bits 64+).
+        // Adding a new feature? All bits in the first u64 are used. Use `Featuresetalon2` for native-only features.
+    }
+
+    /// Additional native-only extension features stored beyond the first 64-bit native word.
+    ///
+    /// For all features see [`Features`].
+    #[repr(transparent)]
+    #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+    #[cfg_attr(feature = "serde", serde(transparent))]
+    #[derive(Default, Debug, Copy, Clone, PartialEq, Eq, Hash)]
+    pub struct Featuresetalon2 features_etalon2 {
+        /// Enables BC1–BC5 (`S3TC` + `RGTC`) compressed texture formats without requiring
+        /// `BPTC` (`BC6H` + `BC7`).
+        ///
+        /// Admits [`TextureFormat::Bc1RgbaUnorm`], [`TextureFormat::Bc1RgbaUnormSrgb`],
+        /// [`TextureFormat::Bc2RgbaUnorm`], [`TextureFormat::Bc2RgbaUnormSrgb`],
+        /// [`TextureFormat::Bc3RgbaUnorm`], [`TextureFormat::Bc3RgbaUnormSrgb`],
+        /// [`TextureFormat::Bc4RUnorm`], [`TextureFormat::Bc4RSnorm`],
+        /// [`TextureFormat::Bc5RgUnorm`], and [`TextureFormat::Bc5RgSnorm`].
+        /// Enabling [`Features::TEXTURE_COMPRESSION_BC`] continues to admit all BC1–BC7 formats.
+        ///
+        /// Supported platforms:
+        /// - OpenGL ES / WebGL2 (when `S3TC` + `RGTC` extensions are present without `BPTC`)
+        ///
+        /// This is a native only feature.
+        ///
+        /// [`TextureFormat::Bc1RgbaUnorm`]: super::TextureFormat::Bc1RgbaUnorm
+        /// [`TextureFormat::Bc1RgbaUnormSrgb`]: super::TextureFormat::Bc1RgbaUnormSrgb
+        /// [`TextureFormat::Bc2RgbaUnorm`]: super::TextureFormat::Bc2RgbaUnorm
+        /// [`TextureFormat::Bc2RgbaUnormSrgb`]: super::TextureFormat::Bc2RgbaUnormSrgb
+        /// [`TextureFormat::Bc3RgbaUnorm`]: super::TextureFormat::Bc3RgbaUnorm
+        /// [`TextureFormat::Bc3RgbaUnormSrgb`]: super::TextureFormat::Bc3RgbaUnormSrgb
+        /// [`TextureFormat::Bc4RUnorm`]: super::TextureFormat::Bc4RUnorm
+        /// [`TextureFormat::Bc4RSnorm`]: super::TextureFormat::Bc4RSnorm
+        /// [`TextureFormat::Bc5RgUnorm`]: super::TextureFormat::Bc5RgUnorm
+        /// [`TextureFormat::Bc5RgSnorm`]: super::TextureFormat::Bc5RgSnorm
+        #[name("etalon-texture-compression-bc-s3tc-rgtc")]
+        const TEXTURE_COMPRESSION_BC_S3TC_RGTC = 1 << 0;
     }
 
     /// Features that are not guaranteed to be supported.
@@ -1594,12 +1639,45 @@ features! {
     }
 }
 
+impl core::fmt::Debug for Features {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut s = f.debug_struct("Features");
+        s.field("features_etalon", &self.features_etalon);
+        if !self.features_etalon2.is_empty() {
+            s.field("features_etalon2", &self.features_etalon2);
+        }
+        s.field("features_webgpu", &self.features_webgpu);
+        s.finish()
+    }
+}
+
 impl Features {
     /// Construct a [`Features`] from separate [`Featuresetalon`] and [`FeaturesWebGPU`].
     ///
     /// This `const` constructor is also available as a `From` impl.
     pub const fn from_parts(etalon: Featuresetalon, webgpu: FeaturesWebGPU) -> Self {
-        Self::from_bits_retain(FeatureBits([etalon.bits(), webgpu.bits()]))
+        Self::from_all_parts(etalon, Featuresetalon2::empty(), webgpu)
+    }
+
+    /// Construct a [`Features`] from separate [`Featuresetalon`], [`Featuresetalon2`], and
+    /// [`FeaturesWebGPU`].
+    ///
+    /// This `const` constructor is also available as a `From` impl.
+    pub const fn from_all_parts(
+        etalon: Featuresetalon,
+        etalon2: Featuresetalon2,
+        webgpu: FeaturesWebGPU,
+    ) -> Self {
+        Self::from_bits_retain(FeatureBits([etalon.bits(), etalon2.bits(), webgpu.bits()]))
+    }
+
+    /// Combines the flags from [`Featuresetalon`] and [`FeaturesWebGPU`] into [`Features`].
+    #[must_use]
+    pub fn from_internal_flags(
+        features_etalon: Featuresetalon,
+        features_webgpu: FeaturesWebGPU,
+    ) -> Self {
+        Self::from_all_parts(features_etalon, Featuresetalon2::empty(), features_webgpu)
     }
 
     /// Mask of all features which are part of the upstream WebGPU standard.
@@ -1611,7 +1689,11 @@ impl Features {
     /// Mask of all features that are only available when targeting native (not web).
     #[must_use]
     pub const fn all_native_mask() -> Self {
-        Self::from_parts(Featuresetalon::all(), FeaturesWebGPU::empty())
+        Self::from_all_parts(
+            Featuresetalon::all(),
+            Featuresetalon2::all(),
+            FeaturesWebGPU::empty(),
+        )
     }
 
     /// Mask of all features which are experimental.
@@ -1654,7 +1736,7 @@ impl Features {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Features, FeaturesWebGPU, Featuresetalon};
+    use crate::{Features, FeaturesWebGPU, Featuresetalon, Featuresetalon2};
     use bitflags::{Flag, Flags};
 
     #[cfg(feature = "serde")]
@@ -1778,6 +1860,23 @@ mod tests {
             let bits = feature.value().bits();
             assert_eq!(Featuresetalon::from_bits(bits).unwrap(), *feature.value());
         }
+
+        let bits = Featuresetalon2::all().bits();
+        assert_eq!(
+            Featuresetalon2::from_bits(bits).unwrap(),
+            Featuresetalon2::all()
+        );
+
+        let bits = Featuresetalon2::empty().bits();
+        assert_eq!(
+            Featuresetalon2::from_bits(bits).unwrap(),
+            Featuresetalon2::empty()
+        );
+
+        for feature in Featuresetalon2::FLAGS {
+            let bits = feature.value().bits();
+            assert_eq!(Featuresetalon2::from_bits(bits).unwrap(), *feature.value());
+        }
     }
 
     #[test]
@@ -1872,5 +1971,48 @@ mod tests {
             let in_experimental_mask = Features::all_experimental_mask().contains(feature);
             assert_eq!(in_experimental_mask, prefixed_with_experimental, "{name}");
         }
+    }
+
+    #[test]
+    fn texture_compression_bc_s3tc_rgtc_roundtrip() {
+        let feature = Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC;
+        assert_eq!(
+            feature.as_str(),
+            Some("etalon-texture-compression-bc-s3tc-rgtc")
+        );
+        assert_eq!(
+            "etalon-texture-compression-bc-s3tc-rgtc".parse(),
+            Ok(feature)
+        );
+        assert_eq!(Featuresetalon2::TEXTURE_COMPRESSION_BC_S3TC_RGTC.bits(), 1);
+        assert_eq!(
+            Features::from(Featuresetalon2::TEXTURE_COMPRESSION_BC_S3TC_RGTC),
+            feature
+        );
+        assert_eq!(
+            Features::from_all_parts(
+                Featuresetalon::empty(),
+                Featuresetalon2::TEXTURE_COMPRESSION_BC_S3TC_RGTC,
+                FeaturesWebGPU::empty(),
+            ),
+            feature
+        );
+        assert_eq!(Features::from_bits_retain(feature.bits()), feature);
+        assert!(Features::all_native_mask().contains(feature));
+        assert!(!Features::ALLOWED_ON_WEB_BACKEND.intersects(feature));
+    }
+
+    #[test]
+    fn check_features_debug_omits_empty_etalon2() {
+        use alloc::format;
+
+        let webgpu_only = Features::DUAL_SOURCE_BLENDING;
+        assert_eq!(
+            format!("{webgpu_only:?}"),
+            "Features { features_etalon: Featuresetalon(0x0), features_webgpu: FeaturesWebGPU(DUAL_SOURCE_BLENDING) }"
+        );
+
+        let with_etalon2 = Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC;
+        assert!(format!("{with_etalon2:?}").contains("features_etalon2"));
     }
 }

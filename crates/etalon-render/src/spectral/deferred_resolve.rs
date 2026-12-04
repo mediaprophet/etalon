@@ -9,7 +9,60 @@
 
 use std::f32::consts::PI;
 
-pub const DEFERRED_RESOLVE_WGSL: &str = include_str!("../shaders/deferred_resolve.wgsl");
+const RAW_DEFERRED_RESOLVE_WGSL: &str = include_str!("../shaders/deferred_resolve.wgsl");
+const DEFERRED_RESOLVE_CMF_START_MARKER: &str =
+    "fn eval_cmf_x(lambda: vec4<f32>) -> vec4<f32> {";
+const DEFERRED_RESOLVE_CMF_END_MARKER: &str =
+    "// Convert CIE 1931 XYZ to linear sRGB primaries (D65 white point).";
+const DEFERRED_RESOLVE_CMF_ADAPTER_WGSL: &str = r#"
+fn eval_cmf_x(lambda: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        evaluate_cie1931_wyman_xyz(lambda.x).x,
+        evaluate_cie1931_wyman_xyz(lambda.y).x,
+        evaluate_cie1931_wyman_xyz(lambda.z).x,
+        evaluate_cie1931_wyman_xyz(lambda.w).x,
+    );
+}
+
+fn eval_cmf_y(lambda: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        evaluate_cie1931_wyman_xyz(lambda.x).y,
+        evaluate_cie1931_wyman_xyz(lambda.y).y,
+        evaluate_cie1931_wyman_xyz(lambda.z).y,
+        evaluate_cie1931_wyman_xyz(lambda.w).y,
+    );
+}
+
+fn eval_cmf_z(lambda: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        evaluate_cie1931_wyman_xyz(lambda.x).z,
+        evaluate_cie1931_wyman_xyz(lambda.y).z,
+        evaluate_cie1931_wyman_xyz(lambda.z).z,
+        evaluate_cie1931_wyman_xyz(lambda.w).z,
+    );
+}
+
+"#;
+
+const DEFERRED_RESOLVE_WGSL_LEN: usize = super::basis::wgsl_splice2_len(
+    RAW_DEFERRED_RESOLVE_WGSL,
+    DEFERRED_RESOLVE_CMF_START_MARKER,
+    DEFERRED_RESOLVE_CMF_END_MARKER,
+    super::basis::CIE1931_WYMAN_WGSL,
+    DEFERRED_RESOLVE_CMF_ADAPTER_WGSL,
+);
+const DEFERRED_RESOLVE_WGSL_BYTES: [u8; DEFERRED_RESOLVE_WGSL_LEN] =
+    super::basis::wgsl_splice2_bytes(
+        RAW_DEFERRED_RESOLVE_WGSL,
+        DEFERRED_RESOLVE_CMF_START_MARKER,
+        DEFERRED_RESOLVE_CMF_END_MARKER,
+        super::basis::CIE1931_WYMAN_WGSL,
+        DEFERRED_RESOLVE_CMF_ADAPTER_WGSL,
+    );
+pub const DEFERRED_RESOLVE_WGSL: &str = match core::str::from_utf8(&DEFERRED_RESOLVE_WGSL_BYTES) {
+    Ok(s) => s,
+    Err(_) => panic!("DEFERRED_RESOLVE_WGSL is not valid UTF-8"),
+};
 
 /// Frame and camera parameters required for deferred resolve.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,30 +125,11 @@ pub fn evaluate_spectral_reflectance(coeffs: [f32; 3], u: [f32; 4]) -> [f32; 4] 
     out
 }
 
-/// Wyman et al. (2013) analytic Gaussian sum CMF evaluations for 4 hero wavelengths.
+/// Wyman et al. (2013) asymmetric piecewise-Gaussian CMF evaluations for 4 hero wavelengths.
 #[inline]
 pub fn evaluate_cmf_xyz(lambda: [f32; 4]) -> ([f32; 4], [f32; 4], [f32; 4]) {
-    let mut cmf_x = [0.0f32; 4];
-    let mut cmf_y = [0.0f32; 4];
-    let mut cmf_z = [0.0f32; 4];
-
-    for i in 0..4 {
-        let l = lambda[i];
-        let x1 = 1.056 * (-0.5 * ((l - 599.8) / 43.2).powi(2)).exp();
-        let x2 = 0.362 * (-0.5 * ((l - 442.0) / 32.0).powi(2)).exp();
-        let x3 = -0.065 * (-0.5 * ((l - 501.1) / 20.4).powi(2)).exp();
-        cmf_x[i] = (x1 + x2 + x3).max(0.0);
-
-        let y1 = 0.821 * (-0.5 * ((l - 568.8) / 46.9).powi(2)).exp();
-        let y2 = 0.286 * (-0.5 * ((l - 530.9) / 16.3).powi(2)).exp();
-        cmf_y[i] = (y1 + y2).max(0.0);
-
-        let z1 = 1.217 * (-0.5 * ((l - 437.0) / 11.8).powi(2)).exp();
-        let z2 = 0.681 * (-0.5 * ((l - 459.0) / 26.0).powi(2)).exp();
-        cmf_z[i] = (z1 + z2).max(0.0);
-    }
-
-    (cmf_x, cmf_y, cmf_z)
+    let cmf = super::basis::evaluate_wyman_cmf(lambda);
+    (cmf.x, cmf.y, cmf.z)
 }
 
 /// Convert CIE 1931 XYZ to linear sRGB primaries (D65 white point).
@@ -331,5 +365,35 @@ mod tests {
                 && source.contains("fn cs_deferred_resolve"),
             "DEFERRED_RESOLVE_WGSL must contain compute entry point"
         );
+        let module = naga::front::wgsl::parse_str(source)
+            .expect("DEFERRED_RESOLVE_WGSL must parse with Naga");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .expect("DEFERRED_RESOLVE_WGSL must validate with Naga");
+    }
+
+    #[test]
+    fn deferred_resolve_cmf_cpu_wgsl_parity_under_1e6() {
+        use super::super::basis::{test_naga_eval::{parse_validate_and_eval, Val}, CIE1931_WYMAN_WGSL};
+
+        assert!(DEFERRED_RESOLVE_WGSL.contains(CIE1931_WYMAN_WGSL));
+        for packet in [
+            [380.0f32, 442.0, 568.8, 599.8],
+            [410.0, 501.1, 530.9, 680.0],
+        ] {
+            let (cx, cy, cz) = evaluate_cmf_xyz(packet);
+            let arg = [Val::VecF32(packet.to_vec())];
+            let gx = parse_validate_and_eval(DEFERRED_RESOLVE_WGSL, "eval_cmf_x", &arg);
+            let gy = parse_validate_and_eval(DEFERRED_RESOLVE_WGSL, "eval_cmf_y", &arg);
+            let gz = parse_validate_and_eval(DEFERRED_RESOLVE_WGSL, "eval_cmf_z", &arg);
+            for i in 0..4 {
+                assert!((cx[i] - gx.as_vec_f32()[i]).abs() < 1e-6);
+                assert!((cy[i] - gy.as_vec_f32()[i]).abs() < 1e-6);
+                assert!((cz[i] - gz.as_vec_f32()[i]).abs() < 1e-6);
+            }
+        }
     }
 }

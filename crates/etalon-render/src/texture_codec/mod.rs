@@ -1,15 +1,39 @@
-//! Zero-heap texture codec, KTX2 container inspection, CPU mip reduction, and streaming planners.
+//! Zero-heap texture codec, KTX2 container inspection, CPU mip reduction, streaming planners,
+//! cross-ISA SIMD block encoders, Naga compute shaders, and `EmfObserverStandpoint` projection.
+//!
+//! Copyright (c) 2026 Timothy Charles Holborn — CC BY-NC-ND 4.0.
 
+pub mod block_encode_simd;
 pub mod cpu_mips;
+pub mod emf_standpoint;
+pub mod gpu_block_encode;
 pub mod ktx2;
 pub mod ktx2_rgba8;
 pub mod stream_policy;
 pub mod streaming_plan;
 pub mod transcode;
 
+pub use block_encode_simd::{
+    compressed_16b_byte_len, encode_bc3_block, encode_bc3_image_into, encode_bc4_channel_block,
+    encode_bc5_block, encode_bc5_from_rgba8_into, encode_bc5_image_into,
+    encode_eac_r11_channel_block, encode_eac_rg11_block, encode_eac_rg11_from_rg8_into,
+    encode_eac_rg11_image_into, encode_etc2_rgba8_block, encode_etc2_rgba8_image_into, psnr_rgba8,
+    psnr_u11_pairs, psnr_u8_channels, BlockEncodeError,
+};
 pub use cpu_mips::{
     downsample_alpha_mask_level_into, downsample_rgba8_level_into, CpuTextureMipError,
     CpuTextureMipSemantic,
+};
+pub use emf_standpoint::{
+    project_and_compress_standpoint_slice_into, project_emf_planes_to_rgba8_into,
+    required_standpoint_output_bytes, validate_standpoint_epistemic_admission, BandValidityMask,
+    DisplayGamut, EmfBandValidityMask, EmfEpistemicSourceClass, EmfObserverStandpoint,
+    EmfSpectralPlaneAccumulator, EmfSurfacePlanesView, EpistemicBandViolation,
+    StandpointCompressionTarget, StandpointProjectionError,
+};
+pub use gpu_block_encode::{
+    GpuBlockEncodeFormat, GpuBlockEncodeParams, BC3_ENCODE_WGSL, BC5_ENCODE_WGSL,
+    EAC_RG11_ENCODE_WGSL, ETC2_RGBA8_ENCODE_WGSL,
 };
 pub use ktx2::{
     select_hardware_compressed_format, HardwareCompressedUploadFormat, Ktx2ColorSpace,
@@ -32,7 +56,9 @@ pub use streaming_plan::{
     TextureMipBudget, TextureMipCandidate, TextureMipSelection,
 };
 pub use transcode::{
-    decode_astc_4x4_block, decode_bc1_block, decode_bc3_block, decode_bc7_block,
-    decode_compressed_image_to_rgba8, decode_etc2_eac_rgba_block, transcode_ktx2_into,
+    decode_astc_4x4_block, decode_bc1_block, decode_bc3_block, decode_bc4_channel_block,
+    decode_bc5_block, decode_bc5_block_f32, decode_bc5_image_into, decode_bc7_block,
+    decode_compressed_image_to_rgba8, decode_eac_r11_channel_block, decode_eac_rg11_block,
+    decode_eac_rg11_image_into, decode_etc2_eac_rgba_block, transcode_ktx2_into,
     CompressedBlockFormat, TranscodeError, TranscodeTargetFormat, TranscodedTextureInfo,
 };

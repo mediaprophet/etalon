@@ -1037,6 +1037,10 @@ bitflags::bitflags! {
         /// Note: VK_KHR_shader_non_semantic_info must be enabled. This will have no
         /// effect if `options.trace_ray_argument_validation` is set to false.
         const PRINT_ON_TRACE_RAYS_FAIL = 0x40;
+
+        /// Decorate floating-point arithmetic results with `NoContraction` to
+        /// preserve strict IEEE-754 operation boundaries and inhibit FMA contraction.
+        const IEEE_STRICT_MATH = 0x80;
     }
 }
 

@@ -14,11 +14,13 @@ pub mod emit;
 pub mod geometry_specs;
 pub mod ir;
 pub mod ir_builtins;
+pub mod layout_verifier;
 pub mod production_ir;
 pub mod production_lowering;
 pub mod production_quality;
 pub mod routing;
 pub mod schedule;
+pub mod wesl_linker;
 
 #[cfg(test)]
 mod tests;
@@ -55,6 +57,15 @@ pub use routing::{
     RoutePreference, RouteReason, RoutedShader,
 };
 pub use schedule::{AdapterConstraints, Schedule, ScheduleSpace, TileConfig, WorkgroupSize};
+pub use layout_verifier::{LayoutMismatchError, VerifiedFieldLayout, VerifiedStructLayout};
+#[cfg(feature = "naga-validate")]
+pub use layout_verifier::verify_wgsl_struct_layout;
+pub use wesl_linker::{LinkedWeslShader, WeslError, WeslModuleRegistry, WeslPackage};
+#[cfg(feature = "naga-validate")]
+pub use wesl_linker::{
+    validate_linked_multi_backend, GlslEntryPointOutput, MultiBackendValidationConfig,
+    MultiBackendValidationReport,
+};
 
 pub const FORGE_SCHEMA_VERSION: &str = "0.0.1-etalon";
 pub const FORGE_SCHEMA_VERSION_NUM: u32 = 1;

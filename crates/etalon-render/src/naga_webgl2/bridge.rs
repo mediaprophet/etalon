@@ -2,21 +2,26 @@
 //!
 //! This module wraps naga's `glsl-out` backend, providing a clean API for
 //! compiling WGSL shaders to WebGL2-compatible GLSL ES 300. It integrates
-//! with `sanitize` to validate the IR before code generation.
+//! with `sanitize` to validate the IR before code generation and enables
+//! `emulate_readonly_storage_with_textures` so `var<storage, read>` lowers to
+//! `RGBA32UI` `usampler2D` data textures with deterministic binding slots.
 //!
 //! ## Pipeline
 //!
 //! 1. Parse WGSL source → `naga::Module`
 //! 2. Sanitize the module (`sanitize::sanitize`)
-//! 3. Generate GLSL ES 300 via `naga::back::glsl::write`
+//! 3. Assign deterministic resource bindings (`build_webgl2_binding_map`)
+//! 4. Generate GLSL ES 300 via `naga::back::glsl::Writer`
 
-use naga::back::glsl::{Options, PipelineOptions, Version, Writer, WriterFlags};
+use naga::back::glsl::{Options, PipelineOptions, ReflectionInfo, Version, Writer, WriterFlags};
 use naga::front::wgsl;
 use naga::proc::BoundsCheckPolicies;
-use naga::ShaderStage;
+use naga::{
+    AddressSpace, ImageClass, Module, ResourceBinding, ShaderStage, StorageAccess, TypeInner,
+};
 use std::collections::BTreeMap;
 
-use super::sanitize::{sanitize, SanitizeError};
+use super::sanitize::{sanitize_with_profile, SanitizeError, SanitizeProfile};
 
 /// GLSL ES 300 compilation error.
 #[derive(Debug)]
@@ -47,6 +52,69 @@ impl From<SanitizeError> for CompileError {
     }
 }
 
+/// Binding metadata for a read-only storage buffer lowered to an `RGBA32UI` `usampler2D`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmulatedStorageBinding {
+    /// Original WGSL `@group` / `@binding` coordinates, when present.
+    pub resource_binding: Option<ResourceBinding>,
+    /// Assigned deterministic WebGL2 texture unit (`GL_TEXTURE0 + texture_unit`).
+    pub texture_unit: u8,
+    /// Generated GLSL `highp usampler2D` uniform name.
+    pub texture_name: String,
+    /// Generated GLSL `int` texture width uniform name.
+    pub width_uniform: String,
+    /// Generated GLSL `uint` byte-size uniform name.
+    pub byte_size_uniform: String,
+}
+
+/// Clip-space depth convention for GLES / WebGL2 vertex projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipSpaceDepthConvention {
+    /// Native `[0, 1]` clip-space depth via `ARB_clip_control` / `EXT_clip_control` / GL 4.5+.
+    ZeroToOne,
+    /// Default GLES / WebGL2 `[-1, 1]` clip-space depth; `[0, 1]` reverse-Z projections
+    /// require remapping depth into `[-1, 1]`.
+    NegativeOneToOne,
+}
+
+impl ClipSpaceDepthConvention {
+    /// Returns `true` when `[0, 1]` clip depth must be remapped into `[-1, 1]`.
+    #[must_use]
+    pub const fn needs_negative_one_to_one_remap(self) -> bool {
+        matches!(self, Self::NegativeOneToOne)
+    }
+}
+
+/// Returns the GLES / WebGL2 clip-space depth convention for a given `clip_control_zero_to_one` flag.
+#[must_use]
+pub const fn clip_space_depth_convention(
+    clip_control_zero_to_one: bool,
+) -> ClipSpaceDepthConvention {
+    if clip_control_zero_to_one {
+        ClipSpaceDepthConvention::ZeroToOne
+    } else {
+        ClipSpaceDepthConvention::NegativeOneToOne
+    }
+}
+
+/// Queries the GLES / WebGL2 clip-space depth convention from adapter [`etalon_types::DownlevelFlags`].
+#[cfg(feature = "gpu")]
+#[must_use]
+pub const fn clip_space_depth_convention_for_downlevel(
+    downlevel_flags: etalon_types::DownlevelFlags,
+) -> ClipSpaceDepthConvention {
+    clip_space_depth_convention(
+        downlevel_flags.contains(etalon_types::DownlevelFlags::CLIP_CONTROL_ZERO_TO_ONE),
+    )
+}
+
+/// Returns `true` when callers on GLES / WebGL2 must remap `[0, 1]` depth to `[-1, 1]`.
+#[cfg(feature = "gpu")]
+#[must_use]
+pub const fn downlevel_requires_depth_remap(downlevel_flags: etalon_types::DownlevelFlags) -> bool {
+    clip_space_depth_convention_for_downlevel(downlevel_flags).needs_negative_one_to_one_remap()
+}
+
 /// Compiled GLSL ES 300 shader output.
 #[derive(Debug, Clone)]
 pub struct CompiledGlsl {
@@ -56,43 +124,142 @@ pub struct CompiledGlsl {
     pub stage: ShaderStage,
     /// The entry point name in the original WGSL.
     pub entry_point: String,
+    /// Deterministic mapping from WGSL `@group`/`@binding` coordinates to WebGL2 slots (`u8`).
+    pub binding_map: BTreeMap<ResourceBinding, u8>,
+    /// Emulated read-only storage buffers (`var<storage, read>`) lowered to `RGBA32UI` `usampler2D`.
+    pub emulated_storage_bindings: Vec<EmulatedStorageBinding>,
 }
 
-/// Compile a WGSL shader to GLSL ES 300 for a specific entry point and stage.
-///
-/// # Example
-///
-/// ```ignore
-/// let wgsl = r#"
-/// @vertex
-/// fn vs_main(@location(0) pos: vec2<f32>) -> @builtin(position) vec4<f32> {
-///     return vec4<f32>(pos, 0.0, 1.0);
-/// }
-/// "#;
-/// let glsl = compile_wgsl_to_glsl_es300(wgsl, "vs_main", ShaderStage::Vertex).unwrap();
-/// assert!(glsl.source.contains("#version 300 es"));
-/// ```
-pub fn compile_wgsl_to_glsl_es300(
-    wgsl_src: &str,
+/// Construct a deterministic WebGL2 binding map across uniform blocks, samplers,
+/// sampled/depth textures, and emulated read-only storage (`RGBA32UI`) textures.
+#[must_use]
+pub fn build_webgl2_binding_map(module: &Module) -> BTreeMap<ResourceBinding, u8> {
+    let mut globals: Vec<(ResourceBinding, &naga::GlobalVariable)> = module
+        .global_variables
+        .iter()
+        .filter_map(|(_, var)| var.binding.map(|br| (br, var)))
+        .collect();
+    globals.sort_by_key(|(br, _)| (br.group, br.binding));
+
+    let mut binding_map = BTreeMap::new();
+    let mut uniform_slot = 0u8;
+    let mut sampler_slot = 0u8;
+    let mut texture_slot = 0u8;
+    let mut image_slot = 0u8;
+    let mut storage_slot = 0u8;
+
+    for (br, var) in globals {
+        let counter = match var.space {
+            AddressSpace::Uniform => &mut uniform_slot,
+            AddressSpace::Storage { access } => {
+                if !access.contains(StorageAccess::STORE) {
+                    &mut texture_slot
+                } else {
+                    &mut storage_slot
+                }
+            }
+            AddressSpace::Handle => classify_handle_counter(
+                &module.types[var.ty].inner,
+                module,
+                &mut sampler_slot,
+                &mut texture_slot,
+                &mut image_slot,
+            ),
+            _ => continue,
+        };
+        binding_map.insert(br, *counter);
+        *counter = counter.saturating_add(1);
+    }
+
+    binding_map
+}
+
+fn classify_handle_counter<'a>(
+    inner: &TypeInner,
+    module: &Module,
+    sampler_slot: &'a mut u8,
+    texture_slot: &'a mut u8,
+    image_slot: &'a mut u8,
+) -> &'a mut u8 {
+    match *inner {
+        TypeInner::Sampler { .. } => sampler_slot,
+        TypeInner::Image {
+            class: ImageClass::Storage { .. },
+            ..
+        } => image_slot,
+        TypeInner::Image { .. } => texture_slot,
+        TypeInner::BindingArray { base, .. } => classify_handle_counter(
+            &module.types[base].inner,
+            module,
+            sampler_slot,
+            texture_slot,
+            image_slot,
+        ),
+        _ => texture_slot,
+    }
+}
+
+fn collect_emulated_storage_bindings(
+    module: &Module,
+    binding_map: &BTreeMap<ResourceBinding, u8>,
+    reflection: &ReflectionInfo,
+) -> Vec<EmulatedStorageBinding> {
+    let mut bindings: Vec<EmulatedStorageBinding> = reflection
+        .emulated_storage_mapping
+        .iter()
+        .map(|(handle, mapping)| {
+            let resource_binding = module.global_variables[*handle].binding;
+            let texture_unit = resource_binding
+                .as_ref()
+                .and_then(|br| binding_map.get(br).copied())
+                .unwrap_or(0);
+            EmulatedStorageBinding {
+                resource_binding,
+                texture_unit,
+                texture_name: mapping.texture_name.clone(),
+                width_uniform: mapping.width_uniform.clone(),
+                byte_size_uniform: mapping.byte_size_uniform.clone(),
+            }
+        })
+        .collect();
+    bindings.sort_by(|a, b| {
+        (
+            a.texture_unit,
+            a.resource_binding.map(|br| (br.group, br.binding)),
+            &a.texture_name,
+        )
+            .cmp(&(
+                b.texture_unit,
+                b.resource_binding.map(|br| (br.group, br.binding)),
+                &b.texture_name,
+            ))
+    });
+    bindings
+}
+
+fn compile_parsed_entry_point(
+    module: &Module,
     entry_point: &str,
     stage: ShaderStage,
+    profile: SanitizeProfile,
+    binding_overrides: Option<&BTreeMap<ResourceBinding, u8>>,
 ) -> Result<CompiledGlsl, CompileError> {
-    // Step 1: Parse WGSL.
-    let module = wgsl::parse_str(wgsl_src).map_err(|e| CompileError::WgslParse(format!("{e}")))?;
+    let sanitized = sanitize_with_profile(module, entry_point, stage, profile)?;
 
-    // Step 2: Sanitize for WebGL2.
-    let sanitized = sanitize(&module, entry_point, stage)?;
+    let binding_map = match binding_overrides {
+        Some(explicit) => explicit.clone(),
+        None => build_webgl2_binding_map(module),
+    };
 
-    // Step 3: Configure GLSL ES 300 options.
     let options = Options {
         version: Version::Embedded {
             version: 300,
             is_webgl: true,
         },
         zero_initialize_workgroup_memory: false,
-        binding_map: BTreeMap::new(),
+        binding_map: binding_map.clone(),
         writer_flags: WriterFlags::empty(),
-        emulate_readonly_storage_with_textures: false,
+        emulate_readonly_storage_with_textures: true,
     };
     let pipeline = PipelineOptions {
         shader_stage: stage,
@@ -100,11 +267,10 @@ pub fn compile_wgsl_to_glsl_es300(
         multiview: None,
     };
 
-    // Step 4: Generate GLSL.
     let mut output = String::new();
     let mut writer = Writer::new(
         &mut output,
-        &module,
+        module,
         &sanitized.info,
         &options,
         &pipeline,
@@ -112,15 +278,53 @@ pub fn compile_wgsl_to_glsl_es300(
     )
     .map_err(|e| CompileError::GlslEmit(format!("{e}")))?;
 
-    writer
+    let reflection = writer
         .write()
         .map_err(|e| CompileError::GlslEmit(format!("{e}")))?;
+
+    let emulated_storage_bindings =
+        collect_emulated_storage_bindings(module, &binding_map, &reflection);
 
     Ok(CompiledGlsl {
         source: output,
         stage,
         entry_point: entry_point.to_string(),
+        binding_map,
+        emulated_storage_bindings,
     })
+}
+
+/// Compile a WGSL shader to GLSL ES 300 for a specific entry point and stage.
+///
+/// Enables read-only storage buffer emulation (`emulate_readonly_storage_with_textures: true`)
+/// and assigns deterministic WebGL2 binding slots via [`build_webgl2_binding_map`].
+pub fn compile_wgsl_to_glsl_es300(
+    wgsl_src: &str,
+    entry_point: &str,
+    stage: ShaderStage,
+) -> Result<CompiledGlsl, CompileError> {
+    let module = wgsl::parse_str(wgsl_src).map_err(|e| CompileError::WgslParse(format!("{e}")))?;
+    compile_parsed_entry_point(&module, entry_point, stage, SanitizeProfile::WebGl2Es300, None)
+}
+
+/// Compile a WGSL shader to GLSL ES 300 using an explicit binding map (`ResourceBinding -> u8`).
+///
+/// When `binding_overrides` is `None`, slots are assigned deterministically via
+/// [`build_webgl2_binding_map`].
+pub fn compile_wgsl_to_glsl_es300_with_bindings(
+    wgsl_src: &str,
+    entry_point: &str,
+    stage: ShaderStage,
+    binding_overrides: Option<BTreeMap<ResourceBinding, u8>>,
+) -> Result<CompiledGlsl, CompileError> {
+    let module = wgsl::parse_str(wgsl_src).map_err(|e| CompileError::WgslParse(format!("{e}")))?;
+    compile_parsed_entry_point(
+        &module,
+        entry_point,
+        stage,
+        SanitizeProfile::WebGl2Es300,
+        binding_overrides.as_ref(),
+    )
 }
 
 /// Compile all entry points in a WGSL module to GLSL ES 300.
@@ -128,51 +332,17 @@ pub fn compile_wgsl_to_glsl_es300(
 /// Returns a vector of compiled shaders, one per entry point.
 pub fn compile_all_entry_points(wgsl_src: &str) -> Result<Vec<CompiledGlsl>, CompileError> {
     let module = wgsl::parse_str(wgsl_src).map_err(|e| CompileError::WgslParse(format!("{e}")))?;
+    let binding_map = build_webgl2_binding_map(&module);
 
-    let mut results = Vec::new();
-
+    let mut results = Vec::with_capacity(module.entry_points.len());
     for ep in &module.entry_points {
-        let stage = ep.stage;
-        let name = ep.name.as_str();
-
-        let sanitized = sanitize(&module, name, stage)?;
-
-        let options = Options {
-            version: Version::Embedded {
-                version: 300,
-                is_webgl: true,
-            },
-            zero_initialize_workgroup_memory: false,
-            binding_map: BTreeMap::new(),
-            writer_flags: WriterFlags::empty(),
-            emulate_readonly_storage_with_textures: false,
-        };
-        let pipeline = PipelineOptions {
-            shader_stage: stage,
-            entry_point: name.to_string(),
-            multiview: None,
-        };
-
-        let mut output = String::new();
-        let mut writer = Writer::new(
-            &mut output,
+        results.push(compile_parsed_entry_point(
             &module,
-            &sanitized.info,
-            &options,
-            &pipeline,
-            BoundsCheckPolicies::default(),
-        )
-        .map_err(|e| CompileError::GlslEmit(format!("{e}")))?;
-
-        writer
-            .write()
-            .map_err(|e| CompileError::GlslEmit(format!("{e}")))?;
-
-        results.push(CompiledGlsl {
-            source: output,
-            stage,
-            entry_point: name.to_string(),
-        });
+            ep.name.as_str(),
+            ep.stage,
+            SanitizeProfile::WebGl2Es300,
+            Some(&binding_map),
+        )?);
     }
 
     Ok(results)
@@ -369,9 +539,13 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 "#;
         let result = compile_wgsl_to_glsl_es300(wgsl, "cs_main", ShaderStage::Compute);
         assert!(
-            result.is_err(),
-            "compute shaders are not supported in GLSL ES 300: {:?}",
-            result
+            matches!(
+                result,
+                Err(CompileError::Sanitize(
+                    SanitizeError::ComputeUnsupportedInWebGl2
+                ))
+            ),
+            "compute shaders are not supported in GLSL ES 300: {result:?}",
         );
     }
 
@@ -522,5 +696,194 @@ struct Uniforms {
         assert_eq!(members[4].name, "padding");
         assert_eq!(members[4].offset, 88);
         assert_eq!(members[4].align, 8);
+    }
+
+    #[test]
+    fn emulate_readonly_storage_vertex_shader_emits_usampler2d_and_texel_fetch() {
+        let wgsl = r#"
+@group(0) @binding(0) var<storage, read> instances: array<vec4<u32>>;
+
+@vertex
+fn vs_main(@builtin(instance_index) idx: u32) -> @builtin(position) vec4<f32> {
+    let v = instances[idx];
+    return vec4<f32>(f32(v.x), f32(v.y), f32(v.z), f32(v.w));
+}
+"#;
+        let glsl = compile_wgsl_to_glsl_es300(wgsl, "vs_main", ShaderStage::Vertex)
+            .expect("readonly storage vertex shader should compile to GLSL ES 300");
+        assert!(
+            glsl.source.contains("#version 300 es"),
+            "missing ES 300 header:\n{}",
+            glsl.source
+        );
+        assert!(
+            glsl.source.contains("uniform highp usampler2D "),
+            "expected emulated usampler2D uniform:\n{}",
+            glsl.source
+        );
+        assert!(
+            glsl.source.contains("texelFetch("),
+            "expected texelFetch helper:\n{}",
+            glsl.source
+        );
+        assert!(
+            !glsl.source.contains("layout(std430"),
+            "std430 SSBO block must not be emitted in ES 300:\n{}",
+            glsl.source
+        );
+        assert_eq!(
+            glsl.binding_map
+                .get(&ResourceBinding {
+                    group: 0,
+                    binding: 0,
+                })
+                .copied(),
+            Some(0)
+        );
+        assert_eq!(glsl.emulated_storage_bindings.len(), 1);
+        let emulated = &glsl.emulated_storage_bindings[0];
+        assert_eq!(
+            emulated.resource_binding,
+            Some(ResourceBinding {
+                group: 0,
+                binding: 0,
+            })
+        );
+        assert_eq!(emulated.texture_unit, 0);
+        assert!(glsl.source.contains(&emulated.texture_name));
+        assert!(glsl.source.contains(&emulated.width_uniform));
+        assert!(glsl.source.contains(&emulated.byte_size_uniform));
+    }
+
+    #[test]
+    fn emulate_readonly_storage_fragment_shader_mixed_with_sampled_texture() {
+        let wgsl = r#"
+@group(0) @binding(0) var<uniform> params: vec4<f32>;
+@group(0) @binding(1) var albedo: texture_2d<f32>;
+@group(0) @binding(2) var albedo_sampler: sampler;
+@group(0) @binding(3) var<storage, read> instances: array<vec4<u32>>;
+
+@fragment
+fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let raw = instances[0u];
+    let c = textureSample(albedo, albedo_sampler, uv);
+    return c * params + vec4<f32>(f32(raw.x), 0.0, 0.0, 1.0);
+}
+"#;
+        let glsl = compile_wgsl_to_glsl_es300(wgsl, "fs_main", ShaderStage::Fragment)
+            .expect("mixed fragment shader should compile to GLSL ES 300");
+        assert!(glsl.source.contains("#version 300 es"));
+        assert!(glsl.source.contains("uniform highp usampler2D "));
+        assert!(glsl.source.contains("texelFetch("));
+        assert!(!glsl.source.contains("layout(std430"));
+        assert_eq!(
+            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 0 }),
+            Some(&0)
+        );
+        assert_eq!(
+            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 1 }),
+            Some(&0)
+        );
+        assert_eq!(
+            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 2 }),
+            Some(&0)
+        );
+        assert_eq!(
+            glsl.binding_map.get(&ResourceBinding { group: 0, binding: 3 }),
+            Some(&1)
+        );
+        assert_eq!(glsl.emulated_storage_bindings.len(), 1);
+        assert_eq!(glsl.emulated_storage_bindings[0].texture_unit, 1);
+    }
+
+    #[test]
+    fn compile_with_explicit_binding_overrides() {
+        let wgsl = r#"
+@group(0) @binding(0) var<storage, read> instances: array<vec4<u32>>;
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    let v = instances[0u];
+    return vec4<f32>(f32(v.x), 0.0, 0.0, 1.0);
+}
+"#;
+        let mut overrides = BTreeMap::new();
+        let rb = ResourceBinding {
+            group: 0,
+            binding: 0,
+        };
+        overrides.insert(rb, 5);
+        let glsl =
+            compile_wgsl_to_glsl_es300_with_bindings(wgsl, "fs_main", ShaderStage::Fragment, Some(overrides))
+                .expect("override compilation should succeed");
+        assert_eq!(glsl.binding_map.get(&rb).copied(), Some(5));
+        assert_eq!(glsl.emulated_storage_bindings.len(), 1);
+        assert_eq!(glsl.emulated_storage_bindings[0].texture_unit, 5);
+    }
+
+    #[test]
+    fn rejects_combined_texture_units_over_webgl2_budget() {
+        let mut wgsl = String::new();
+        for i in 0..10 {
+            wgsl.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
+        }
+        for i in 10..15 {
+            wgsl.push_str(&format!(
+                "@group(0) @binding({i}) var<storage, read> s{i}: array<vec4<u32>>;\n"
+            ));
+        }
+        wgsl.push_str(
+            r#"
+@group(1) @binding(0) var samp: sampler;
+
+@fragment
+fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let v = s10[0u];
+    return textureSample(t0, samp, uv) + vec4<f32>(f32(v.x), 0.0, 0.0, 1.0);
+}
+"#,
+        );
+        let result = compile_wgsl_to_glsl_es300(&wgsl, "fs_main", ShaderStage::Fragment);
+        assert!(matches!(
+            result,
+            Err(CompileError::Sanitize(
+                SanitizeError::TooManyCombinedTextureUnits {
+                    used: 15,
+                    limit: 14,
+                }
+            ))
+        ));
+    }
+
+    #[test]
+    fn clip_space_depth_convention_query_helpers() {
+        assert_eq!(
+            clip_space_depth_convention(true),
+            ClipSpaceDepthConvention::ZeroToOne
+        );
+        assert!(!clip_space_depth_convention(true).needs_negative_one_to_one_remap());
+        assert_eq!(
+            clip_space_depth_convention(false),
+            ClipSpaceDepthConvention::NegativeOneToOne
+        );
+        assert!(clip_space_depth_convention(false).needs_negative_one_to_one_remap());
+
+        #[cfg(feature = "gpu")]
+        {
+            use etalon_types::DownlevelFlags;
+
+            assert_eq!(
+                clip_space_depth_convention_for_downlevel(DownlevelFlags::CLIP_CONTROL_ZERO_TO_ONE),
+                ClipSpaceDepthConvention::ZeroToOne
+            );
+            assert!(!downlevel_requires_depth_remap(
+                DownlevelFlags::CLIP_CONTROL_ZERO_TO_ONE
+            ));
+            assert_eq!(
+                clip_space_depth_convention_for_downlevel(DownlevelFlags::empty()),
+                ClipSpaceDepthConvention::NegativeOneToOne
+            );
+            assert!(downlevel_requires_depth_remap(DownlevelFlags::empty()));
+        }
     }
 }

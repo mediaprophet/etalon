@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.0.3 (In Progress — EMF-First & Multi-Backend Uplift)
+
+- Bump workspace SemVer from `0.0.2` to `0.0.3` for cross-workspace `etalon-core` / `naga` unification.
+
 - `etalon-render` supplies the PGA motor operations used by rigid-body simulation and supports resident 2D clip blends with caller-prepared bind geometry, control deltas, skinning and tangent reconstruction.
 
 - `etalon-hal/gles`, `etalon-core`, `etalon-types`, and `naga` (`back::glsl`) add `DownlevelFlags::READ_ONLY_STORAGE_EMULATION` to emulate read-only storage buffers (`var<storage, read>`) via `RGBA32UI` data textures on GLES/WebGL2 targets without native SSBOs.

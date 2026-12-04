@@ -7,21 +7,34 @@
 //!
 //! ## Sanitization passes
 //!
-//! 1. **Stage validation** — only vertex, fragment, and compute entry points
-//!    are allowed. Compute shaders map to GLSL ES 300 compute.
-//! 2. **Type demotion** — f64 is not available in GLSL ES 300; downgrade to f32.
+//! 1. **Stage validation** — in `WebGl2Es300` profile only vertex and fragment
+//!    entry points are allowed (compute requires `Gles31Compute`).
+//! 2. **Type demotion / rejection** — f64 is not available in GLSL ES 300.
 //! 3. **Binding validation** — uniform buffers must fit within the WebGL2
 //!    `MAX_UNIFORM_BLOCK_SIZE` (typically 16 KB per block on mobile).
-//! 4. **Texture/sampler pairing** — WGSL separates textures and samplers;
-//!    GLSL ES 300 combines them. Verify 1:1 pairing.
-//! 5. **Workgroup size** — compute shaders must have a workgroup_size attribute;
-//!    extract it for `layout(local_size_x = N)` emission.
+//! 4. **Combined texture unit budget** — sampled textures plus emulated
+//!    read-only storage (`RGBA32UI` `usampler2D`) bindings must stay within
+//!    `MAX_WEBGL2_COMBINED_TEXTURE_UNITS` (14).
 
 use naga::valid::{ModuleInfo, ValidationFlags, Validator};
-use naga::{AddressSpace, Module, ScalarKind, ShaderStage, TypeInner};
+use naga::{AddressSpace, ImageClass, Module, ScalarKind, ShaderStage, StorageAccess, TypeInner};
 
 /// Maximum uniform block size for WebGL2 (16 KB — conservative mobile limit).
 pub const MAX_UNIFORM_BLOCK_SIZE: usize = 16 * 1024;
+
+/// Maximum combined WebGL2 texture units (sampled textures + emulated read-only storage `usampler2D`).
+pub const MAX_WEBGL2_COMBINED_TEXTURE_UNITS: usize = 14;
+
+/// Target profile controlling shader sanitization rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SanitizeProfile {
+    /// Strict WebGL2 / GLSL ES 300 mode: rejects `@compute` stages and enforces
+    /// combined sampled-texture + emulated storage-texture unit budgets.
+    #[default]
+    WebGl2Es300,
+    /// OpenGL ES 3.1+ opt-in profile allowing compute shaders and native SSBOs.
+    Gles31Compute,
+}
 
 /// Sanitization error categories.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +43,12 @@ pub enum SanitizeError {
     UnsupportedF64,
     /// A binding exceeds the uniform block size limit.
     UniformBlockTooLarge { binding: u32, size_bytes: usize },
-    /// Entry point stage not supported in GLSL ES 300.
+    /// Entry point stage not supported.
     UnsupportedStage(String),
+    /// Compute shader stage is unsupported in WebGL2 / GLSL ES 300.
+    ComputeUnsupportedInWebGl2,
+    /// Combined sampled-texture + emulated read-only storage texture count exceeds WebGL2 limit.
+    TooManyCombinedTextureUnits { used: usize, limit: usize },
     /// Naga validation failed.
     ValidationFailed(String),
     /// Workgroup variable in a vertex/fragment shader.
@@ -50,6 +67,13 @@ impl std::fmt::Display for SanitizeError {
                 "uniform block at binding={binding} is {size_bytes} bytes, exceeds {MAX_UNIFORM_BLOCK_SIZE}"
             ),
             Self::UnsupportedStage(s) => write!(f, "unsupported shader stage: {s}"),
+            Self::ComputeUnsupportedInWebGl2 => {
+                write!(f, "compute shaders are not supported in WebGL2 / GLSL ES 300")
+            }
+            Self::TooManyCombinedTextureUnits { used, limit } => write!(
+                f,
+                "shader uses {used} combined texture units (sampled + emulated storage), exceeds WebGL2 limit of {limit}"
+            ),
             Self::ValidationFailed(s) => write!(f, "naga validation failed: {s}"),
             Self::WorkgroupInVertexOrFragment => {
                 write!(
@@ -72,50 +96,130 @@ pub struct SanitizedModule {
     pub stage: ShaderStage,
     /// The entry point name.
     pub entry_point: String,
+    /// Profile used during sanitization.
+    pub profile: SanitizeProfile,
+    /// Number of combined sampled + emulated read-only storage texture units used by the module.
+    pub combined_texture_units: usize,
 }
 
-/// Sanitize a naga module for WebGL2 / GLSL ES 300 compatibility.
-///
-/// This function:
-/// 1. Runs naga's validator on the module
-/// 2. Checks for unsupported types (f64)
-/// 3. Validates uniform block sizes
-/// 4. Verifies texture/sampler pairing
-/// 5. Checks workgroup variables are only in compute shaders
+/// Sanitize a naga module for WebGL2 / GLSL ES 300 compatibility (default [`SanitizeProfile::WebGl2Es300`]).
 pub fn sanitize(
     module: &Module,
     entry_point: &str,
     stage: ShaderStage,
 ) -> Result<SanitizedModule, SanitizeError> {
-    // Step 1: Validate the module with naga.
+    sanitize_with_profile(module, entry_point, stage, SanitizeProfile::WebGl2Es300)
+}
+
+/// Sanitize a naga module under an explicit [`SanitizeProfile`].
+///
+/// This function:
+/// 1. Validates shader stage compatibility with `profile`
+/// 2. Runs naga's validator on the module
+/// 3. Checks for unsupported types (`f64`)
+/// 4. Validates uniform block sizes and workgroup variables
+/// 5. Enforces the WebGL2 combined sampled-texture + emulated storage-texture budget
+pub fn sanitize_with_profile(
+    module: &Module,
+    entry_point: &str,
+    stage: ShaderStage,
+    profile: SanitizeProfile,
+) -> Result<SanitizedModule, SanitizeError> {
+    match stage {
+        ShaderStage::Vertex | ShaderStage::Fragment => {}
+        ShaderStage::Compute => {
+            if matches!(profile, SanitizeProfile::WebGl2Es300) {
+                return Err(SanitizeError::ComputeUnsupportedInWebGl2);
+            }
+        }
+        other => return Err(SanitizeError::UnsupportedStage(format!("{other:?}"))),
+    }
+
+    // Validate the module with naga.
     let mut validator = Validator::new(ValidationFlags::all(), naga::valid::Capabilities::all());
     let info = validator
         .validate(module)
         .map_err(|e| SanitizeError::ValidationFailed(format!("{e}")))?;
 
-    // Step 2: Check for f64 types — GLSL ES 300 has no double precision.
+    // Check for f64 types — GLSL ES 300 has no double precision.
     for (_, ty) in module.types.iter() {
         if check_no_f64(&ty.inner, module).is_some() {
             return Err(SanitizeError::UnsupportedF64);
         }
     }
 
-    // Step 3: Validate uniform block sizes and workgroup variables.
+    // Validate uniform block sizes and workgroup variables.
     for (_, var) in module.global_variables.iter() {
         check_uniform_block_size(module, var)?;
 
-        if !matches!(stage, ShaderStage::Compute) {
-            if matches!(var.space, AddressSpace::WorkGroup) {
-                return Err(SanitizeError::WorkgroupInVertexOrFragment);
-            }
+        if !matches!(stage, ShaderStage::Compute) && matches!(var.space, AddressSpace::WorkGroup) {
+            return Err(SanitizeError::WorkgroupInVertexOrFragment);
         }
+    }
+
+    let combined_texture_units = count_combined_texture_units(module);
+    if matches!(profile, SanitizeProfile::WebGl2Es300)
+        && combined_texture_units > MAX_WEBGL2_COMBINED_TEXTURE_UNITS
+    {
+        return Err(SanitizeError::TooManyCombinedTextureUnits {
+            used: combined_texture_units,
+            limit: MAX_WEBGL2_COMBINED_TEXTURE_UNITS,
+        });
     }
 
     Ok(SanitizedModule {
         info,
         stage,
         entry_point: entry_point.to_string(),
+        profile,
+        combined_texture_units,
     })
+}
+
+/// Count combined WebGL2 texture image units consumed by sampled textures and
+/// emulated read-only storage buffers (`var<storage, read>` -> `highp usampler2D`).
+pub(crate) fn count_combined_texture_units(module: &Module) -> usize {
+    let mut total = 0usize;
+    for (_, var) in module.global_variables.iter() {
+        total = total.saturating_add(global_texture_unit_count(module, var));
+    }
+    total
+}
+
+fn global_texture_unit_count(module: &Module, var: &naga::GlobalVariable) -> usize {
+    if let AddressSpace::Storage { access } = var.space {
+        if !access.contains(StorageAccess::STORE) {
+            return 1;
+        }
+        return 0;
+    }
+
+    match module.types[var.ty].inner {
+        TypeInner::Image { class, .. } => usize::from(matches!(
+            class,
+            ImageClass::Sampled { .. } | ImageClass::Depth { .. } | ImageClass::External
+        )),
+        TypeInner::BindingArray { base, size } => {
+            let is_sampled = matches!(
+                module.types[base].inner,
+                TypeInner::Image {
+                    class: ImageClass::Sampled { .. }
+                        | ImageClass::Depth { .. }
+                        | ImageClass::External,
+                    ..
+                }
+            );
+            if is_sampled {
+                match size {
+                    naga::ArraySize::Constant(c) => c.get() as usize,
+                    naga::ArraySize::Dynamic | naga::ArraySize::Pending(_) => 1,
+                }
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
 }
 
 /// Recursively check if a type contains f64. Returns `Some(UnsupportedF64)` if found.
@@ -281,7 +385,7 @@ fn vs_main(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
     }
 
     #[test]
-    fn compute_shader_passes_sanitization() {
+    fn compute_shader_rejected_in_default_webgl2_profile() {
         let src = r#"
 @group(0) @binding(0) var<storage, read_write> data: array<f32>;
 
@@ -293,7 +397,89 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
 "#;
         let module = parse_wgsl(src);
         let result = sanitize(&module, "cs_main", ShaderStage::Compute);
-        assert!(result.is_ok(), "compute shader should pass: {:?}", result);
+        assert_eq!(result.unwrap_err(), SanitizeError::ComputeUnsupportedInWebGl2);
+    }
+
+    #[test]
+    fn compute_shader_passes_with_gles31_compute_profile() {
+        let src = r#"
+@group(0) @binding(0) var<storage, read_write> data: array<f32>;
+
+@compute @workgroup_size(64)
+fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x >= 100u { return; }
+    data[id.x] = data[id.x] * 2.0;
+}
+"#;
+        let module = parse_wgsl(src);
+        let result =
+            sanitize_with_profile(&module, "cs_main", ShaderStage::Compute, SanitizeProfile::Gles31Compute);
+        assert!(
+            result.is_ok(),
+            "compute shader should pass under Gles31Compute profile: {:?}",
+            result
+        );
+    }
+
+    #[test]
+    fn combined_texture_units_within_limit_passes() {
+        let mut src = String::new();
+        for i in 0..10 {
+            src.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
+        }
+        for i in 10..14 {
+            src.push_str(&format!(
+                "@group(0) @binding({i}) var<storage, read> s{i}: array<vec4<u32>>;\n"
+            ));
+        }
+        src.push_str(
+            r#"
+@group(1) @binding(0) var samp: sampler;
+@fragment
+fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let c = textureSample(t0, samp, uv);
+    let _v = s10[0u];
+    return c;
+}
+"#,
+        );
+        let module = parse_wgsl(&src);
+        let result = sanitize(&module, "fs_main", ShaderStage::Fragment);
+        assert!(result.is_ok(), "14 combined texture units should pass: {:?}", result);
+        assert_eq!(result.unwrap().combined_texture_units, 14);
+    }
+
+    #[test]
+    fn combined_texture_units_exceeding_limit_rejected() {
+        let mut src = String::new();
+        for i in 0..10 {
+            src.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
+        }
+        for i in 10..15 {
+            src.push_str(&format!(
+                "@group(0) @binding({i}) var<storage, read> s{i}: array<vec4<u32>>;\n"
+            ));
+        }
+        src.push_str(
+            r#"
+@group(1) @binding(0) var samp: sampler;
+@fragment
+fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let c = textureSample(t0, samp, uv);
+    let _v = s10[0u];
+    return c;
+}
+"#,
+        );
+        let module = parse_wgsl(&src);
+        let result = sanitize(&module, "fs_main", ShaderStage::Fragment);
+        assert_eq!(
+            result.unwrap_err(),
+            SanitizeError::TooManyCombinedTextureUnits {
+                used: 15,
+                limit: MAX_WEBGL2_COMBINED_TEXTURE_UNITS,
+            }
+        );
     }
 
     #[test]

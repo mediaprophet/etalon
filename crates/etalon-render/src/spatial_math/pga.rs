@@ -9,7 +9,7 @@ use super::telemetry::{
     DEONTIC_LANE_BILATERAL, STANDPOINT_DID, STANDPOINT_SPECTATOR, STANDPOINT_VAULT,
 };
 
-/// PGA motor — matches WGSL `Motor { r: vec4, d: vec4 }`.
+/// PGA motor — canonical `[s, e12, e31, e23]` rotor and `[e0123, e03, e02, e01]` dual layout (`e31 = -e13`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motor {
     pub r: [f32; 4],
@@ -42,6 +42,85 @@ impl Motor {
         let t = motor_translate(translation);
         let r = Self::from_rotor(rotor_from_axis_angle(axis, angle_rad));
         motor_mul(t, r)
+    }
+
+    /// Constructs a rigid motor from a quaternion `[w, x, y, z]` and translation `[x, y, z]`.
+    #[inline]
+    pub fn from_quat_translation(quat_wxyz: [f32; 4], translation: [f32; 3]) -> Option<Self> {
+        if quat_wxyz.iter().any(|x| !x.is_finite()) || translation.iter().any(|x| !x.is_finite()) {
+            return None;
+        }
+        let norm_sq = quat_wxyz.iter().map(|x| x * x).sum::<f32>();
+        if norm_sq < 1e-12 {
+            return None;
+        }
+        let inv_norm = norm_sq.sqrt().recip();
+        let q = quat_wxyz.map(|x| x * inv_norm);
+        let qd = quat_mul(
+            [0.0, translation[0] * 0.5, translation[1] * 0.5, translation[2] * 0.5],
+            q,
+        );
+        Some(Self {
+            r: quat_to_blade4(q),
+            d: quat_to_blade4(qd),
+        })
+    }
+
+    /// Extracts `(quat_wxyz, translation)` from a normalized motor.
+    #[inline]
+    pub fn to_quat_translation(&self) -> ([f32; 4], [f32; 3]) {
+        let unit = self.normalize();
+        (blade4_to_quat(unit.r), unit.translation())
+    }
+
+    /// Returns `(r, d)` in canonical `(s, e12, e31, e23)` / `(e0123, e03, e02, e01)` order.
+    #[inline]
+    pub const fn to_canonical_e31_components(&self) -> ([f32; 4], [f32; 4]) {
+        (self.r, self.d)
+    }
+
+    /// Constructs a normalized motor from canonical `(s, e12, e31, e23)` components.
+    #[inline]
+    pub fn from_canonical_e31_components(r_e31: [f32; 4], d_e31: [f32; 4]) -> Option<Self> {
+        if r_e31.iter().any(|x| !x.is_finite()) || d_e31.iter().any(|x| !x.is_finite()) {
+            return None;
+        }
+        let norm_sq = r_e31.iter().map(|x| x * x).sum::<f32>();
+        if norm_sq < 1e-12 {
+            return None;
+        }
+        Some(Self { r: r_e31, d: d_e31 }.normalize())
+    }
+
+    /// Returns `(r, d)` in `e13 = -e31` basis order (`[s, e12, e13, e23]`).
+    #[inline]
+    pub const fn to_e13_components(&self) -> ([f32; 4], [f32; 4]) {
+        (
+            [self.r[0], self.r[1], -self.r[2], self.r[3]],
+            [self.d[0], self.d[1], -self.d[2], self.d[3]],
+        )
+    }
+
+    /// Constructs a normalized motor from `e13 = -e31` basis order (`[s, e12, e13, e23]`).
+    #[inline]
+    pub fn from_e13_components(r_e13: [f32; 4], d_e13: [f32; 4]) -> Option<Self> {
+        Self::from_canonical_e31_components(
+            [r_e13[0], r_e13[1], -r_e13[2], r_e13[3]],
+            [d_e13[0], d_e13[1], -d_e13[2], d_e13[3]],
+        )
+    }
+
+    /// Returns true if `self.transform_point(point)` matches `precise.transform_point(point)` within `max_abs_err`.
+    #[inline]
+    pub fn transform_point_matches_f64(
+        &self,
+        precise: &crate::skeletal::Motor,
+        point: [f32; 3],
+        max_abs_err: f32,
+    ) -> bool {
+        let a = self.transform_point(point);
+        let b = precise.transform_point([f64::from(point[0]), f64::from(point[1]), f64::from(point[2])]);
+        (0..3).all(|i| (a[i] - b[i] as f32).abs() <= max_abs_err)
     }
 
     /// Extracts the translation of a unit motor.
@@ -117,7 +196,7 @@ fn quat_add(a: Quat, b: Quat) -> Quat {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
 }
 
-/// Map motor `r` or `d` vec4 `(s, e12, e13, e23)` → quaternion `(w, x, y, z)`.
+/// Map motor `r` or `d` vec4 `(s, e12, e31, e23)` → quaternion `(w, x, y, z)` (`e31 = -e13`).
 #[inline]
 pub fn blade4_to_quat(v: [f32; 4]) -> Quat {
     [v[0], -v[3], -v[2], -v[1]]
@@ -232,12 +311,17 @@ pub fn sandwich_point(m: Motor, p: [f32; 3]) -> [f32; 3] {
 // ── Phase 1 legacy path (regression oracle) ─────────────────────────────────
 
 #[inline]
-/// Rotor from axis+angle.
+/// Rotor from axis+angle in canonical `(s, e12, e31, e23)` layout (`e31 = -e13`).
 pub fn rotor_from_axis_angle(axis: [f32; 3], angle: f32) -> [f32; 4] {
+    let len_sq = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+    if len_sq < 1e-12 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    let inv_len = len_sq.sqrt().recip();
     let half = angle * 0.5;
     let c = half.cos();
-    let s = half.sin();
-    [c, s * (-axis[2]), s * axis[1], s * (-axis[0])]
+    let s = half.sin() * inv_len;
+    [c, s * (-axis[2]), s * (-axis[1]), s * (-axis[0])]
 }
 
 #[inline]
@@ -704,5 +788,107 @@ mod tests {
             p[2] + (centroid[2] - p[2]) * blend,
         ];
         assert!(approx_eq3(out, expected, EPS));
+    }
+
+    #[test]
+    fn transform_point_matches_skeletal_pga_f64_across_xyz_and_arbitrary_axes() {
+        use crate::skeletal::Motor as SkeletalMotor;
+
+        let cases: [([f32; 3], f32, [f32; 3], [f32; 3]); 7] = [
+            (
+                [1.0, 0.0, 0.0],
+                std::f32::consts::FRAC_PI_2,
+                [2.5, -1.25, 4.75],
+                [0.4, 1.2, -0.7],
+            ),
+            (
+                [0.0, 1.0, 0.0],
+                std::f32::consts::FRAC_PI_2,
+                [-1.5, 3.0, 0.5],
+                [1.0, 0.25, -0.5],
+            ),
+            (
+                [0.0, 1.0, 0.0],
+                -1.15,
+                [0.2, -0.8, 1.9],
+                [-1.1, 0.4, 2.3],
+            ),
+            (
+                [0.0, 0.0, 1.0],
+                2.0 * std::f32::consts::FRAC_PI_3,
+                [4.0, 1.0, -2.0],
+                [1.5, -2.25, 0.75],
+            ),
+            (
+                [1.0, -2.0, 3.0],
+                1.73,
+                [-3.25, 0.75, 2.125],
+                [0.8, -1.4, 2.2],
+            ),
+            (
+                [-0.5, 1.25, -0.75],
+                -2.41,
+                [0.0, 0.0, 0.0],
+                [2.0, 1.0, -3.0],
+            ),
+            (
+                [0.0, 1.0, 0.0],
+                0.0,
+                [5.0, -6.0, 7.0],
+                [-0.5, 0.25, 1.5],
+            ),
+        ];
+
+        for (axis, angle, trans, point) in cases {
+            let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+            let u = [axis[0] / len, axis[1] / len, axis[2] / len];
+            let half = f64::from(angle) * 0.5;
+            let (s, c) = half.sin_cos();
+            let q64 = [c, s * f64::from(u[0]), s * f64::from(u[1]), s * f64::from(u[2])];
+            let q32 = [q64[0] as f32, q64[1] as f32, q64[2] as f32, q64[3] as f32];
+
+            let m_axis = Motor::from_translation_axis_angle(trans, axis, angle);
+            let m_quat = Motor::from_quat_translation(q32, trans).expect("valid quat");
+            let m_f64 = SkeletalMotor::from_rotation_translation(
+                q64,
+                [f64::from(trans[0]), f64::from(trans[1]), f64::from(trans[2])],
+            );
+
+            assert!(
+                m_axis.transform_point_matches_f64(&m_f64, point, 1e-4),
+                "axis-angle mismatch for axis={axis:?}, angle={angle}"
+            );
+            assert!(
+                m_quat.transform_point_matches_f64(&m_f64, point, 1e-4),
+                "quat-translation mismatch for axis={axis:?}, angle={angle}"
+            );
+            assert!(approx_eq3(
+                m_axis.transform_point(point),
+                m_quat.transform_point(point),
+                1e-5
+            ));
+        }
+
+        // Right-handed +90 deg around +Y maps +X to -Z.
+        let y90 = Motor::from_translation_axis_angle([0.0; 3], [0.0, 1.0, 0.0], std::f32::consts::FRAC_PI_2);
+        assert!(approx_eq3(y90.transform_point([1.0, 0.0, 0.0]), [0.0, 0.0, -1.0], EPS));
+    }
+
+    #[test]
+    fn canonical_e31_and_e13_helpers_roundtrip_and_reject_invalid() {
+        let m = Motor::from_translation_axis_angle([1.5, -2.0, 0.5], [0.0, 1.0, 0.0], 0.9);
+        let (r_e31, d_e31) = m.to_canonical_e31_components();
+        let m_rt = Motor::from_canonical_e31_components(r_e31, d_e31).expect("canonical");
+        let (r_e13, d_e13) = m.to_e13_components();
+        assert!((r_e13[2] + r_e31[2]).abs() < EPS);
+        assert!((d_e13[2] + d_e31[2]).abs() < EPS);
+        let m_from_e13 = Motor::from_e13_components(r_e13, d_e13).expect("e13");
+        let p = [0.75, -0.5, 1.25];
+        assert!(approx_eq3(m.transform_point(p), m_rt.transform_point(p), EPS));
+        assert!(approx_eq3(m.transform_point(p), m_from_e13.transform_point(p), EPS));
+
+        assert!(Motor::from_canonical_e31_components([0.0; 4], [0.0; 4]).is_none());
+        assert!(Motor::from_e13_components([f32::NAN, 0.0, 0.0, 0.0], [0.0; 4]).is_none());
+        assert!(Motor::from_quat_translation([0.0; 4], [0.0; 3]).is_none());
     }
 }

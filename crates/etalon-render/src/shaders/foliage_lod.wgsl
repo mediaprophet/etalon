@@ -134,3 +134,103 @@ fn foliage_cull_and_generate(@builtin(global_invocation_id) global_id: vec3<u32>
         }
     }
 }
+
+// Band 1 (25-150 m) @location(4) cover silhouette-preserving alpha compensation.
+fn compensate_band1_cover_alpha(alpha: f32, cover: f32) -> f32 {
+    return clamp(max(alpha, 0.0) * max(cover, 0.0), 0.0, 1.0);
+}
+
+// Band 1 solid-angle inflation factor derived from @location(4) cover over [band_start_m, band_end_m].
+fn band1_solid_angle_inflation(
+    cover: f32,
+    dist_m: f32,
+    band_start_m: f32,
+    band_end_m: f32,
+) -> f32 {
+    let span = max(band_end_m - band_start_m, 1e-4);
+    let t = clamp((dist_m - band_start_m) / span, 0.0, 1.0);
+    let smooth_w = t * t * (3.0 - 2.0 * t);
+    let inflated = sqrt(clamp(cover, 1.0, 4.0));
+    return mix(1.0, inflated, smooth_w);
+}
+
+// Analytical tip velocity (m/s) under harmonic gust oscillation and turgor-coupled compliance.
+fn estimate_foliage_wind_tip_velocity(
+    wind_velocity: vec3<f32>,
+    gust_phase: f32,
+    gust_omega_rad_s: f32,
+    seed_x: f32,
+    culm_height_m: f32,
+    turgor_mpa: f32,
+) -> vec3<f32> {
+    let turgor_compliance = clamp(1.15 - 0.35 * clamp(turgor_mpa, 0.0, 1.5), 0.5, 1.25);
+    let height_scale = clamp(culm_height_m / 0.12, 0.25, 4.0);
+    let d_gust_dt = 0.4 * gust_omega_rad_s * cos(gust_phase + seed_x * 6.2831853);
+    let scale = 0.35 * d_gust_dt * height_scale * turgor_compliance;
+    return vec3<f32>(wind_velocity.x * scale, 0.0, wind_velocity.z * scale);
+}
+
+// Deterministic Interleaved Gradient Noise with temporal frame offset.
+fn foliage_ign_noise_2d(pixel_xy: vec2<f32>, frame_index: u32) -> f32 {
+    let shift = f32(frame_index & 63u) * 5.588238;
+    let p = pixel_xy + vec2<f32>(shift, shift);
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Complementary Band 1 retention predicate for Band 1 <-> Band 2 stochastic cross-fade.
+fn foliage_band1_crossfade_keep(
+    dist_m: f32,
+    fade_start_m: f32,
+    fade_end_m: f32,
+    pixel_xy: vec2<f32>,
+    frame_index: u32,
+) -> bool {
+    if (fade_end_m <= fade_start_m) {
+        return dist_m < fade_start_m;
+    }
+    let t = clamp((dist_m - fade_start_m) / (fade_end_m - fade_start_m), 0.0, 1.0);
+    let w_band2 = t * t * (3.0 - 2.0 * t);
+    let w_band1 = 1.0 - w_band2;
+    let noise = foliage_ign_noise_2d(pixel_xy, frame_index);
+    return noise < w_band1;
+}
+
+// Unpack 8-byte physiological IOVR [chl_u8, ewt_u8, car_u8, ant_u8, temp_i8, char_u8, wind_phase_u8, flags_u8]
+// and modulate foliage RGB albedo + PAR transmittance without mutating shared textures.
+fn foliage_unpack_physiological_iovr_rgb_trans(
+    lo: u32,
+    hi: u32,
+    base_rgb: vec3<f32>,
+    base_transmittance: f32,
+) -> vec4<f32> {
+    let chl = f32(lo & 0xFFu) / 255.0;
+    let ewt = f32((lo >> 8u) & 0xFFu) / 255.0;
+    let car = f32((lo >> 16u) & 0xFFu) / 255.0;
+    let ant = f32((lo >> 24u) & 0xFFu) / 255.0;
+    let char_f = f32((hi >> 8u) & 0xFFu) / 255.0;
+
+    let chl_loss = clamp(1.0 - chl, 0.0, 1.0);
+    let drought = clamp(1.0 - ewt, 0.0, 1.0);
+    let yellow_w = clamp(car * 0.65 + drought * 0.35 * (0.4 + 0.6 * chl_loss), 0.0, 1.0);
+    let autumn_w = clamp(ant * (1.0 - 0.5 * char_f), 0.0, 1.0);
+
+    let safe_rgb = max(base_rgb, vec3<f32>(0.0));
+    let luma = dot(safe_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let drought_target = vec3<f32>(luma * 1.45 + 0.04, luma * 1.05 + 0.02, luma * 0.28);
+    let antho_target = vec3<f32>(luma * 1.55 + 0.03, luma * 0.38, luma * 0.26);
+    let char_target = vec3<f32>(0.02, 0.018, 0.017);
+
+    let c1 = mix(safe_rgb, drought_target, yellow_w);
+    let c2 = mix(c1, antho_target, autumn_w);
+    let c_final = mix(c2, char_target, char_f);
+
+    let trans_final = clamp(
+        clamp(base_transmittance, 0.0, 1.0)
+            * (1.0 + 0.20 * drought)
+            * (1.0 - 0.30 * autumn_w)
+            * (1.0 - 0.96 * char_f),
+        0.0,
+        0.95,
+    );
+    return vec4<f32>(c_final, trans_final);
+}

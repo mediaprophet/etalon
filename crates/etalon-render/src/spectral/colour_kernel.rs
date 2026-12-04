@@ -164,6 +164,13 @@ struct Params {
     count: u32,
 };
 
+fn srgb_encode_channel(c: f32) -> f32 {
+    if (c <= 0.0031308) {
+        return 12.92 * c;
+    }
+    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
@@ -208,16 +215,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     b = clamp(b, 0.0, 1.0);
 
     // sRGB gamma encode.
-    let encode = fn(c: f32) -> f32 {
-        if (c <= 0.0031308) {
-            return 12.92 * c;
-        }
-        return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
-    };
-
-    let er = encode(r);
-    let eg = encode(g);
-    let eb = encode(b);
+    let er = srgb_encode_channel(r);
+    let eg = srgb_encode_channel(g);
+    let eb = srgb_encode_channel(b);
 
     // Pack into u32 (RGB24).
     let packed = u32(round(er * 255.0)) |
@@ -414,5 +414,25 @@ mod tests {
         cpu_batch_emf_to_display_gamut_mapped(&emf, &mut out);
         assert!(out[0] >= out[1], "R should dominate G at σ=1");
         assert!(out[0] >= out[2], "R should dominate B at σ=1");
+    }
+
+    #[test]
+    fn gpu_colour_kernel_wgsl_parses_and_validates_with_naga() {
+        let module = naga::front::wgsl::parse_str(GPU_COLOUR_KERNEL_WGSL).unwrap_or_else(|err| {
+            panic!(
+                "GPU_COLOUR_KERNEL_WGSL failed to parse:\n{}",
+                err.emit_to_string(GPU_COLOUR_KERNEL_WGSL)
+            )
+        });
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        let _info = validator
+            .validate(&module)
+            .unwrap_or_else(|err| panic!("GPU_COLOUR_KERNEL_WGSL failed naga validation: {err:?}"));
+        assert_eq!(module.entry_points.len(), 1);
+        assert_eq!(module.entry_points[0].name, "main");
+        assert_eq!(module.entry_points[0].stage, naga::ShaderStage::Compute);
     }
 }

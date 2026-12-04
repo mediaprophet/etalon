@@ -281,6 +281,209 @@ pub fn cluster_dag_cull_and_lod_gpu(
     Ok(out)
 }
 
+/// WGSL compute kernel source for Band 3 Horizon Tile Continuous Bayer-Prefix Culling.
+///
+/// Each tile node occupies `HORIZON_TILE_CULL_STRIDE` (`8`) contiguous `f32` scalars in `tiles`:
+/// - `[0..3]`: `center` (`center_x`, `center_y`, `center_z`)
+/// - `[3]`: `bounding_radius_m`
+/// - `[4]`: `min_horizon_dist_m`
+/// - `[5]`: `base_density_falloff_m`
+/// - `[6]`: `max_instance_count` (integer count stored as exact `f32`)
+/// - `[7]`: `max_crown_height_m`
+///
+/// `params` (`28` `f32` scalars):
+/// - `[0..24]`: 6 inward-pointing frustum planes `(nx, ny, nz, d)`
+/// - `[24..27]`: `camera_eye` `(ex, ey, ez)`
+/// - `[27]`: `max_horizon_dist_m`
+pub const HORIZON_BAYER_PREFIX_CULL_WGSL: &str = r#"
+@group(0) @binding(0) var<storage, read> tiles: array<f32>;
+@group(0) @binding(1) var<storage, read> params: array<f32>;
+@group(0) @binding(2) var<storage, read_write> prefix_counts_out: array<u32>;
+
+@compute @workgroup_size(64)
+fn horizon_bayer_prefix_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let stride = 8u;
+    let count = arrayLength(&tiles) / stride;
+    let i = gid.x;
+    if (i >= count) {
+        return;
+    }
+
+    let base = i * stride;
+    let center = vec3<f32>(tiles[base + 0u], tiles[base + 1u], tiles[base + 2u]);
+    let radius = max(tiles[base + 3u], 0.0);
+    let min_horizon_dist = max(tiles[base + 4u], 0.0);
+    let base_density_falloff = max(tiles[base + 5u], 1.0);
+    let max_instance_count = max(tiles[base + 6u], 0.0);
+
+    let camera_eye = vec3<f32>(params[24u], params[25u], params[26u]);
+    let max_horizon_dist = params[27u];
+
+    let center_dist = length(camera_eye - center);
+    let dist_m = max(center_dist - radius, 0.0);
+    if (dist_m >= max_horizon_dist) {
+        prefix_counts_out[i] = 0u;
+        return;
+    }
+
+    for (var p: u32 = 0u; p < 6u; p = p + 1u) {
+        let pb = p * 4u;
+        let normal = vec3<f32>(params[pb + 0u], params[pb + 1u], params[pb + 2u]);
+        let d = params[pb + 3u];
+        if (dot(normal, center) + d < -radius) {
+            prefix_counts_out[i] = 0u;
+            return;
+        }
+    }
+
+    var frac = 1.0;
+    if (dist_m > min_horizon_dist) {
+        let d_eff = dist_m - min_horizon_dist;
+        let ratio = d_eff / base_density_falloff;
+        let inv_sq = 1.0 / (1.0 + ratio * ratio);
+        var taper = 1.0;
+        if (max_horizon_dist > min_horizon_dist) {
+            let span = max_horizon_dist - min_horizon_dist;
+            let fade_start = min_horizon_dist + 0.75 * span;
+            if (dist_m > fade_start) {
+                let u = clamp((dist_m - fade_start) / (0.25 * span), 0.0, 1.0);
+                taper = 1.0 - (u * u * (3.0 - 2.0 * u));
+            }
+        }
+        frac = clamp(inv_sq * taper, 0.0, 1.0);
+    }
+
+    let max_count_u = u32(max_instance_count);
+    let prefix = u32(round(max_instance_count * frac));
+    prefix_counts_out[i] = min(prefix, max_count_u);
+}
+"#;
+
+/// Entry-point name of [`HORIZON_BAYER_PREFIX_CULL_WGSL`].
+pub const HORIZON_BAYER_PREFIX_CULL_ENTRY: &str = "horizon_bayer_prefix_cull";
+/// Scalars per horizon tile descriptor in [`HORIZON_BAYER_PREFIX_CULL_WGSL`].
+pub const HORIZON_TILE_CULL_STRIDE: usize = 8;
+
+/// Descriptor for a single Band 3 horizon tile evaluated by [`horizon_bayer_prefix_cull_cpu`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HorizonTileCullNode {
+    pub center: [f32; 3],
+    pub bounding_radius_m: f32,
+    pub min_horizon_dist_m: f32,
+    pub base_density_falloff_m: f32,
+    pub max_instance_count: u32,
+    pub max_crown_height_m: f32,
+}
+
+impl HorizonTileCullNode {
+    /// Serializes this tile node into `HORIZON_TILE_CULL_STRIDE` contiguous `f32` scalars.
+    #[inline]
+    pub const fn to_f32_array(&self) -> [f32; HORIZON_TILE_CULL_STRIDE] {
+        [
+            self.center[0],
+            self.center[1],
+            self.center[2],
+            self.bounding_radius_m,
+            self.min_horizon_dist_m,
+            self.base_density_falloff_m,
+            self.max_instance_count as f32,
+            self.max_crown_height_m,
+        ]
+    }
+}
+
+/// Evaluates the monotonic Bayer-prefix draw count for a single [`HorizonTileCullNode`].
+#[inline]
+pub fn evaluate_horizon_bayer_prefix_count(
+    node: &HorizonTileCullNode,
+    frustum_planes: &[[f32; 4]; 6],
+    camera_eye: [f32; 3],
+    max_horizon_dist_m: f32,
+) -> u32 {
+    let radius = node.bounding_radius_m.max(0.0);
+    let min_horizon_dist = node.min_horizon_dist_m.max(0.0);
+    let base_density_falloff = node.base_density_falloff_m.max(1.0);
+    let max_count = node.max_instance_count;
+    if max_count == 0 {
+        return 0;
+    }
+
+    let delta = [
+        camera_eye[0] - node.center[0],
+        camera_eye[1] - node.center[1],
+        camera_eye[2] - node.center[2],
+    ];
+    let center_dist = dot3(delta, delta).sqrt();
+    let dist_m = (center_dist - radius).max(0.0);
+    if !dist_m.is_finite() || dist_m >= max_horizon_dist_m {
+        return 0;
+    }
+
+    for plane in frustum_planes {
+        let dist = plane[0] * node.center[0]
+            + plane[1] * node.center[1]
+            + plane[2] * node.center[2]
+            + plane[3];
+        if dist < -radius {
+            return 0;
+        }
+    }
+
+    let mut frac = 1.0f32;
+    if dist_m > min_horizon_dist {
+        let d_eff = dist_m - min_horizon_dist;
+        let ratio = d_eff / base_density_falloff;
+        let inv_sq = 1.0 / (1.0 + ratio * ratio);
+        let mut taper = 1.0f32;
+        if max_horizon_dist_m > min_horizon_dist {
+            let span = max_horizon_dist_m - min_horizon_dist;
+            let fade_start = min_horizon_dist + 0.75 * span;
+            if dist_m > fade_start {
+                let u = ((dist_m - fade_start) / (0.25 * span)).clamp(0.0, 1.0);
+                taper = 1.0 - (u * u * (3.0 - 2.0 * u));
+            }
+        }
+        frac = (inv_sq * taper).clamp(0.0, 1.0);
+    }
+
+    let prefix = ((max_count as f32) * frac).round_ties_even();
+    if !prefix.is_finite() || prefix <= 0.0 {
+        0
+    } else {
+        (prefix as u32).min(max_count)
+    }
+}
+
+/// Zero-heap CPU reference oracle matching [`HORIZON_BAYER_PREFIX_CULL_WGSL`].
+pub fn horizon_bayer_prefix_cull_cpu(
+    tiles: &[f32],
+    frustum_planes: &[[f32; 4]; 6],
+    camera_eye: [f32; 3],
+    max_horizon_dist_m: f32,
+    out_prefix_counts: &mut [u32],
+) {
+    let count = (tiles.len() / HORIZON_TILE_CULL_STRIDE).min(out_prefix_counts.len());
+    for i in 0..count {
+        let b = i * HORIZON_TILE_CULL_STRIDE;
+        let max_f = tiles[b + 6].max(0.0);
+        let node = HorizonTileCullNode {
+            center: [tiles[b], tiles[b + 1], tiles[b + 2]],
+            bounding_radius_m: tiles[b + 3],
+            min_horizon_dist_m: tiles[b + 4],
+            base_density_falloff_m: tiles[b + 5],
+            max_instance_count: if max_f.is_finite() { max_f as u32 } else { 0 },
+            max_crown_height_m: tiles[b + 7],
+        };
+        out_prefix_counts[i] = evaluate_horizon_bayer_prefix_count(
+            &node,
+            frustum_planes,
+            camera_eye,
+            max_horizon_dist_m,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,5 +640,81 @@ mod tests {
         assert!(!evaluate_cluster_visibility_and_cut(
             &occluded, &frustum, eye, 1.0
         ));
+    }
+
+    #[test]
+    fn horizon_bayer_prefix_cull_wgsl_validates() {
+        let report = crate::validate_wgsl(HORIZON_BAYER_PREFIX_CULL_WGSL)
+            .expect("horizon Bayer prefix cull WGSL must naga-validate");
+        assert!(
+            report
+                .entry_points
+                .iter()
+                .any(|e| e == HORIZON_BAYER_PREFIX_CULL_ENTRY),
+            "expected entry point {HORIZON_BAYER_PREFIX_CULL_ENTRY}, got {:?}",
+            report.entry_points
+        );
+        assert_eq!(report.binding_count, 3);
+    }
+
+    #[test]
+    fn horizon_bayer_prefix_cull_monotonic_across_distances() {
+        let frustum = [
+            [1.0, 0.0, 0.0, 100_000.0],
+            [-1.0, 0.0, 0.0, 100_000.0],
+            [0.0, 1.0, 0.0, 100_000.0],
+            [0.0, -1.0, 0.0, 100_000.0],
+            [0.0, 0.0, 1.0, 100_000.0],
+            [0.0, 0.0, -1.0, 100_000.0],
+        ];
+        let tile = HorizonTileCullNode {
+            center: [0.0, 0.0, 0.0],
+            bounding_radius_m: 181.0,
+            min_horizon_dist_m: 1_000.0,
+            base_density_falloff_m: 2_000.0,
+            max_instance_count: 131_072,
+            max_crown_height_m: 32.0,
+        };
+        let flat = tile.to_f32_array();
+        let max_horizon_dist_m = 25_000.0;
+        let distances = [
+            500.0f32, 1_000.0, 1_500.0, 3_000.0, 5_000.0, 10_000.0, 15_000.0, 22_000.0, 25_000.0,
+            30_000.0,
+        ];
+
+        let mut prev_count = u32::MAX;
+        for &d in &distances {
+            let mut out = [0u32; 1];
+            horizon_bayer_prefix_cull_cpu(
+                &flat,
+                &frustum,
+                [0.0, 0.0, d + tile.bounding_radius_m],
+                max_horizon_dist_m,
+                &mut out,
+            );
+            assert!(
+                out[0] <= prev_count,
+                "prefix count must be monotonically non-increasing: d={d}, current={}, prev={prev_count}",
+                out[0]
+            );
+            prev_count = out[0];
+        }
+        assert_eq!(prev_count, 0);
+
+        // Frustum rejection must yield 0.
+        let mut culled = [u32::MAX; 1];
+        let outside_tile = HorizonTileCullNode {
+            center: [-200_000.0, 0.0, 0.0],
+            ..tile
+        }
+        .to_f32_array();
+        horizon_bayer_prefix_cull_cpu(
+            &outside_tile,
+            &frustum,
+            [0.0, 0.0, 0.0],
+            max_horizon_dist_m,
+            &mut culled,
+        );
+        assert_eq!(culled[0], 0);
     }
 }

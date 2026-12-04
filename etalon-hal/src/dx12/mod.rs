@@ -1229,6 +1229,7 @@ pub(super) struct ShaderCacheKey {
     entry_point: String,
     stage: naga::ShaderStage,
     shader_model: naga::back::hlsl::ShaderModel,
+    ieee_strict_math: bool,
 }
 
 pub(super) struct ShaderCacheValue {

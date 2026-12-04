@@ -6,8 +6,39 @@
 
 use bytemuck::{Pod, Zeroable};
 
+const RAW_EMF_VOLUMETRIC_WGSL: &str = include_str!("shaders/emf_volumetric.wgsl");
+const EMF_SIGMA_START_MARKER: &str = "fn sigma_to_cie_xyz(sigma: f32) -> vec3<f32> {";
+const EMF_SIGMA_END_MARKER: &str = "fn xyz_to_linear_srgb(xyz: vec3<f32>) -> vec3<f32> {";
+const EMF_SIGMA_ADAPTER_WGSL: &str = r#"
+fn sigma_to_cie_xyz(sigma: f32) -> vec3<f32> {
+    let s = fract(sigma);
+    let lambda = 380.0 + (s * 370.0);
+    return evaluate_cie1931_wyman_xyz(lambda);
+}
+
+"#;
+
+const EMF_VOLUMETRIC_WGSL_LEN: usize = crate::spectral::basis::wgsl_splice2_len(
+    RAW_EMF_VOLUMETRIC_WGSL,
+    EMF_SIGMA_START_MARKER,
+    EMF_SIGMA_END_MARKER,
+    crate::spectral::CIE1931_WYMAN_WGSL,
+    EMF_SIGMA_ADAPTER_WGSL,
+);
+const EMF_VOLUMETRIC_WGSL_BYTES: [u8; EMF_VOLUMETRIC_WGSL_LEN] =
+    crate::spectral::basis::wgsl_splice2_bytes(
+        RAW_EMF_VOLUMETRIC_WGSL,
+        EMF_SIGMA_START_MARKER,
+        EMF_SIGMA_END_MARKER,
+        crate::spectral::CIE1931_WYMAN_WGSL,
+        EMF_SIGMA_ADAPTER_WGSL,
+    );
+
 /// Raw WGSL shader source for the EMF volumetric visualizer.
-pub const EMF_VOLUMETRIC_WGSL: &str = include_str!("shaders/emf_volumetric.wgsl");
+pub const EMF_VOLUMETRIC_WGSL: &str = match core::str::from_utf8(&EMF_VOLUMETRIC_WGSL_BYTES) {
+    Ok(s) => s,
+    Err(_) => panic!("EMF_VOLUMETRIC_WGSL is not valid UTF-8"),
+};
 
 const TWO_PI_F32: f32 = 6.283_185_307;
 
@@ -170,17 +201,7 @@ pub fn phase_to_sigma_cpu(phase: f32) -> f32 {
 pub fn sigma_to_cie_xyz_cpu(sigma: f32) -> [f32; 3] {
     let s = wgsl_fract(sigma);
     let lambda = 380.0 + (s * 370.0);
-    let x1 = 1.056 * (-0.5 * ((lambda - 599.8) / 43.2).powi(2)).exp();
-    let x2 = 0.362 * (-0.5 * ((lambda - 442.0) / 32.0).powi(2)).exp();
-    let x3 = -0.065 * (-0.5 * ((lambda - 501.1) / 20.4).powi(2)).exp();
-    let x = x1 + x2 + x3;
-    let y1 = 0.821 * (-0.5 * ((lambda - 568.8) / 46.9).powi(2)).exp();
-    let y2 = 0.286 * (-0.5 * ((lambda - 530.9) / 16.3).powi(2)).exp();
-    let y = y1 + y2;
-    let z1 = 1.217 * (-0.5 * ((lambda - 437.0) / 11.8).powi(2)).exp();
-    let z2 = 0.681 * (-0.5 * ((lambda - 459.0) / 26.0).powi(2)).exp();
-    let z = z1 + z2;
-    [x, y, z]
+    crate::spectral::evaluate_cie1931_wyman_xyz(lambda)
 }
 
 /// CPU reference matching WGSL `xyz_to_linear_srgb(xyz)`.
@@ -390,6 +411,241 @@ pub fn checked_field_bytes(cells: u64) -> Option<u64> {
     cells.checked_mul(core::mem::size_of::<EmfFieldCell>() as u64)
 }
 
+/// Schema 134 epistemic provenance class governing spectral/EMF surface data.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EmfEpistemicSourceClass {
+    CalibratedMeasurement = 0,
+    ConstitutiveBiophysicalModel = 1,
+    InferredMetamericVisibleOnly = 2,
+}
+
+impl EmfEpistemicSourceClass {
+    #[inline]
+    pub const fn from_u8(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::CalibratedMeasurement),
+            1 => Some(Self::ConstitutiveBiophysicalModel),
+            2 => Some(Self::InferredMetamericVisibleOnly),
+            _ => None,
+        }
+    }
+}
+
+/// Bitmask of physically grounded spectral and electromagnetic bands on an EMF asset.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
+pub struct EmfBandValidityMask(pub u32);
+
+impl EmfBandValidityMask {
+    pub const NONE: Self = Self(0);
+    pub const UV_A: Self = Self(1 << 0);
+    pub const PAR_VISIBLE: Self = Self(1 << 1);
+    pub const NIR_RED_EDGE: Self = Self(1 << 2);
+    pub const SWIR_HYDRATION: Self = Self(1 << 3);
+    pub const LWIR_THERMAL: Self = Self(1 << 4);
+    pub const STOKES_POLARIMETRIC: Self = Self(1 << 5);
+    pub const RF_ATTENUATION: Self = Self(1 << 6);
+
+    pub const VIS_ONLY: Self = Self::PAR_VISIBLE;
+    pub const NDVI: Self = Self(Self::PAR_VISIBLE.0 | Self::NIR_RED_EDGE.0);
+    pub const ALL_BIOPHYSICAL: Self = Self(
+        Self::UV_A.0
+            | Self::PAR_VISIBLE.0
+            | Self::NIR_RED_EDGE.0
+            | Self::SWIR_HYDRATION.0
+            | Self::LWIR_THERMAL.0
+            | Self::STOKES_POLARIMETRIC.0
+            | Self::RF_ATTENUATION.0,
+    );
+
+    #[inline]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if (bits & !Self::ALL_BIOPHYSICAL.0) == 0 {
+            Some(Self(bits))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn from_bits_truncate(bits: u32) -> Self {
+        Self(bits & Self::ALL_BIOPHYSICAL.0)
+    }
+
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[inline]
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
+    #[inline]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[inline]
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    #[inline]
+    pub const fn difference(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl core::ops::BitOr for EmfBandValidityMask {
+    type Output = Self;
+    #[inline]
+    fn bitor(self, rhs: Self) -> Self::Output {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl core::ops::BitOrAssign for EmfBandValidityMask {
+    #[inline]
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl core::ops::BitAnd for EmfBandValidityMask {
+    type Output = Self;
+    #[inline]
+    fn bitand(self, rhs: Self) -> Self::Output {
+        Self(self.0 & rhs.0)
+    }
+}
+
+impl core::ops::BitAndAssign for EmfBandValidityMask {
+    #[inline]
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.0 &= rhs.0;
+    }
+}
+
+impl core::ops::BitXor for EmfBandValidityMask {
+    type Output = Self;
+    #[inline]
+    fn bitxor(self, rhs: Self) -> Self::Output {
+        Self(self.0 ^ rhs.0)
+    }
+}
+
+impl core::ops::Not for EmfBandValidityMask {
+    type Output = Self;
+    #[inline]
+    fn not(self) -> Self::Output {
+        Self(!self.0)
+    }
+}
+
+/// Fail-closed rejection returned when a standpoint requests bands unsupported by source provenance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EpistemicBandViolation {
+    NonVisibleBandDisallowedForInferredSource {
+        source_class: EmfEpistemicSourceClass,
+        disallowed_bands: EmfBandValidityMask,
+    },
+    MissingRequiredBands {
+        source_class: EmfEpistemicSourceClass,
+        declared_mask: EmfBandValidityMask,
+        required_bands: EmfBandValidityMask,
+        missing_bands: EmfBandValidityMask,
+    },
+    UnknownBandBits {
+        bits: u32,
+    },
+}
+
+impl core::fmt::Display for EpistemicBandViolation {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::NonVisibleBandDisallowedForInferredSource {
+                source_class,
+                disallowed_bands,
+            } => write!(
+                f,
+                "schema 134 fail-closed: {source_class:?} cannot satisfy non-visible bands {:#x}",
+                disallowed_bands.bits()
+            ),
+            Self::MissingRequiredBands {
+                source_class,
+                declared_mask,
+                required_bands,
+                missing_bands,
+            } => write!(
+                f,
+                "schema 134 fail-closed: {source_class:?} mask {:#x} missing bands {:#x} for query {:#x}",
+                declared_mask.bits(),
+                missing_bands.bits(),
+                required_bands.bits()
+            ),
+            Self::UnknownBandBits { bits } => {
+                write!(f, "schema 134 fail-closed: unknown band mask bits {bits:#x}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for EpistemicBandViolation {}
+
+/// Validate whether an EMF source of `class` and `mask` may admit a standpoint query requiring `required_bands`.
+///
+/// Inverse-uplifted visible assets (`InferredMetamericVisibleOnly`, `VIS_ONLY`) fail closed on any
+/// non-visible band (`UV_A`, `NIR_RED_EDGE`, `SWIR_HYDRATION`, `LWIR_THERMAL`, `STOKES_POLARIMETRIC`, `RF_ATTENUATION`).
+#[inline]
+pub const fn validate_standpoint_epistemic_admission(
+    class: EmfEpistemicSourceClass,
+    mask: EmfBandValidityMask,
+    required_bands: EmfBandValidityMask,
+) -> Result<(), EpistemicBandViolation> {
+    let unknown_req = required_bands.0 & !EmfBandValidityMask::ALL_BIOPHYSICAL.0;
+    if unknown_req != 0 {
+        return Err(EpistemicBandViolation::UnknownBandBits { bits: unknown_req });
+    }
+    let unknown_mask = mask.0 & !EmfBandValidityMask::ALL_BIOPHYSICAL.0;
+    if unknown_mask != 0 {
+        return Err(EpistemicBandViolation::UnknownBandBits { bits: unknown_mask });
+    }
+    if matches!(class, EmfEpistemicSourceClass::InferredMetamericVisibleOnly) {
+        let disallowed = required_bands.difference(EmfBandValidityMask::VIS_ONLY);
+        if !disallowed.is_empty() {
+            return Err(
+                EpistemicBandViolation::NonVisibleBandDisallowedForInferredSource {
+                    source_class: class,
+                    disallowed_bands: disallowed,
+                },
+            );
+        }
+    }
+    let missing = required_bands.difference(mask);
+    if !missing.is_empty() {
+        return Err(EpistemicBandViolation::MissingRequiredBands {
+            source_class: class,
+            declared_mask: mask,
+            required_bands,
+            missing_bands: missing,
+        });
+    }
+    Ok(())
+}
+
 /// High-level descriptor for constructing the EMF visualization pipeline.
 #[cfg(feature = "gpu")]
 #[derive(Clone, Debug)]
@@ -595,6 +851,102 @@ mod tests {
         let phase_rgba = evaluate_emf_fragment_cpu(&params, &[cell], [0.5, 0.5]);
         assert!(phase_rgba[3] > 0.0);
         assert_ne!(phase_rgba, xray_rgba);
+    }
+
+    #[test]
+    fn emf_sigma_to_cie_xyz_cpu_wgsl_parity_under_1e6() {
+        use crate::spectral::basis::{
+            test_naga_eval::{parse_validate_and_eval, Val},
+            CIE1931_WYMAN_WGSL,
+        };
+
+        assert!(EMF_VOLUMETRIC_WGSL.contains(CIE1931_WYMAN_WGSL));
+        for sigma in [-0.25f32, 0.0, 0.15, 0.35, 0.5, 0.72, 0.99, 1.37] {
+            let cpu = sigma_to_cie_xyz_cpu(sigma);
+            let gpu_val =
+                parse_validate_and_eval(EMF_VOLUMETRIC_WGSL, "sigma_to_cie_xyz", &[Val::F32(sigma)]);
+            let gpu = gpu_val.as_vec_f32();
+            assert_eq!(gpu.len(), 3);
+            for ch in 0..3 {
+                assert!(
+                    (cpu[ch] - gpu[ch]).abs() < 1e-6,
+                    "EMF sigma_to_cie_xyz CPU/WGSL mismatch at sigma={sigma} ch={ch}: cpu={}, gpu={}",
+                    cpu[ch],
+                    gpu[ch]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn emf_schema_134_epistemic_admission_fails_closed_for_vis_only() {
+        assert_eq!(
+            validate_standpoint_epistemic_admission(
+                EmfEpistemicSourceClass::InferredMetamericVisibleOnly,
+                EmfBandValidityMask::VIS_ONLY,
+                EmfBandValidityMask::PAR_VISIBLE,
+            ),
+            Ok(())
+        );
+
+        for scientific_band in [
+            EmfBandValidityMask::NDVI,
+            EmfBandValidityMask::NIR_RED_EDGE,
+            EmfBandValidityMask::SWIR_HYDRATION,
+            EmfBandValidityMask::LWIR_THERMAL,
+            EmfBandValidityMask::RF_ATTENUATION,
+            EmfBandValidityMask::STOKES_POLARIMETRIC,
+            EmfBandValidityMask::UV_A,
+        ] {
+            let err = validate_standpoint_epistemic_admission(
+                EmfEpistemicSourceClass::InferredMetamericVisibleOnly,
+                EmfBandValidityMask::VIS_ONLY,
+                scientific_band,
+            )
+            .expect_err("VIS_ONLY inferred source must fail closed on non-visible scientific query");
+            assert!(matches!(
+                err,
+                EpistemicBandViolation::NonVisibleBandDisallowedForInferredSource { .. }
+            ));
+
+            // Even if mask claims wider bands, InferredMetamericVisibleOnly still fails closed.
+            let forged = validate_standpoint_epistemic_admission(
+                EmfEpistemicSourceClass::InferredMetamericVisibleOnly,
+                EmfBandValidityMask::ALL_BIOPHYSICAL,
+                scientific_band,
+            );
+            assert!(forged.is_err());
+        }
+
+        assert_eq!(
+            validate_standpoint_epistemic_admission(
+                EmfEpistemicSourceClass::ConstitutiveBiophysicalModel,
+                EmfBandValidityMask::ALL_BIOPHYSICAL,
+                EmfBandValidityMask::NDVI
+                    | EmfBandValidityMask::SWIR_HYDRATION
+                    | EmfBandValidityMask::LWIR_THERMAL
+                    | EmfBandValidityMask::RF_ATTENUATION,
+            ),
+            Ok(())
+        );
+
+        let partial = EmfBandValidityMask::PAR_VISIBLE | EmfBandValidityMask::NIR_RED_EDGE;
+        assert_eq!(
+            validate_standpoint_epistemic_admission(
+                EmfEpistemicSourceClass::CalibratedMeasurement,
+                partial,
+                EmfBandValidityMask::NDVI,
+            ),
+            Ok(())
+        );
+        assert!(matches!(
+            validate_standpoint_epistemic_admission(
+                EmfEpistemicSourceClass::CalibratedMeasurement,
+                partial,
+                EmfBandValidityMask::LWIR_THERMAL,
+            ),
+            Err(EpistemicBandViolation::MissingRequiredBands { .. })
+        ));
     }
 }
 

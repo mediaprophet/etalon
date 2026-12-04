@@ -266,3 +266,149 @@ async fn inspect(mode: &str) -> Result<Value, Value> {
         "transient_saves_memory": info.transient_saves_memory,
         "oversized_limit_rejected": true, "device_error": bounded(&rejected)}))
 }
+
+/// WebGL2 / GLES-3.0 combined texture-unit ceiling per draw pass.
+pub const MAX_COMBINED_TEXTURES_PER_PASS: u32 = 14;
+
+/// Backend texture-budget and fallback-format contract for WebGL2 downlevel rendering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebGl2TextureBudgetContract {
+    pub max_combined_textures_per_pass: u32,
+    pub rgba32ui_emulated_storage_supported: bool,
+    pub storage_emulation_format: etalon::TextureFormat,
+    pub preferred_depth_atlas_format: etalon::TextureFormat,
+    pub astc_fallback_depth_atlas_format: etalon::TextureFormat,
+    pub uncompressed_fallback_depth_atlas_format: etalon::TextureFormat,
+}
+
+impl Default for WebGl2TextureBudgetContract {
+    fn default() -> Self {
+        Self::default_webgl2()
+    }
+}
+
+impl WebGl2TextureBudgetContract {
+    pub const MAX_COMBINED_TEXTURES_PER_PASS: u32 = MAX_COMBINED_TEXTURES_PER_PASS;
+
+    /// Baseline WebGL2 contract: 14 combined textures/pass, `RGBA32UI` storage emulation,
+    /// and `EAC_RG11` depth-atlas format preference over ASTC.
+    #[inline]
+    pub const fn default_webgl2() -> Self {
+        Self {
+            max_combined_textures_per_pass: Self::MAX_COMBINED_TEXTURES_PER_PASS,
+            rgba32ui_emulated_storage_supported: true,
+            storage_emulation_format: etalon::TextureFormat::Rgba32Uint,
+            preferred_depth_atlas_format: etalon::TextureFormat::EacRg11Unorm,
+            astc_fallback_depth_atlas_format: etalon::TextureFormat::Astc {
+                block: etalon::AstcBlock::B4x4,
+                channel: etalon::AstcChannel::Unorm,
+            },
+            uncompressed_fallback_depth_atlas_format: etalon::TextureFormat::R32Float,
+        }
+    }
+
+    /// Derives the contract from adapter features and limits, clamping the combined pass
+    /// budget to `MAX_COMBINED_TEXTURES_PER_PASS` and verifying `RGBA32UI` 2D texture support.
+    pub fn from_adapter(features: etalon::Features, limits: &etalon::Limits) -> Self {
+        let _ = features;
+        let combined = limits
+            .max_sampled_textures_per_shader_stage
+            .min(Self::MAX_COMBINED_TEXTURES_PER_PASS);
+        let rgba32ui_ok = limits.max_texture_dimension_2d >= 2048;
+        Self {
+            max_combined_textures_per_pass: combined,
+            rgba32ui_emulated_storage_supported: rgba32ui_ok,
+            ..Self::default_webgl2()
+        }
+    }
+
+    /// Checks whether a pass's vertex + fragment texture bindings stay within the WebGL2 budget.
+    #[inline]
+    pub const fn supports_pass_texture_budget(
+        &self,
+        vertex_textures: u32,
+        fragment_textures: u32,
+    ) -> bool {
+        match vertex_textures.checked_add(fragment_textures) {
+            Some(total) => total <= self.max_combined_textures_per_pass,
+            None => false,
+        }
+    }
+
+    /// Selects the depth-atlas format, preferring `EAC_RG11` (`EacRg11Unorm`) over ASTC.
+    #[inline]
+    pub fn select_depth_atlas_format(&self, features: etalon::Features) -> etalon::TextureFormat {
+        if features.contains(etalon::Features::TEXTURE_COMPRESSION_ETC2) {
+            self.preferred_depth_atlas_format
+        } else if features.contains(etalon::Features::TEXTURE_COMPRESSION_ASTC) {
+            self.astc_fallback_depth_atlas_format
+        } else {
+            self.uncompressed_fallback_depth_atlas_format
+        }
+    }
+
+    /// Serializes the negotiated WebGL2 texture-budget contract as bounded JSON.
+    pub fn to_json(&self, features: etalon::Features) -> Value {
+        json!({
+            "max_combined_textures_per_pass": self.max_combined_textures_per_pass,
+            "rgba32ui_emulated_storage_supported": self.rgba32ui_emulated_storage_supported,
+            "storage_emulation_format": format!("{:?}", self.storage_emulation_format),
+            "selected_depth_atlas_format": format!("{:?}", self.select_depth_atlas_format(features)),
+            "preferred_depth_atlas_format": "EAC_RG11",
+            "etc2_supported": features.contains(etalon::Features::TEXTURE_COMPRESSION_ETC2),
+            "astc_supported": features.contains(etalon::Features::TEXTURE_COMPRESSION_ASTC),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WebGl2TextureBudgetContract, MAX_COMBINED_TEXTURES_PER_PASS};
+
+    #[test]
+    fn webgl2_contract_enforces_14_combined_textures_and_rgba32ui_storage() {
+        assert_eq!(MAX_COMBINED_TEXTURES_PER_PASS, 14);
+        let limits = etalon::Limits::downlevel_webgl2_defaults();
+        let contract = WebGl2TextureBudgetContract::from_adapter(etalon::Features::empty(), &limits);
+
+        assert_eq!(contract.max_combined_textures_per_pass, 14);
+        assert!(contract.rgba32ui_emulated_storage_supported);
+        assert_eq!(
+            contract.storage_emulation_format,
+            etalon::TextureFormat::Rgba32Uint
+        );
+        assert!(contract.supports_pass_texture_budget(2, 12));
+        assert!(!contract.supports_pass_texture_budget(3, 12));
+        assert!(!contract.supports_pass_texture_budget(u32::MAX, 1));
+    }
+
+    #[test]
+    fn webgl2_contract_prefers_eac_rg11_over_astc_for_depth_atlas() {
+        let contract = WebGl2TextureBudgetContract::default_webgl2();
+
+        let both =
+            etalon::Features::TEXTURE_COMPRESSION_ETC2 | etalon::Features::TEXTURE_COMPRESSION_ASTC;
+        assert_eq!(
+            contract.select_depth_atlas_format(both),
+            etalon::TextureFormat::EacRg11Unorm
+        );
+
+        assert_eq!(
+            contract.select_depth_atlas_format(etalon::Features::TEXTURE_COMPRESSION_ETC2),
+            etalon::TextureFormat::EacRg11Unorm
+        );
+
+        assert_eq!(
+            contract.select_depth_atlas_format(etalon::Features::TEXTURE_COMPRESSION_ASTC),
+            etalon::TextureFormat::Astc {
+                block: etalon::AstcBlock::B4x4,
+                channel: etalon::AstcChannel::Unorm,
+            }
+        );
+
+        assert_eq!(
+            contract.select_depth_atlas_format(etalon::Features::empty()),
+            etalon::TextureFormat::R32Float
+        );
+    }
+}

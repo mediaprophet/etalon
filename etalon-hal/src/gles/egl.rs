@@ -204,6 +204,7 @@ impl EglContext {
 pub struct AdapterContext {
     glow: Mutex<ManuallyDrop<glow::Context>>,
     egl: Option<EglContext>,
+    clip_control: Option<super::ClipControlFun>,
 }
 
 unsafe impl Sync for AdapterContext {}
@@ -212,6 +213,35 @@ unsafe impl Send for AdapterContext {}
 impl AdapterContext {
     pub fn is_owned(&self) -> bool {
         self.egl.is_some()
+    }
+
+    pub(super) unsafe fn configure_clip_control_zero_to_one(&self) -> bool {
+        #[cfg(Emscripten)]
+        let emscripten_fn: Option<super::ClipControlFun> = {
+            let _gl = self.lock();
+            if unsafe { super::emscripten::enable_extension("EXT_clip_control\0") } {
+                self.egl.as_ref().and_then(|egl| unsafe {
+                    super::load_clip_control(|name| {
+                        egl.instance
+                            .get_proc_address(name)
+                            .map_or(ptr::null(), |p| p as *const _)
+                    })
+                })
+            } else {
+                None
+            }
+        };
+        #[cfg(not(Emscripten))]
+        let func = self.clip_control;
+        #[cfg(Emscripten)]
+        let func = self.clip_control.or(emscripten_fn);
+
+        let Some(clip_control) = func else {
+            return false;
+        };
+        let _gl = self.lock();
+        unsafe { clip_control(glow::LOWER_LEFT, glow::ZERO_TO_ONE) };
+        true
     }
 
     /// Returns the EGL instance.
@@ -1026,6 +1056,15 @@ impl crate::Instance for Instance {
                     .map_or(ptr::null(), |p| p as *const _)
             })
         };
+        let clip_control = unsafe {
+            super::load_clip_control(|name| {
+                inner
+                    .egl
+                    .instance
+                    .get_proc_address(name)
+                    .map_or(ptr::null(), |p| p as *const _)
+            })
+        };
 
         // In contrast to OpenGL ES, OpenGL requires explicitly enabling sRGB conversions,
         // as otherwise the user has to do the sRGB conversion.
@@ -1057,6 +1096,7 @@ impl crate::Instance for Instance {
                     glow: Mutex::new(gl),
                     // ERROR: Copying owned reference handles here, be careful to not drop them!
                     egl: Some(inner.egl.clone()),
+                    clip_control,
                 },
                 self.options.clone(),
             )
@@ -1077,15 +1117,17 @@ impl super::Adapter {
     /// - The underlying OpenGL ES context must be current when dropping this adapter and when
     ///   dropping any objects returned from this adapter.
     pub unsafe fn new_external(
-        fun: impl FnMut(&str) -> *const ffi::c_void,
+        mut fun: impl FnMut(&str) -> *const ffi::c_void,
         options: wgt::GlBackendOptions,
     ) -> Option<crate::ExposedAdapter<super::Api>> {
-        let context = unsafe { glow::Context::from_loader_function(fun) };
+        let context = unsafe { glow::Context::from_loader_function(&mut fun) };
+        let clip_control = unsafe { super::load_clip_control(&mut fun) };
         unsafe {
             Self::expose(
                 AdapterContext {
                     glow: Mutex::new(ManuallyDrop::new(context)),
                     egl: None,
+                    clip_control,
                 },
                 options,
             )

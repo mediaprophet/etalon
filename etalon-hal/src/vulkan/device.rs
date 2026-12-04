@@ -257,11 +257,77 @@ impl super::DeviceShared {
         let allocation = allocation.lock();
         let mask = self.private_caps.non_coherent_map_mask;
         Some(ranges.map(move |range| {
+            let offset = (allocation.offset() + range.start) & !mask;
+            let end = (allocation.offset() + range.end + mask) & !mask;
+            let alloc_end = allocation.offset() + allocation.size();
+            let size = match *allocation {
+                super::BufferMemoryBacking::Managed(_) if end > alloc_end => vk::WHOLE_SIZE,
+                _ => end - offset,
+            };
             vk::MappedMemoryRange::default()
                 .memory(allocation.memory())
-                .offset((allocation.offset() + range.start) & !mask)
-                .size((range.end - range.start + mask) & !mask)
+                .offset(offset)
+                .size(size)
         }))
+    }
+}
+
+/// Rank eligible host-visible memory types for CPU readback (`GpuToCpu` / `MAP_READ`).
+///
+/// Priority order:
+/// 1. `HOST_VISIBLE | HOST_CACHED | HOST_COHERENT`
+/// 2. `HOST_VISIBLE | HOST_CACHED`
+/// 3. `HOST_VISIBLE | HOST_COHERENT`
+/// 4. `HOST_VISIBLE`
+fn rank_gpu_to_cpu_memory_types(types: &[vk::MemoryType], eligible_bits: u32) -> u32 {
+    let tiers = [
+        vk::MemoryPropertyFlags::HOST_VISIBLE
+            | vk::MemoryPropertyFlags::HOST_CACHED
+            | vk::MemoryPropertyFlags::HOST_COHERENT,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_CACHED,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+        vk::MemoryPropertyFlags::HOST_VISIBLE,
+    ];
+
+    for tier in tiers {
+        let matching = types.iter().enumerate().fold(0u32, |bits, (i, ty)| {
+            let bit = 1 << i;
+            if eligible_bits & bit != 0 && ty.property_flags.contains(tier) {
+                bits | bit
+            } else {
+                bits
+            }
+        });
+        if matching != 0 {
+            return matching;
+        }
+    }
+
+    0
+}
+
+fn resolve_gpu_to_cpu_memory_allocation(
+    types: &[vk::MemoryType],
+    requirements: &mut vk::MemoryRequirements,
+) -> gpu_allocator::MemoryLocation {
+    let ranked = rank_gpu_to_cpu_memory_types(types, requirements.memory_type_bits);
+    if ranked == 0 {
+        return gpu_allocator::MemoryLocation::GpuToCpu;
+    }
+
+    requirements.memory_type_bits = ranked;
+    let has_coherent = types.iter().enumerate().any(|(i, ty)| {
+        ranked & (1 << i) != 0
+            && ty
+                .property_flags
+                .contains(vk::MemoryPropertyFlags::HOST_COHERENT)
+    });
+    if has_coherent {
+        gpu_allocator::MemoryLocation::GpuToCpu
+    } else {
+        // Non-coherent HOST_VISIBLE | HOST_CACHED memory requires MemoryLocation::Unknown
+        // so gpu-allocator honors memory_type_bits instead of rejecting non-coherent heaps.
+        gpu_allocator::MemoryLocation::Unknown
     }
 }
 
@@ -308,13 +374,14 @@ impl MemoryProperties {
 
         let required_flags = match location {
             MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            MemoryLocation::CpuToGpu | MemoryLocation::GpuToCpu => {
+            MemoryLocation::CpuToGpu => {
                 vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
             }
+            MemoryLocation::GpuToCpu => vk::MemoryPropertyFlags::HOST_VISIBLE,
             MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
         };
 
-        self.types().iter().enumerate().fold(0, |allowed, (i, ty)| {
+        let allowed = self.types().iter().enumerate().fold(0, |allowed, (i, ty)| {
             let bit = 1 << i;
             let heap = ty.heap_index as usize;
             let within_budget = self.heap_usage()[heap]
@@ -331,7 +398,13 @@ impl MemoryProperties {
             } else {
                 allowed
             }
-        })
+        });
+
+        if location == MemoryLocation::GpuToCpu {
+            rank_gpu_to_cpu_memory_types(self.types(), allowed)
+        } else {
+            allowed
+        }
     }
 }
 
@@ -791,7 +864,8 @@ impl super::Device {
                     || !stage.zero_initialize_workgroup_memory
                     || !runtime_checks.task_shader_dispatch_tracking
                     || !runtime_checks.mesh_shader_primitive_indices_clamp
-                    || !runtime_checks.int_div_checks;
+                    || !runtime_checks.int_div_checks
+                    || runtime_checks.ieee_strict_math;
 
                 let mut temp_options;
                 let options = if needs_temp_options {
@@ -831,6 +905,10 @@ impl super::Device {
                     temp_options.mesh_shader_primitive_indices_clamp =
                         runtime_checks.mesh_shader_primitive_indices_clamp;
                     temp_options.emit_int_div_checks = runtime_checks.int_div_checks;
+                    temp_options.flags.set(
+                        naga::back::spv::WriterFlags::IEEE_STRICT_MATH,
+                        runtime_checks.ieee_strict_math,
+                    );
 
                     &temp_options
                 } else {
@@ -1007,47 +1085,55 @@ impl super::Device {
             return Ok(());
         };
 
-        let preferred_flags = match location {
-            MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            MemoryLocation::CpuToGpu => {
-                vk::MemoryPropertyFlags::HOST_VISIBLE
-                    | vk::MemoryPropertyFlags::HOST_COHERENT
-                    | vk::MemoryPropertyFlags::DEVICE_LOCAL
-            }
-            MemoryLocation::GpuToCpu => {
-                vk::MemoryPropertyFlags::HOST_VISIBLE
-                    | vk::MemoryPropertyFlags::HOST_COHERENT
-                    | vk::MemoryPropertyFlags::HOST_CACHED
-            }
-            MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
-        };
-
-        let mut selected_heap = memory_properties
-            .types()
-            .iter()
-            .enumerate()
-            .find(|(i, ty)| {
-                (1 << i) & requirements.memory_type_bits != 0
-                    && ty.property_flags.contains(preferred_flags)
-            });
-
-        if selected_heap.is_none() {
-            let required_flags = match location {
+        let selected_heap = if location == MemoryLocation::GpuToCpu {
+            let ranked_bits =
+                rank_gpu_to_cpu_memory_types(memory_properties.types(), requirements.memory_type_bits);
+            memory_properties
+                .types()
+                .iter()
+                .enumerate()
+                .find(|(i, _)| (1 << i) & ranked_bits != 0)
+        } else {
+            let preferred_flags = match location {
                 MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
-                MemoryLocation::CpuToGpu | MemoryLocation::GpuToCpu => {
-                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
+                MemoryLocation::CpuToGpu => {
+                    vk::MemoryPropertyFlags::HOST_VISIBLE
+                        | vk::MemoryPropertyFlags::HOST_COHERENT
+                        | vk::MemoryPropertyFlags::DEVICE_LOCAL
                 }
+                MemoryLocation::GpuToCpu => unreachable!(),
                 MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
             };
-            selected_heap = memory_properties
+
+            let preferred = memory_properties
                 .types()
                 .iter()
                 .enumerate()
                 .find(|(i, ty)| {
                     (1 << i) & requirements.memory_type_bits != 0
-                        && ty.property_flags.contains(required_flags)
+                        && ty.property_flags.contains(preferred_flags)
                 });
-        }
+
+            preferred.or_else(|| {
+                let required_flags = match location {
+                    MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                    MemoryLocation::CpuToGpu => {
+                        vk::MemoryPropertyFlags::HOST_VISIBLE
+                            | vk::MemoryPropertyFlags::HOST_COHERENT
+                    }
+                    MemoryLocation::GpuToCpu => unreachable!(),
+                    MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
+                };
+                memory_properties
+                    .types()
+                    .iter()
+                    .enumerate()
+                    .find(|(i, ty)| {
+                        (1 << i) & requirements.memory_type_bits != 0
+                            && ty.property_flags.contains(required_flags)
+                    })
+            })
+        };
 
         if let Some((_, ty)) = selected_heap {
             let i = ty.heap_index as usize;
@@ -1101,8 +1187,7 @@ impl crate::Device for super::Device {
         let is_cpu_write = desc.usage.contains(wgt::BufferUses::MAP_WRITE);
 
         let location = match (is_cpu_read, is_cpu_write) {
-            (true, true) => gpu_allocator::MemoryLocation::CpuToGpu,
-            (true, false) => gpu_allocator::MemoryLocation::GpuToCpu,
+            (true, _) => gpu_allocator::MemoryLocation::GpuToCpu,
             (false, true) => gpu_allocator::MemoryLocation::CpuToGpu,
             (false, false) => gpu_allocator::MemoryLocation::GpuOnly,
         };
@@ -1111,6 +1196,32 @@ impl crate::Device for super::Device {
             .inspect_err(|_| {
                 unsafe { self.shared.raw.destroy_buffer(raw, None) };
             })?;
+
+        let allocator_location = if location == gpu_allocator::MemoryLocation::GpuToCpu {
+            let mem_properties = unsafe {
+                self.shared
+                    .instance
+                    .raw
+                    .get_physical_device_memory_properties(self.shared.physical_device)
+            };
+            resolve_gpu_to_cpu_memory_allocation(
+                mem_properties.memory_types_as_slice(),
+                &mut requirements,
+            )
+        } else {
+            location
+        };
+
+        if allocator_location == gpu_allocator::MemoryLocation::Unknown {
+            let mask = self.shared.private_caps.non_coherent_map_mask;
+            if mask > 0 {
+                let atom_size = mask + 1;
+                requirements.alignment = requirements.alignment.max(atom_size);
+                if let Some(aligned_size) = requirements.size.checked_add(mask) {
+                    requirements.size = aligned_size & !mask;
+                }
+            }
+        }
 
         let name = desc.label.unwrap_or("Unlabeled buffer");
 
@@ -1131,7 +1242,7 @@ impl crate::Device for super::Device {
                 &gpu_allocator::vulkan::AllocationCreateDesc {
                     name,
                     requirements,
-                    location,
+                    location: allocator_location,
                     linear: true, // Buffers are always linear
                     allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
                 },
@@ -2107,6 +2218,10 @@ impl crate::Device for super::Device {
                         binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
                     };
                 }
+                naga_options.flags.set(
+                    naga::back::spv::WriterFlags::IEEE_STRICT_MATH,
+                    desc.runtime_checks.ieee_strict_math,
+                );
                 let spv = naga::back::spv::write_vec(
                     &naga_shader.module,
                     &naga_shader.info,
@@ -3328,7 +3443,7 @@ struct ImageWithoutMemory {
 
 #[cfg(test)]
 mod tests {
-    use super::MemoryProperties;
+    use super::{rank_gpu_to_cpu_memory_types, resolve_gpu_to_cpu_memory_allocation, MemoryProperties};
     use ash::vk;
     use gpu_allocator::MemoryLocation;
 
@@ -3382,12 +3497,110 @@ mod tests {
         );
         assert_eq!(
             props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(15), 100),
-            0b1001
+            0b1000
+        );
+        assert_eq!(
+            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b0111), 100),
+            0b0001
         );
         assert_eq!(
             props.memory_types_within_budget(MemoryLocation::GpuOnly, &requirements(15), 100),
             0b0010
         );
+    }
+
+    #[test]
+    fn gpu_to_cpu_memory_type_selection_priority() {
+        let hv = vk::MemoryPropertyFlags::HOST_VISIBLE;
+        let hc = vk::MemoryPropertyFlags::HOST_CACHED;
+        let hcoh = vk::MemoryPropertyFlags::HOST_COHERENT;
+
+        let mut props = memory_properties();
+        props.base.memory_type_count = 5;
+        props.base.memory_heap_count = 2;
+        props.base.memory_types[..5].copy_from_slice(&[
+            vk::MemoryType {
+                property_flags: hv,
+                heap_index: 0,
+            },
+            vk::MemoryType {
+                property_flags: hv | hcoh,
+                heap_index: 0,
+            },
+            vk::MemoryType {
+                property_flags: hv | hc,
+                heap_index: 0,
+            },
+            vk::MemoryType {
+                property_flags: hv | hc | hcoh,
+                heap_index: 1,
+            },
+            vk::MemoryType {
+                property_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                heap_index: 0,
+            },
+        ]);
+        props.heap_budget = [4096, 4096].into_iter().collect();
+        props.heap_usage = [0, 0].into_iter().collect();
+
+        // Tier 1: HOST_VISIBLE | HOST_CACHED | HOST_COHERENT wins over all lower tiers.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_1111),
+            1 << 3
+        );
+        assert_eq!(
+            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b1_1111), 100),
+            1 << 3
+        );
+
+        // Tier 2: Non-coherent HOST_VISIBLE | HOST_CACHED beats uncached HOST_VISIBLE | HOST_COHERENT.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0111),
+            1 << 2
+        );
+        assert_eq!(
+            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b1_0111), 100),
+            1 << 2
+        );
+
+        // Also falls back to Tier 2 when Tier 1 heap exceeds budget.
+        props.heap_usage[1] = 4096;
+        assert_eq!(
+            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b1_1111), 100),
+            1 << 2
+        );
+
+        // Tier 3: Uncached HOST_VISIBLE | HOST_COHERENT beats bare HOST_VISIBLE.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0011),
+            1 << 1
+        );
+
+        // Tier 4: Bare HOST_VISIBLE fallback.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0001),
+            1 << 0
+        );
+
+        // DEVICE_LOCAL-only memory is never eligible for GpuToCpu.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0000),
+            0
+        );
+
+        let mut req_coherent = requirements(0b0_1111);
+        assert_eq!(
+            resolve_gpu_to_cpu_memory_allocation(props.types(), &mut req_coherent),
+            MemoryLocation::GpuToCpu
+        );
+        assert_eq!(req_coherent.memory_type_bits, 1 << 3);
+
+        let mut req_noncoherent_cached = requirements(0b0_0111);
+        assert_eq!(
+            resolve_gpu_to_cpu_memory_allocation(props.types(), &mut req_noncoherent_cached),
+            MemoryLocation::Unknown
+        );
+        assert_eq!(req_noncoherent_cached.memory_type_bits, 1 << 2);
     }
 
     #[test]

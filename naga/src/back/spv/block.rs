@@ -1347,6 +1347,21 @@ impl BlockContext<'_> {
                         if reverse_operands { right_id } else { left_id },
                         if reverse_operands { left_id } else { right_id },
                     ));
+
+                    if self.writer.flags.contains(WriterFlags::IEEE_STRICT_MATH)
+                        && matches!(
+                            op,
+                            crate::BinaryOperator::Add
+                                | crate::BinaryOperator::Subtract
+                                | crate::BinaryOperator::Multiply
+                                | crate::BinaryOperator::Divide
+                                | crate::BinaryOperator::Modulo
+                        )
+                        && left_ty_inner.scalar_kind() == Some(crate::ScalarKind::Float)
+                    {
+                        self.writer
+                            .decorate(id, spirv::Decoration::NoContraction, &[]);
+                    }
                 }
                 id
             }
@@ -3126,6 +3141,11 @@ impl BlockContext<'_> {
                 column_id_right,
             ));
 
+            if self.writer.flags.contains(WriterFlags::IEEE_STRICT_MATH) {
+                self.writer
+                    .decorate(column_id_res, spirv::Decoration::NoContraction, &[]);
+            }
+
             self.temp_list.push(column_id_res);
         }
 
@@ -3176,6 +3196,13 @@ impl BlockContext<'_> {
             vector_id,
             operand_id,
         ));
+
+        if kind == crate::ScalarKind::Float
+            && self.writer.flags.contains(WriterFlags::IEEE_STRICT_MATH)
+        {
+            self.writer
+                .decorate(result_id, spirv::Decoration::NoContraction, &[]);
+        }
     }
 
     /// Build the instructions for the arithmetic expression of a dot product

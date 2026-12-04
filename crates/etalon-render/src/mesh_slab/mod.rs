@@ -38,61 +38,74 @@ pub enum AssetRepresentationKind {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct SubmeshSlice {
     pub first_index: u32,
     pub index_count: u32,
     pub base_vertex: i32,
     /// `0 = MeshBRep`, `1 = HolographicSdfProxy`, `2 = SurfelCloud`, `3 = SggxCanopy`, `4 = OctahedralImpostor`.
     pub rep_kind: u32,
+    pub aabb_min: [f32; 4],
+    pub aabb_max: [f32; 4],
 }
 
-const _: [(); 16] = [(); std::mem::size_of::<SubmeshSlice>()];
+const _: [(); 48] = [(); std::mem::size_of::<SubmeshSlice>()];
 
-/// 112-byte multi-modal resident asset entry tracking 4 LOD tiers and `.10d` `PROC`/`EONT`/`SURF`/`IMPO` bindings.
+pub type SubmeshSliceGpu = SubmeshSlice;
+
+/// 256-byte multi-modal resident asset entry tracking 4 LOD tiers and `.10d` `PROC`/`EONT`/`SURF`/`IMPO` bindings.
+///
+/// Matches `ResidentAssetEntryGpu` in `instance_cull_indirect.wgsl` byte-for-byte.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct ResidentAssetEntry {
+    /// 4-tier LOD slices (`LOD0` near .. `LOD3` far).
+    pub lod_slices: [SubmeshSlice; 4],
+    /// `.10d` `MAGIC_IMPO` hemi-octahedral impostor atlas UV transform (`xy = offset`, `zw = scale`).
+    pub impostor_atlas_uv: [f32; 4],
+    /// Local bounding sphere `[center_x, center_y, center_z, radius]`.
+    pub bounding_sphere: [f32; 4],
+    /// Offset into the `.10d` `MAGIC_SURF` surfel storage buffer.
+    pub surfel_slice_offset: u32,
+    /// Number of Gaussian covariance surfels for this asset.
+    pub surfel_count: u32,
+    /// Offset into the `.10d` `HOLO` SDF brick pool.
+    pub sdf_brick_offset: u32,
+    /// Canonical asset identifier.
     pub asset_id: u32,
     /// `.10d` `MAGIC_PROC` `ProceduralSynthesisHeader` slot (`0xFFFF` if none).
     pub proc_header_index: u16,
     /// `.10d` `MAGIC_EONT` `EntityOntologyMiniHeader` slot (`0xFFFF` if none).
     pub eont_header_index: u16,
-    /// Offset into the `.10d` `MAGIC_SURF` surfel storage buffer.
-    pub surfel_slice_offset: u32,
-    /// Number of Gaussian covariance surfels for this asset.
-    pub surfel_count: u32,
     /// `.10d` `MAGIC_IMPO` hemi-octahedral impostor atlas layer.
     pub impostor_atlas_layer: u16,
     /// Bit flags (bit 0 = active, bit 1 = casts shadow, bit 2 = skinned).
     pub flags: u16,
-    /// Vertex count allocated in `vertex_buffer` for cleanup on `free_asset`.
+    /// Vertex span allocated in `vertex_buffer` for cleanup on `free_asset`.
     pub total_vertex_offset: u32,
     pub total_vertex_count: u32,
-    pub reserved_u32: u32,
-    /// Local bounding sphere `[center_x, center_y, center_z, radius]`.
-    pub bounding_sphere: [f32; 4],
-    /// 4-tier LOD slices (`LOD0` near .. `LOD3` far).
-    pub lod_slices: [SubmeshSlice; 4],
 }
 
-const _: [(); 112] = [(); std::mem::size_of::<ResidentAssetEntry>()];
+const _: [(); 256] = [(); std::mem::size_of::<ResidentAssetEntry>()];
+
+pub type ResidentAssetEntryGpu = ResidentAssetEntry;
 
 impl Default for ResidentAssetEntry {
     fn default() -> Self {
         Self {
+            lod_slices: [SubmeshSlice::default(); 4],
+            impostor_atlas_uv: [0.0, 0.0, 1.0, 1.0],
+            bounding_sphere: [0.0, 0.0, 0.0, 1.0],
+            surfel_slice_offset: 0,
+            surfel_count: 0,
+            sdf_brick_offset: 0,
             asset_id: 0,
             proc_header_index: INVALID_HEADER_SLOT,
             eont_header_index: INVALID_HEADER_SLOT,
-            surfel_slice_offset: 0,
-            surfel_count: 0,
             impostor_atlas_layer: 0,
             flags: 0,
             total_vertex_offset: 0,
             total_vertex_count: 0,
-            reserved_u32: 0,
-            bounding_sphere: [0.0, 0.0, 0.0, 1.0],
-            lod_slices: [SubmeshSlice::default(); 4],
         }
     }
 }
@@ -148,3 +161,150 @@ mod range;
 pub use range::*;
 mod residency;
 pub use residency::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wgsl_resident_asset_entry_matches_rust_256b_layout() {
+        let module = naga::front::wgsl::parse_str(crate::shaders::INSTANCE_CULL_INDIRECT_WGSL)
+            .expect("instance_cull_indirect.wgsl must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("instance_cull_indirect.wgsl must validate");
+
+        let mut layouter = naga::proc::Layouter::default();
+        layouter
+            .update(module.to_ctx())
+            .expect("naga layouter update must succeed");
+
+        let (slice_handle, slice_ty) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("SubmeshSliceGpu"))
+            .expect("SubmeshSliceGpu struct present");
+        assert_eq!(layouter[slice_handle].size, 48);
+        assert_eq!(std::mem::size_of::<SubmeshSlice>(), 48);
+        let naga::TypeInner::Struct {
+            members: slice_members,
+            span: slice_span,
+        } = &slice_ty.inner
+        else {
+            panic!("expected struct for SubmeshSliceGpu");
+        };
+        assert_eq!(*slice_span, 48);
+
+        let slice_offset = |name: &str| -> u32 {
+            slice_members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing SubmeshSliceGpu member {name}"))
+                .offset
+        };
+        assert_eq!(
+            slice_offset("first_index") as usize,
+            std::mem::offset_of!(SubmeshSlice, first_index)
+        );
+        assert_eq!(
+            slice_offset("index_count") as usize,
+            std::mem::offset_of!(SubmeshSlice, index_count)
+        );
+        assert_eq!(
+            slice_offset("base_vertex") as usize,
+            std::mem::offset_of!(SubmeshSlice, base_vertex)
+        );
+        assert_eq!(
+            slice_offset("rep_kind") as usize,
+            std::mem::offset_of!(SubmeshSlice, rep_kind)
+        );
+        assert_eq!(
+            slice_offset("aabb_min") as usize,
+            std::mem::offset_of!(SubmeshSlice, aabb_min)
+        );
+        assert_eq!(
+            slice_offset("aabb_max") as usize,
+            std::mem::offset_of!(SubmeshSlice, aabb_max)
+        );
+
+        let (entry_handle, entry_ty) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("ResidentAssetEntryGpu"))
+            .expect("ResidentAssetEntryGpu struct present");
+        assert_eq!(layouter[entry_handle].size, 256);
+        assert_eq!(std::mem::size_of::<ResidentAssetEntry>(), 256);
+        let naga::TypeInner::Struct {
+            members: entry_members,
+            span: entry_span,
+        } = &entry_ty.inner
+        else {
+            panic!("expected struct for ResidentAssetEntryGpu");
+        };
+        assert_eq!(*entry_span, 256);
+
+        let entry_offset = |name: &str| -> u32 {
+            entry_members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing ResidentAssetEntryGpu member {name}"))
+                .offset
+        };
+        assert_eq!(
+            entry_offset("lods") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, lod_slices)
+        );
+        assert_eq!(
+            entry_offset("impostor_atlas_uv") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, impostor_atlas_uv)
+        );
+        assert_eq!(
+            entry_offset("bounding_sphere") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, bounding_sphere)
+        );
+        assert_eq!(
+            entry_offset("surfel_slice_offset") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, surfel_slice_offset)
+        );
+        assert_eq!(
+            entry_offset("surfel_count") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, surfel_count)
+        );
+        assert_eq!(
+            entry_offset("sdf_brick_offset") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, sdf_brick_offset)
+        );
+        assert_eq!(
+            entry_offset("asset_id") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, asset_id)
+        );
+        assert_eq!(
+            entry_offset("packed_header_indices") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, proc_header_index)
+        );
+        assert_eq!(
+            entry_offset("packed_header_indices") as usize + 2,
+            std::mem::offset_of!(ResidentAssetEntry, eont_header_index)
+        );
+        assert_eq!(
+            entry_offset("packed_impostor_and_flags") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, impostor_atlas_layer)
+        );
+        assert_eq!(
+            entry_offset("packed_impostor_and_flags") as usize + 2,
+            std::mem::offset_of!(ResidentAssetEntry, flags)
+        );
+        assert_eq!(
+            entry_offset("total_vertex_offset") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, total_vertex_offset)
+        );
+        assert_eq!(
+            entry_offset("total_vertex_count") as usize,
+            std::mem::offset_of!(ResidentAssetEntry, total_vertex_count)
+        );
+    }
+}

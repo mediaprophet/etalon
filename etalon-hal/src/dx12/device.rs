@@ -403,6 +403,7 @@ impl super::Device {
                     entry_point,
                     stage: naga_stage,
                     shader_model: naga_options.shader_model,
+                    ieee_strict_math: stage.module.runtime_checks.ieee_strict_math,
                 }
             }
             super::ShaderModuleSource::HlslPassthrough(passthrough) => ShaderCacheKey {
@@ -410,6 +411,7 @@ impl super::Device {
                 entry_point: stage.entry_point.to_string(),
                 stage: naga_stage,
                 shader_model: naga_options.shader_model,
+                ieee_strict_math: stage.module.runtime_checks.ieee_strict_math,
             },
             super::ShaderModuleSource::DxilPassthrough(passthrough) => {
                 return Ok(super::CompiledShader::Precompiled(
@@ -435,13 +437,14 @@ impl super::Device {
             key.shader_model.to_str()
         );
 
-        let compiled_shader = self.compiler_container.compile(
+        let compiled_shader = self.compiler_container.compile_with_strict_math(
             self,
             &key.source,
             source_name,
             &key.entry_point,
             stage_bit,
             &full_stage,
+            key.ieee_strict_math,
         )?;
 
         {

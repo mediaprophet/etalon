@@ -445,5 +445,8 @@ fn mul_transpose_vec4(matrix: [[f32; 4]; 4], vector: [f32; 4]) -> [f32; 4] {
     std::array::from_fn(|column| (0..4).map(|row| matrix[column][row] * vector[row]).sum())
 }
 
+pub mod horizon_tiles;
+pub use horizon_tiles::*;
+
 #[cfg(test)]
 mod tests;

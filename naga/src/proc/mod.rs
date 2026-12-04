@@ -993,6 +993,70 @@ impl crate::Module {
         })
     }
 
+    /// Returns `true` if any built-in, expression, or statement in the module
+    /// uses subgroup operations, barriers, or built-ins.
+    pub fn uses_subgroups(&self) -> bool {
+        let binding_uses_subgroups = |binding: &crate::Binding| {
+            matches!(
+                *binding,
+                crate::Binding::BuiltIn(
+                    crate::BuiltIn::NumSubgroups
+                        | crate::BuiltIn::SubgroupId
+                        | crate::BuiltIn::SubgroupSize
+                        | crate::BuiltIn::SubgroupInvocationId
+                )
+            )
+        };
+        for (_, ty) in self.types.iter() {
+            if let crate::TypeInner::Struct { ref members, .. } = ty.inner {
+                if members
+                    .iter()
+                    .filter_map(|m| m.binding.as_ref())
+                    .any(binding_uses_subgroups)
+                {
+                    return true;
+                }
+            }
+        }
+        for ep in &self.entry_points {
+            if ep
+                .function
+                .arguments
+                .iter()
+                .filter_map(|arg| arg.binding.as_ref())
+                .chain(
+                    ep.function
+                        .result
+                        .iter()
+                        .filter_map(|res| res.binding.as_ref()),
+                )
+                .any(binding_uses_subgroups)
+            {
+                return true;
+            }
+        }
+        let functions = self.functions.iter().map(|(_, f)| f);
+        let entry_points = self.entry_points.iter().map(|ep| &ep.function);
+        functions.chain(entry_points).any(|func| {
+            func.expressions.iter().any(|(_, expr)| {
+                matches!(
+                    *expr,
+                    crate::Expression::SubgroupBallotResult
+                        | crate::Expression::SubgroupOperationResult { .. }
+                )
+            }) || any_statement(&func.body, &mut |stmt| match *stmt {
+                crate::Statement::SubgroupBallot { .. }
+                | crate::Statement::SubgroupCollectiveOperation { .. }
+                | crate::Statement::SubgroupGather { .. } => true,
+                crate::Statement::ControlBarrier(barrier)
+                | crate::Statement::MemoryBarrier(barrier) => {
+                    barrier.contains(crate::Barrier::SUB_GROUP)
+                }
+                _ => false,
+            })
+        })
+    }
+
     pub fn uses_ray_tracing(&self, ep_index: Option<usize>) -> RayTracingUses {
         let mut uses = RayTracingUses::default();
         // Whether this uses ray tracing (unknown whether the usage is pipelines or ray queries).

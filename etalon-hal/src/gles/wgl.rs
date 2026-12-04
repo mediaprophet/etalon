@@ -94,6 +94,15 @@ impl AdapterContext {
 
         Ok(AdapterContextLock { inner })
     }
+
+    pub(super) unsafe fn configure_clip_control_zero_to_one(&self) -> bool {
+        let lock = self.lock();
+        let Some(clip_control) = lock.inner.clip_control else {
+            return false;
+        };
+        unsafe { clip_control(glow::LOWER_LEFT, glow::ZERO_TO_ONE) };
+        true
+    }
 }
 
 /// A guard containing a lock to an [`AdapterContext`], while the GL context is kept current.
@@ -149,6 +158,7 @@ struct Inner {
     gl: ManuallyDrop<glow::Context>,
     device: InstanceDevice,
     context: Option<WglContext>,
+    clip_control: Option<super::ClipControlFun>,
 }
 
 impl Drop for Inner {
@@ -521,6 +531,8 @@ impl crate::Instance for Instance {
         let mut gl = unsafe {
             glow::Context::from_loader_function(|name| load_gl_func(name, Some(opengl_module)))
         };
+        let clip_control =
+            unsafe { super::load_clip_control(|name| load_gl_func(name, Some(opengl_module))) };
 
         let extra = Wgl::load_with(|name| load_gl_func(name, None));
         let extensions = get_extensions(&extra, dc);
@@ -559,6 +571,7 @@ impl crate::Instance for Instance {
                 device,
                 gl,
                 context: Some(context),
+                clip_control,
             })),
             options: desc.backend_options.gl.clone(),
             srgb_capable,
@@ -615,10 +628,11 @@ impl super::Adapter {
     /// - The underlying OpenGL ES context must be current when dropping this adapter and when
     ///   dropping any objects returned from this adapter.
     pub unsafe fn new_external(
-        fun: impl FnMut(&str) -> *const c_void,
+        mut fun: impl FnMut(&str) -> *const c_void,
         options: wgt::GlBackendOptions,
     ) -> Option<crate::ExposedAdapter<super::Api>> {
-        let context = unsafe { glow::Context::from_loader_function(fun) };
+        let context = unsafe { glow::Context::from_loader_function(&mut fun) };
+        let clip_control = unsafe { super::load_clip_control(&mut fun) };
         unsafe {
             Self::expose(
                 AdapterContext {
@@ -626,6 +640,7 @@ impl super::Adapter {
                         gl: ManuallyDrop::new(context),
                         device: create_instance_device().ok()?,
                         context: None,
+                        clip_control,
                     })),
                 },
                 options,

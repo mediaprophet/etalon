@@ -67,7 +67,7 @@ pub enum TranscodeError {
 }
 
 #[inline]
-fn unpack_rgb565(c: u16) -> [u8; 3] {
+pub(crate) fn unpack_rgb565(c: u16) -> [u8; 3] {
     let (r, g, b) = (
         ((c >> 11) & 0x1F) as u8,
         ((c >> 5) & 0x3F) as u8,
@@ -121,28 +121,67 @@ pub fn decode_bc1_block(block: &[u8; 8], out_pixels: &mut [[u8; 4]; 16]) {
     }
 }
 
-/// Decode a single 16-byte BC3 block into 16 RGBA8 texels.
+/// Decode a single 8-byte BC4 single-channel block into 16 UNORM8 texels (row-major).
 #[inline]
-pub fn decode_bc3_block(block: &[u8; 16], out_pixels: &mut [[u8; 4]; 16]) {
-    let (a0, a1) = (block[0], block[1]);
-    let mut alpha_pal = [a0, a1, 0, 0, 0, 0, 0, 255];
-    if a0 > a1 {
+pub fn decode_bc4_channel_block(block: &[u8; 8], out_texels: &mut [u8; 16]) {
+    let (e0, e1) = (block[0], block[1]);
+    let mut pal = [e0, e1, 0, 0, 0, 0, 0, 255];
+    if e0 > e1 {
         for j in 1..=6 {
-            alpha_pal[1 + j] = (((7 - j) * a0 as usize + j * a1 as usize) / 7) as u8;
+            pal[1 + j] = (((7 - j) * e0 as usize + j * e1 as usize) / 7) as u8;
         }
     } else {
         for j in 1..=4 {
-            alpha_pal[1 + j] = (((5 - j) * a0 as usize + j * a1 as usize) / 5) as u8;
+            pal[1 + j] = (((5 - j) * e0 as usize + j * e1 as usize) / 5) as u8;
         }
     }
-    let alpha_bits = u64::from_le_bytes([
+    let bits = u64::from_le_bytes([
         block[2], block[3], block[4], block[5], block[6], block[7], 0, 0,
     ]);
+    for i in 0..16 {
+        out_texels[i] = pal[((bits >> (i * 3)) & 7) as usize];
+    }
+}
+
+/// Decode a single 16-byte BC5 dual-channel block into 16 `[R, G]` UNORM8 pairs (row-major).
+#[inline]
+pub fn decode_bc5_block(block: &[u8; 16], out_rg: &mut [[u8; 2]; 16]) {
+    let mut r_block = [0u8; 8];
+    let mut g_block = [0u8; 8];
+    r_block.copy_from_slice(&block[0..8]);
+    g_block.copy_from_slice(&block[8..16]);
+    let mut r_vals = [0u8; 16];
+    let mut g_vals = [0u8; 16];
+    decode_bc4_channel_block(&r_block, &mut r_vals);
+    decode_bc4_channel_block(&g_block, &mut g_vals);
+    for i in 0..16 {
+        out_rg[i] = [r_vals[i], g_vals[i]];
+    }
+}
+
+/// Decode a single 16-byte BC5 dual-channel block into 16 normalized `[R, G]` float pairs.
+#[inline]
+pub fn decode_bc5_block_f32(block: &[u8; 16], out_rg: &mut [[f32; 2]; 16]) {
+    let mut pairs = [[0u8; 2]; 16];
+    decode_bc5_block(block, &mut pairs);
+    const INV_255: f32 = 1.0 / 255.0;
+    for i in 0..16 {
+        out_rg[i] = [pairs[i][0] as f32 * INV_255, pairs[i][1] as f32 * INV_255];
+    }
+}
+
+/// Decode a single 16-byte BC3 block into 16 RGBA8 texels.
+#[inline]
+pub fn decode_bc3_block(block: &[u8; 16], out_pixels: &mut [[u8; 4]; 16]) {
+    let mut alpha_block = [0u8; 8];
+    alpha_block.copy_from_slice(&block[0..8]);
+    let mut alphas = [0u8; 16];
+    decode_bc4_channel_block(&alpha_block, &mut alphas);
     let mut color_block = [0u8; 8];
     color_block.copy_from_slice(&block[8..16]);
     decode_bc1_block(&color_block, out_pixels);
     for i in 0..16 {
-        out_pixels[i][3] = alpha_pal[((alpha_bits >> (i * 3)) & 7) as usize];
+        out_pixels[i][3] = alphas[i];
     }
 }
 
@@ -461,7 +500,7 @@ pub fn decode_bc7_block(block: &[u8; 16], out_pixels: &mut [[u8; 4]; 16]) {
 
 // ── ETC2 + EAC RGBA8 Full-Spec Block Decoder ────────────────────────────────
 
-const EAC_ALPHA_MODIFIERS: [[i8; 8]; 16] = [
+pub(crate) const EAC_ALPHA_MODIFIERS: [[i8; 8]; 16] = [
     [-3, -6, -9, -15, 2, 5, 8, 14],
     [-3, -7, -10, -13, 2, 6, 9, 12],
     [-2, -5, -8, -13, 1, 4, 7, 12],
@@ -480,7 +519,7 @@ const EAC_ALPHA_MODIFIERS: [[i8; 8]; 16] = [
     [-3, -5, -7, -9, 2, 4, 6, 8],
 ];
 
-const ETC1_MODIFIERS: [[i16; 2]; 8] = [
+pub(crate) const ETC1_MODIFIERS: [[i16; 2]; 8] = [
     [2, 8],
     [5, 17],
     [9, 29],
@@ -492,7 +531,7 @@ const ETC1_MODIFIERS: [[i16; 2]; 8] = [
 ];
 
 #[inline]
-fn clamp_u8(v: i32) -> u8 {
+pub(crate) fn clamp_u8(v: i32) -> u8 {
     v.clamp(0, 255) as u8
 }
 
@@ -559,6 +598,42 @@ pub fn decode_etc2_eac_rgba_block(block: &[u8; 16], out_pixels: &mut [[u8; 4]; 1
             clamp_u8(base_colors[subblock][2] + delta),
             alphas[dst],
         ];
+    }
+}
+
+/// Decode a single 8-byte EAC R11 UNORM channel block (big-endian 64-bit) into 16 11-bit linear
+/// samples in `[0..=2047]` (row-major) per Khronos OpenGL ES 3.0 §C.2.2.
+#[inline]
+pub fn decode_eac_r11_channel_block(block: &[u8; 8], out_r11: &mut [u16; 16]) {
+    let base_codeword = block[0] as i32;
+    let multiplier = ((block[1] >> 4) & 0x0F) as i32;
+    let table_idx = (block[1] & 0x0F) as usize;
+    let bits = u64::from_be_bytes([
+        0, 0, block[2], block[3], block[4], block[5], block[6], block[7],
+    ]);
+    let base = base_codeword * 8 + 4;
+    for i in 0..16 {
+        let m = EAC_ALPHA_MODIFIERS[table_idx][((bits >> (45 - i * 3)) & 0x7) as usize] as i32;
+        let delta = if multiplier == 0 { m } else { m * multiplier * 8 };
+        let dst = (i % 4) * 4 + (i / 4);
+        out_r11[dst] = (base + delta).clamp(0, 2047) as u16;
+    }
+}
+
+/// Decode a single 16-byte EAC RG11 UNORM block (big-endian 64-bit per channel) into 16 11-bit
+/// linear `[R, G]` pairs in `[0..=2047]` (row-major).
+#[inline]
+pub fn decode_eac_rg11_block(block: &[u8; 16], out_rg11: &mut [[u16; 2]; 16]) {
+    let mut r_block = [0u8; 8];
+    let mut g_block = [0u8; 8];
+    r_block.copy_from_slice(&block[0..8]);
+    g_block.copy_from_slice(&block[8..16]);
+    let mut r_vals = [0u16; 16];
+    let mut g_vals = [0u16; 16];
+    decode_eac_r11_channel_block(&r_block, &mut r_vals);
+    decode_eac_r11_channel_block(&g_block, &mut g_vals);
+    for i in 0..16 {
+        out_rg11[i] = [r_vals[i], g_vals[i]];
     }
 }
 
@@ -694,6 +769,113 @@ pub fn decode_compressed_image_to_rgba8(
                     let out_idx = (y as usize * width as usize + x as usize) * 4;
                     output[out_idx..out_idx + 4]
                         .copy_from_slice(&decoded_block[(py * 4 + px) as usize]);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Decode a grid of BC5 blocks into tightly packed `[R, G]` UNORM8 pairs (`width * height * 2` bytes).
+pub fn decode_bc5_image_into(
+    blocks: &[u8],
+    width: u32,
+    height: u32,
+    out_rg8: &mut [u8],
+) -> Result<(), TranscodeError> {
+    if width == 0 || height == 0 {
+        return Err(TranscodeError::DimensionOverflow);
+    }
+    let blocks_x = width.div_ceil(4);
+    let blocks_y = height.div_ceil(4);
+    let needed_blocks = (blocks_x as usize)
+        .checked_mul(blocks_y as usize)
+        .and_then(|n| n.checked_mul(16))
+        .ok_or(TranscodeError::DimensionOverflow)?;
+    let needed_out = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(2))
+        .ok_or(TranscodeError::DimensionOverflow)?;
+    if blocks.len() < needed_blocks {
+        return Err(TranscodeError::InvalidContainer);
+    }
+    if out_rg8.len() < needed_out {
+        return Err(TranscodeError::OutputBufferTooSmall);
+    }
+    let mut decoded = [[0u8; 2]; 16];
+    let mut block_offset = 0usize;
+    for by in 0..blocks_y {
+        for bx in 0..blocks_x {
+            let mut b = [0u8; 16];
+            b.copy_from_slice(&blocks[block_offset..block_offset + 16]);
+            block_offset += 16;
+            decode_bc5_block(&b, &mut decoded);
+            for py in 0..4 {
+                let y = by * 4 + py;
+                if y >= height {
+                    continue;
+                }
+                for px in 0..4 {
+                    let x = bx * 4 + px;
+                    if x >= width {
+                        continue;
+                    }
+                    let dst = (y as usize * width as usize + x as usize) * 2;
+                    let src = decoded[(py * 4 + px) as usize];
+                    out_rg8[dst] = src[0];
+                    out_rg8[dst + 1] = src[1];
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Decode a grid of EAC RG11 blocks into 11-bit linear `[R, G]` pairs (`width * height` entries).
+pub fn decode_eac_rg11_image_into(
+    blocks: &[u8],
+    width: u32,
+    height: u32,
+    out_rg11: &mut [[u16; 2]],
+) -> Result<(), TranscodeError> {
+    if width == 0 || height == 0 {
+        return Err(TranscodeError::DimensionOverflow);
+    }
+    let blocks_x = width.div_ceil(4);
+    let blocks_y = height.div_ceil(4);
+    let needed_blocks = (blocks_x as usize)
+        .checked_mul(blocks_y as usize)
+        .and_then(|n| n.checked_mul(16))
+        .ok_or(TranscodeError::DimensionOverflow)?;
+    let needed_pixels = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(TranscodeError::DimensionOverflow)?;
+    if blocks.len() < needed_blocks {
+        return Err(TranscodeError::InvalidContainer);
+    }
+    if out_rg11.len() < needed_pixels {
+        return Err(TranscodeError::OutputBufferTooSmall);
+    }
+    let mut decoded = [[0u16; 2]; 16];
+    let mut block_offset = 0usize;
+    for by in 0..blocks_y {
+        for bx in 0..blocks_x {
+            let mut b = [0u8; 16];
+            b.copy_from_slice(&blocks[block_offset..block_offset + 16]);
+            block_offset += 16;
+            decode_eac_rg11_block(&b, &mut decoded);
+            for py in 0..4 {
+                let y = by * 4 + py;
+                if y >= height {
+                    continue;
+                }
+                for px in 0..4 {
+                    let x = bx * 4 + px;
+                    if x >= width {
+                        continue;
+                    }
+                    let dst = y as usize * width as usize + x as usize;
+                    out_rg11[dst] = decoded[(py * 4 + px) as usize];
                 }
             }
         }

@@ -1306,6 +1306,14 @@ bitflags::bitflags! {
         /// Emulates read-only storage buffers via `RGBA32UI` data textures on GLES/WebGL2
         /// targets without native shader storage blocks.
         const READ_ONLY_STORAGE_EMULATION = 1 << 27;
+
+        /// Native `[0, 1]` clip-space depth via `ARB_clip_control` / `EXT_clip_control`
+        /// (or desktop OpenGL 4.5+).
+        ///
+        /// When set on GLES / WebGL2 adapters, reverse-Z `[0, 1]` projections execute
+        /// without remapping clip depth to `[-1, 1]`. When absent, WebGL2 / GLES callers
+        /// must remap `[0, 1]` clip depth into `[-1, 1]`.
+        const CLIP_CONTROL_ZERO_TO_ONE = 1 << 28;
     }
 }
 
@@ -1321,6 +1329,9 @@ impl DownlevelFlags {
     ///   other than [`Surface`].
     /// - [`Self::READ_ONLY_STORAGE_EMULATION`], because it describes a fallback for
     ///   adapters without native storage buffers, not a WebGPU capability.
+    /// - [`Self::CLIP_CONTROL_ZERO_TO_ONE`], because WebGL2/GLES adapters without
+    ///   `EXT_clip_control` can fall back to `[-1, 1]` clip space and existing native
+    ///   adapters do not populate this GLES probe flag separately.
     ///
     #[doc = link_to_etalon_item!(struct Surface)]
     #[must_use]
@@ -1333,7 +1344,8 @@ impl DownlevelFlags {
             Self::all().bits()
                 & !(Self::ANISOTROPIC_FILTERING.bits()
                     | Self::SURFACE_VIEW_FORMATS.bits()
-                    | Self::READ_ONLY_STORAGE_EMULATION.bits()),
+                    | Self::READ_ONLY_STORAGE_EMULATION.bits()
+                    | Self::CLIP_CONTROL_ZERO_TO_ONE.bits()),
         )
     }
 }
@@ -1433,5 +1445,15 @@ mod tests {
                 ),
             )
         );
+    }
+
+    #[test]
+    fn downlevel_clip_control_zero_to_one_does_not_gate_compliance() {
+        let caps = DownlevelCapabilities {
+            flags: DownlevelFlags::compliant(),
+            ..Default::default()
+        };
+        assert!(caps.is_webgpu_compliant());
+        assert!(!caps.flags.contains(DownlevelFlags::CLIP_CONTROL_ZERO_TO_ONE));
     }
 }

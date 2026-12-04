@@ -204,6 +204,202 @@ pub fn generate_hero_wavelength_packet(base_blue_noise: f32, frame_index: u32) -
     lambdas
 }
 
+/// Single asymmetric piecewise-Gaussian lobe parameter for Wyman et al. (2013) CIE 1931 2-degree CMFs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WymanGaussianLobe {
+    pub mu: f32,
+    pub sigma_left: f32,
+    pub sigma_right: f32,
+    pub amplitude: f32,
+}
+
+pub const WYMAN_CIE1931_X_LOBES: [WymanGaussianLobe; 3] = [
+    WymanGaussianLobe {
+        mu: 599.8,
+        sigma_left: 37.9,
+        sigma_right: 31.0,
+        amplitude: 1.056,
+    },
+    WymanGaussianLobe {
+        mu: 442.0,
+        sigma_left: 16.0,
+        sigma_right: 26.7,
+        amplitude: 0.362,
+    },
+    WymanGaussianLobe {
+        mu: 501.1,
+        sigma_left: 20.4,
+        sigma_right: 26.2,
+        amplitude: -0.065,
+    },
+];
+
+pub const WYMAN_CIE1931_Y_LOBES: [WymanGaussianLobe; 2] = [
+    WymanGaussianLobe {
+        mu: 568.8,
+        sigma_left: 46.9,
+        sigma_right: 40.5,
+        amplitude: 0.821,
+    },
+    WymanGaussianLobe {
+        mu: 530.9,
+        sigma_left: 16.3,
+        sigma_right: 31.1,
+        amplitude: 0.286,
+    },
+];
+
+pub const WYMAN_CIE1931_Z_LOBES: [WymanGaussianLobe; 2] = [
+    WymanGaussianLobe {
+        mu: 437.0,
+        sigma_left: 11.8,
+        sigma_right: 36.0,
+        amplitude: 1.217,
+    },
+    WymanGaussianLobe {
+        mu: 459.0,
+        sigma_left: 26.0,
+        sigma_right: 13.8,
+        amplitude: 0.681,
+    },
+];
+
+/// Canonical WGSL asymmetric piecewise-Gaussian CIE 1931 2-degree CMF evaluator (Wyman et al. 2013).
+pub const CIE1931_WYMAN_WGSL: &str = r#"fn wyman_asym_gaussian(lambda: f32, mu: f32, sigma_left: f32, sigma_right: f32, amp: f32) -> f32 {
+    let sigma = select(sigma_left, sigma_right, lambda >= mu);
+    let t = (lambda - mu) / sigma;
+    return amp * exp(-0.5 * t * t);
+}
+
+fn evaluate_cie1931_wyman_xyz(lambda: f32) -> vec3<f32> {
+    let x = wyman_asym_gaussian(lambda, 599.8, 37.9, 31.0, 1.056)
+          + wyman_asym_gaussian(lambda, 442.0, 16.0, 26.7, 0.362)
+          + wyman_asym_gaussian(lambda, 501.1, 20.4, 26.2, -0.065);
+    let y = wyman_asym_gaussian(lambda, 568.8, 46.9, 40.5, 0.821)
+          + wyman_asym_gaussian(lambda, 530.9, 16.3, 31.1, 0.286);
+    let z = wyman_asym_gaussian(lambda, 437.0, 11.8, 36.0, 1.217)
+          + wyman_asym_gaussian(lambda, 459.0, 26.0, 13.8, 0.681);
+    return max(vec3<f32>(x, y, z), vec3<f32>(0.0));
+}
+"#;
+
+const fn find_wgsl_marker(haystack: &[u8], needle: &[u8]) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    if needle.len() > haystack.len() {
+        panic!("WGSL splice marker not found");
+    }
+    let limit = haystack.len() - needle.len();
+    let mut i = 0;
+    while i <= limit {
+        let mut j = 0;
+        let mut matched = true;
+        while j < needle.len() {
+            if haystack[i + j] != needle[j] {
+                matched = false;
+                break;
+            }
+            j += 1;
+        }
+        if matched {
+            return i;
+        }
+        i += 1;
+    }
+    panic!("WGSL splice marker not found");
+}
+
+#[doc(hidden)]
+pub const fn wgsl_splice2_len(
+    src: &str,
+    start_marker: &str,
+    end_marker: &str,
+    rep_a: &str,
+    rep_b: &str,
+) -> usize {
+    let src_b = src.as_bytes();
+    let start = find_wgsl_marker(src_b, start_marker.as_bytes());
+    let end = find_wgsl_marker(src_b, end_marker.as_bytes());
+    if end < start {
+        panic!("WGSL splice end marker precedes start marker");
+    }
+    start + rep_a.len() + rep_b.len() + (src_b.len() - end)
+}
+
+#[doc(hidden)]
+pub const fn wgsl_splice2_bytes<const N: usize>(
+    src: &str,
+    start_marker: &str,
+    end_marker: &str,
+    rep_a: &str,
+    rep_b: &str,
+) -> [u8; N] {
+    let src_b = src.as_bytes();
+    let rep_ab = rep_a.as_bytes();
+    let rep_bb = rep_b.as_bytes();
+    let start = find_wgsl_marker(src_b, start_marker.as_bytes());
+    let end = find_wgsl_marker(src_b, end_marker.as_bytes());
+    if end < start {
+        panic!("WGSL splice end marker precedes start marker");
+    }
+    let mut out = [0u8; N];
+    let mut w = 0;
+    let mut i = 0;
+    while i < start {
+        out[w] = src_b[i];
+        w += 1;
+        i += 1;
+    }
+    i = 0;
+    while i < rep_ab.len() {
+        out[w] = rep_ab[i];
+        w += 1;
+        i += 1;
+    }
+    i = 0;
+    while i < rep_bb.len() {
+        out[w] = rep_bb[i];
+        w += 1;
+        i += 1;
+    }
+    i = end;
+    while i < src_b.len() {
+        out[w] = src_b[i];
+        w += 1;
+        i += 1;
+    }
+    if w != N {
+        panic!("WGSL splice buffer length mismatch");
+    }
+    out
+}
+
+#[inline]
+fn eval_wyman_lobe(lambda_nm: f32, lobe: &WymanGaussianLobe) -> f32 {
+    let sigma = if lambda_nm >= lobe.mu {
+        lobe.sigma_right
+    } else {
+        lobe.sigma_left
+    };
+    let t = (lambda_nm - lobe.mu) / sigma;
+    lobe.amplitude * (-0.5 * t * t).exp()
+}
+
+/// Evaluate canonical asymmetric piecewise-Gaussian CIE 1931 2-degree CMFs
+/// (Wyman et al. 2013) at `lambda_nm`, returning `[x_bar, y_bar, z_bar]`.
+#[inline]
+pub fn evaluate_cie1931_wyman_xyz(lambda_nm: f32) -> [f32; 3] {
+    let x = eval_wyman_lobe(lambda_nm, &WYMAN_CIE1931_X_LOBES[0])
+        + eval_wyman_lobe(lambda_nm, &WYMAN_CIE1931_X_LOBES[1])
+        + eval_wyman_lobe(lambda_nm, &WYMAN_CIE1931_X_LOBES[2]);
+    let y = eval_wyman_lobe(lambda_nm, &WYMAN_CIE1931_Y_LOBES[0])
+        + eval_wyman_lobe(lambda_nm, &WYMAN_CIE1931_Y_LOBES[1]);
+    let z = eval_wyman_lobe(lambda_nm, &WYMAN_CIE1931_Z_LOBES[0])
+        + eval_wyman_lobe(lambda_nm, &WYMAN_CIE1931_Z_LOBES[1]);
+    [x.max(0.0), y.max(0.0), z.max(0.0)]
+}
+
 /// Analytical Gaussian approximation of CIE 1931 CMFs (Wyman et al. 2013).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WymanCmf {
@@ -222,22 +418,10 @@ pub fn evaluate_wyman_cmf(lambdas: [f32; 4]) -> WymanCmf {
     };
 
     for i in 0..4 {
-        let l = lambdas[i];
-        // x_bar(l)
-        let x1 = 1.056 * (-0.5 * ((l - 599.8) / 37.9).powi(2)).exp();
-        let x2 = 0.362 * (-0.5 * ((l - 442.0) / 16.0).powi(2)).exp();
-        let x3 = -0.065 * (-0.5 * ((l - 501.1) / 20.4).powi(2)).exp();
-        cmf.x[i] = (x1 + x2 + x3).max(0.0);
-
-        // y_bar(l)
-        let y1 = 0.821 * (-0.5 * ((l - 568.8) / 46.9).powi(2)).exp();
-        let y2 = 0.286 * (-0.5 * ((l - 530.9) / 42.7).powi(2)).exp();
-        cmf.y[i] = (y1 + y2).max(0.0);
-
-        // z_bar(l)
-        let z1 = 1.217 * (-0.5 * ((l - 437.0) / 11.8).powi(2)).exp();
-        let z2 = 0.681 * (-0.5 * ((l - 459.0) / 26.0).powi(2)).exp();
-        cmf.z[i] = (z1 + z2).max(0.0);
+        let [x, y, z] = evaluate_cie1931_wyman_xyz(lambdas[i]);
+        cmf.x[i] = x;
+        cmf.y[i] = y;
+        cmf.z[i] = z;
     }
 
     cmf
@@ -379,8 +563,396 @@ pub fn evaluate_volumetric_cross_sections_simd4(lambdas_nm: [f32; 4]) -> Atmosph
 }
 
 #[cfg(test)]
+pub(crate) mod test_naga_eval {
+    use naga::{
+        Arena, BinaryOperator, Block, Expression, Handle, Literal, MathFunction, Module,
+        ScalarKind, Statement, TypeInner, UnaryOperator,
+    };
+
+    #[derive(Clone, Debug)]
+    pub(crate) enum Val {
+        F32(f32),
+        Bool(bool),
+        VecF32(Vec<f32>),
+        VecBool(Vec<bool>),
+        Ptr(usize),
+    }
+
+    impl Val {
+        pub(crate) fn as_vec_f32(&self) -> &[f32] {
+            match self {
+                Self::VecF32(v) => v,
+                other => panic!("expected vec f32, got {other:?}"),
+            }
+        }
+    }
+
+    fn eval_const_expr(
+        module: &Module,
+        arena: &Arena<Expression>,
+        handle: Handle<Expression>,
+    ) -> Val {
+        match &arena[handle] {
+            Expression::Literal(lit) => match lit {
+                Literal::F32(v) => Val::F32(*v),
+                Literal::AbstractFloat(v) => Val::F32(*v as f32),
+                Literal::Bool(v) => Val::Bool(*v),
+                Literal::I32(v) => Val::F32(*v as f32),
+                Literal::U32(v) => Val::F32(*v as f32),
+                Literal::AbstractInt(v) => Val::F32(*v as f32),
+                other => panic!("unsupported literal in WGSL test eval: {other:?}"),
+            },
+            Expression::Constant(c) => {
+                eval_const_expr(module, &module.global_expressions, module.constants[*c].init)
+            }
+            Expression::ZeroValue(ty) => match &module.types[*ty].inner {
+                TypeInner::Scalar(s) => match s.kind {
+                    ScalarKind::Bool => Val::Bool(false),
+                    _ => Val::F32(0.0),
+                },
+                TypeInner::Vector { size, scalar } => match scalar.kind {
+                    ScalarKind::Bool => Val::VecBool(vec![false; *size as usize]),
+                    _ => Val::VecF32(vec![0.0; *size as usize]),
+                },
+                other => panic!("unsupported zero value type: {other:?}"),
+            },
+            Expression::Compose { components, .. } => {
+                let mut out = Vec::new();
+                for &c in components {
+                    match eval_const_expr(module, arena, c) {
+                        Val::F32(v) => out.push(v),
+                        Val::VecF32(v) => out.extend(v),
+                        other => panic!("unsupported compose component: {other:?}"),
+                    }
+                }
+                Val::VecF32(out)
+            }
+            Expression::Splat { size, value } => match eval_const_expr(module, arena, *value) {
+                Val::F32(v) => Val::VecF32(vec![v; *size as usize]),
+                Val::Bool(b) => Val::VecBool(vec![b; *size as usize]),
+                other => panic!("unsupported splat value: {other:?}"),
+            },
+            other => panic!("unsupported global const expression: {other:?}"),
+        }
+    }
+
+    fn apply_unary(op: UnaryOperator, val: Val) -> Val {
+        match op {
+            UnaryOperator::Negate => match val {
+                Val::F32(x) => Val::F32(-x),
+                Val::VecF32(v) => Val::VecF32(v.into_iter().map(|x| -x).collect()),
+                other => panic!("unsupported negate operand: {other:?}"),
+            },
+            UnaryOperator::LogicalNot => match val {
+                Val::Bool(b) => Val::Bool(!b),
+                Val::VecBool(v) => Val::VecBool(v.into_iter().map(|b| !b).collect()),
+                other => panic!("unsupported logical not operand: {other:?}"),
+            },
+            other => panic!("unsupported unary op: {other:?}"),
+        }
+    }
+
+    fn apply_binary(op: BinaryOperator, left: Val, right: Val) -> Val {
+        let bin_f32 = |a: f32, b: f32| -> f32 {
+            match op {
+                BinaryOperator::Add => a + b,
+                BinaryOperator::Subtract => a - b,
+                BinaryOperator::Multiply => a * b,
+                BinaryOperator::Divide => a / b,
+                other => panic!("unsupported scalar arithmetic op: {other:?}"),
+            }
+        };
+        let cmp_f32 = |a: f32, b: f32| -> bool {
+            match op {
+                BinaryOperator::Equal => a == b,
+                BinaryOperator::NotEqual => a != b,
+                BinaryOperator::Less => a < b,
+                BinaryOperator::LessEqual => a <= b,
+                BinaryOperator::Greater => a > b,
+                BinaryOperator::GreaterEqual => a >= b,
+                other => panic!("unsupported scalar cmp op: {other:?}"),
+            }
+        };
+        let is_cmp = matches!(
+            op,
+            BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterEqual
+        );
+        match (left, right) {
+            (Val::F32(a), Val::F32(b)) => {
+                if is_cmp {
+                    Val::Bool(cmp_f32(a, b))
+                } else {
+                    Val::F32(bin_f32(a, b))
+                }
+            }
+            (Val::VecF32(a), Val::VecF32(b)) => {
+                if is_cmp {
+                    Val::VecBool(a.iter().zip(&b).map(|(&x, &y)| cmp_f32(x, y)).collect())
+                } else {
+                    Val::VecF32(a.iter().zip(&b).map(|(&x, &y)| bin_f32(x, y)).collect())
+                }
+            }
+            (Val::VecF32(a), Val::F32(b)) => {
+                Val::VecF32(a.into_iter().map(|x| bin_f32(x, b)).collect())
+            }
+            (Val::F32(a), Val::VecF32(b)) => {
+                Val::VecF32(b.into_iter().map(|y| bin_f32(a, y)).collect())
+            }
+            other => panic!("unsupported binary operands: {other:?}"),
+        }
+    }
+
+    fn apply_math(fun: MathFunction, a: Val, b: Option<Val>) -> Val {
+        let map1 = |v: Val, f: fn(f32) -> f32| -> Val {
+            match v {
+                Val::F32(x) => Val::F32(f(x)),
+                Val::VecF32(xs) => Val::VecF32(xs.into_iter().map(f).collect()),
+                other => panic!("unsupported math arg1: {other:?}"),
+            }
+        };
+        let map2 = |va: Val, vb: Val, f: fn(f32, f32) -> f32| -> Val {
+            match (va, vb) {
+                (Val::F32(x), Val::F32(y)) => Val::F32(f(x, y)),
+                (Val::VecF32(xs), Val::VecF32(ys)) => {
+                    Val::VecF32(xs.into_iter().zip(ys).map(|(x, y)| f(x, y)).collect())
+                }
+                (Val::VecF32(xs), Val::F32(y)) => {
+                    Val::VecF32(xs.into_iter().map(|x| f(x, y)).collect())
+                }
+                other => panic!("unsupported math arg2: {other:?}"),
+            }
+        };
+        match fun {
+            MathFunction::Exp => map1(a, f32::exp),
+            MathFunction::Floor => map1(a, f32::floor),
+            MathFunction::Fract => map1(a, |x| x - x.floor()),
+            MathFunction::Abs => map1(a, f32::abs),
+            MathFunction::Max => map2(a, b.unwrap(), f32::max),
+            MathFunction::Min => map2(a, b.unwrap(), f32::min),
+            MathFunction::Pow => map2(a, b.unwrap(), f32::powf),
+            other => panic!("unsupported math function in WGSL test eval: {other:?}"),
+        }
+    }
+
+    fn eval_fn_expr(
+        module: &Module,
+        func: &naga::Function,
+        handle: Handle<Expression>,
+        args: &[Val],
+        locals: &[Val],
+        vals: &[Option<Val>],
+    ) -> Val {
+        if let Some(cached) = &vals[handle.index()] {
+            return cached.clone();
+        }
+        match &func.expressions[handle] {
+            Expression::Literal(_) | Expression::Constant(_) | Expression::ZeroValue(_) => {
+                eval_const_expr(module, &func.expressions, handle)
+            }
+            Expression::FunctionArgument(i) => args[*i as usize].clone(),
+            Expression::LocalVariable(lv) => Val::Ptr(lv.index()),
+            Expression::Load { pointer } => match eval_fn_expr(module, func, *pointer, args, locals, vals) {
+                Val::Ptr(idx) => locals[idx].clone(),
+                other => panic!("expected local pointer, got {other:?}"),
+            },
+            Expression::CallResult(_) => vals[handle.index()]
+                .clone()
+                .expect("call result must be emitted by Statement::Call"),
+            Expression::Compose { components, .. } => {
+                let mut out = Vec::new();
+                for &c in components {
+                    match eval_fn_expr(module, func, c, args, locals, vals) {
+                        Val::F32(v) => out.push(v),
+                        Val::VecF32(v) => out.extend(v),
+                        other => panic!("unsupported fn compose component: {other:?}"),
+                    }
+                }
+                Val::VecF32(out)
+            }
+            Expression::Splat { size, value } => {
+                match eval_fn_expr(module, func, *value, args, locals, vals) {
+                    Val::F32(v) => Val::VecF32(vec![v; *size as usize]),
+                    Val::Bool(b) => Val::VecBool(vec![b; *size as usize]),
+                    other => panic!("unsupported fn splat: {other:?}"),
+                }
+            }
+            Expression::AccessIndex { base, index } => {
+                match eval_fn_expr(module, func, *base, args, locals, vals) {
+                    Val::VecF32(v) => Val::F32(v[*index as usize]),
+                    Val::VecBool(v) => Val::Bool(v[*index as usize]),
+                    other => panic!("unsupported AccessIndex base: {other:?}"),
+                }
+            }
+            Expression::Swizzle {
+                size,
+                vector,
+                pattern,
+            } => match eval_fn_expr(module, func, *vector, args, locals, vals) {
+                Val::VecF32(v) => Val::VecF32(
+                    pattern[..*size as usize]
+                        .iter()
+                        .map(|c| v[*c as usize])
+                        .collect(),
+                ),
+                other => panic!("unsupported Swizzle base: {other:?}"),
+            },
+            Expression::Unary { op, expr } => {
+                let v = eval_fn_expr(module, func, *expr, args, locals, vals);
+                apply_unary(*op, v)
+            }
+            Expression::Binary { op, left, right } => {
+                let l = eval_fn_expr(module, func, *left, args, locals, vals);
+                let r = eval_fn_expr(module, func, *right, args, locals, vals);
+                apply_binary(*op, l, r)
+            }
+            Expression::Select {
+                condition,
+                accept,
+                reject,
+            } => {
+                let cond = eval_fn_expr(module, func, *condition, args, locals, vals);
+                let acc = eval_fn_expr(module, func, *accept, args, locals, vals);
+                let rej = eval_fn_expr(module, func, *reject, args, locals, vals);
+                match (cond, acc, rej) {
+                    (Val::Bool(c), a, r) => if c { a } else { r },
+                    (Val::VecBool(cs), Val::VecF32(a), Val::VecF32(r)) => Val::VecF32(
+                        cs.into_iter()
+                            .zip(a.into_iter().zip(r))
+                            .map(|(c, (av, rv))| if c { av } else { rv })
+                            .collect(),
+                    ),
+                    other => panic!("unsupported Select operands: {other:?}"),
+                }
+            }
+            Expression::Math {
+                fun, arg, arg1, ..
+            } => {
+                let a = eval_fn_expr(module, func, *arg, args, locals, vals);
+                let b = arg1.map(|h| eval_fn_expr(module, func, h, args, locals, vals));
+                apply_math(*fun, a, b)
+            }
+            Expression::As { expr, .. } => eval_fn_expr(module, func, *expr, args, locals, vals),
+            other => panic!("unsupported WGSL expression in test eval: {other:?}"),
+        }
+    }
+
+    fn exec_block(
+        module: &Module,
+        func: &naga::Function,
+        block: &Block,
+        args: &[Val],
+        locals: &mut [Val],
+        vals: &mut [Option<Val>],
+    ) -> Option<Val> {
+        for stmt in block {
+            match stmt {
+                Statement::Emit(range) => {
+                    for h in range.clone() {
+                        let v = eval_fn_expr(module, func, h, args, locals, vals);
+                        vals[h.index()] = Some(v);
+                    }
+                }
+                Statement::Block(inner) => {
+                    if let Some(ret) = exec_block(module, func, inner, args, locals, vals) {
+                        return Some(ret);
+                    }
+                }
+                Statement::If {
+                    condition,
+                    accept,
+                    reject,
+                } => {
+                    let c = match eval_fn_expr(module, func, *condition, args, locals, vals) {
+                        Val::Bool(b) => b,
+                        other => panic!("expected bool condition, got {other:?}"),
+                    };
+                    let branch = if c { accept } else { reject };
+                    if let Some(ret) = exec_block(module, func, branch, args, locals, vals) {
+                        return Some(ret);
+                    }
+                }
+                Statement::Store { pointer, value } => {
+                    let ptr = match eval_fn_expr(module, func, *pointer, args, locals, vals) {
+                        Val::Ptr(idx) => idx,
+                        other => panic!("expected local pointer, got {other:?}"),
+                    };
+                    let v = eval_fn_expr(module, func, *value, args, locals, vals);
+                    locals[ptr] = v;
+                }
+                Statement::Call {
+                    function,
+                    arguments,
+                    result,
+                } => {
+                    let call_args: Vec<Val> = arguments
+                        .iter()
+                        .map(|&a| eval_fn_expr(module, func, a, args, locals, vals))
+                        .collect();
+                    let ret = eval_function_handle(module, *function, &call_args);
+                    if let Some(res_h) = result {
+                        vals[res_h.index()] = Some(ret.expect("called function returned void"));
+                    }
+                }
+                Statement::Return { value } => {
+                    return value.map(|h| eval_fn_expr(module, func, h, args, locals, vals));
+                }
+                other => panic!("unsupported statement in WGSL test eval: {other:?}"),
+            }
+        }
+        None
+    }
+
+    pub(crate) fn eval_function_handle(
+        module: &Module,
+        handle: Handle<naga::Function>,
+        args: &[Val],
+    ) -> Option<Val> {
+        let func = &module.functions[handle];
+        let mut vals = vec![None; func.expressions.len()];
+        let mut locals: Vec<Val> = func
+            .local_variables
+            .iter()
+            .map(|(_, lv)| {
+                lv.init
+                    .map(|init_h| eval_const_expr(module, &func.expressions, init_h))
+                    .unwrap_or(Val::F32(0.0))
+            })
+            .collect();
+        exec_block(module, func, &func.body, args, &mut locals, &mut vals)
+    }
+
+    pub(crate) fn parse_validate_and_eval(
+        wgsl_src: &str,
+        fn_name: &str,
+        args: &[Val],
+    ) -> Val {
+        let module = naga::front::wgsl::parse_str(wgsl_src)
+            .unwrap_or_else(|e| panic!("WGSL parse failed:\n{}", e.emit_to_string(wgsl_src)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("WGSL validation failed: {e:?}"));
+        let (fn_handle, _) = module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref() == Some(fn_name))
+            .unwrap_or_else(|| panic!("WGSL function `{fn_name}` not found"));
+        eval_function_handle(&module, fn_handle, args)
+            .unwrap_or_else(|| panic!("WGSL function `{fn_name}` returned None"))
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use super::test_naga_eval::{parse_validate_and_eval, Val};
 
     #[test]
     fn test_reflectance_strictly_bounded() {
@@ -470,6 +1042,51 @@ mod tests {
         assert!(
             cross.sigma_s[0] > cross.sigma_s[2] * 2.5,
             "Blue scattering must dominate red by >2.5x with Mie contribution"
+        );
+    }
+
+    #[test]
+    fn cie1931_wyman_wgsl_parses_validates_and_matches_cpu_under_1e6() {
+        assert!(CIE1931_WYMAN_WGSL.contains("select(sigma_left, sigma_right, lambda >= mu)"));
+        let test_lambdas = [
+            380.0f32, 410.0, 437.0, 442.0, 459.0, 480.0, 501.1, 530.9, 550.0, 568.8, 599.8, 630.0,
+            680.0, 740.0, 780.0,
+        ];
+        for &lambda in &test_lambdas {
+            let cpu = evaluate_cie1931_wyman_xyz(lambda);
+            let gpu_val =
+                parse_validate_and_eval(CIE1931_WYMAN_WGSL, "evaluate_cie1931_wyman_xyz", &[Val::F32(lambda)]);
+            let gpu = gpu_val.as_vec_f32();
+            assert_eq!(gpu.len(), 3);
+            for ch in 0..3 {
+                assert!(
+                    (cpu[ch] - gpu[ch]).abs() < 1e-6,
+                    "CMF CPU/WGSL mismatch at {lambda} nm ch {ch}: cpu={}, gpu={}",
+                    cpu[ch],
+                    gpu[ch]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn evaluate_wyman_cmf_uses_asymmetric_piecewise_lobes() {
+        let packet = [437.0, 501.1, 530.9, 599.8];
+        let cmf = evaluate_wyman_cmf(packet);
+        for i in 0..4 {
+            let scalar = evaluate_cie1931_wyman_xyz(packet[i]);
+            assert!((cmf.x[i] - scalar[0]).abs() < 1e-7);
+            assert!((cmf.y[i] - scalar[1]).abs() < 1e-7);
+            assert!((cmf.z[i] - scalar[2]).abs() < 1e-7);
+        }
+
+        // Verify asymmetric sigma selection around x_bar red lobe (mu=599.8, sl=37.9, sr=31.0):
+        // At equal distance 40 nm from 599.8, left flank (559.8) decays slower than right flank (639.8).
+        let x_left = evaluate_cie1931_wyman_xyz(559.8)[0];
+        let x_right = evaluate_cie1931_wyman_xyz(639.8)[0];
+        assert!(
+            x_left > x_right,
+            "Asymmetric Wyman x_bar left flank {x_left} must exceed steeper right flank {x_right}"
         );
     }
 }

@@ -247,6 +247,7 @@ impl Capabilities {
             Self::RAY_QUERY => Some(Ext::EtalonRayQuery),
             Self::RAY_HIT_VERTEX_POSITION => Some(Ext::EtalonRayQueryVertexReturn),
             Self::COOPERATIVE_MATRIX => Some(Ext::EtalonCooperativeMatrix),
+            Self::SUBGROUP => Some(Ext::Subgroups),
             Self::RAY_TRACING_PIPELINE => Some(Ext::EtalonRayTracingPipeline),
             Self::PER_VERTEX => Some(Ext::EtalonPerVertex),
             Self::BUFFER_BINDING_ARRAY

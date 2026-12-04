@@ -5,7 +5,10 @@
 //! - [`CharacterState`]: Runtime kinematic state (position, velocity, orientation, grounding, wetness).
 //! - [`CharacterController`]: Controller instance with basic ground integration (`step()`).
 
+use etalon_render::spatial_math::pga::Motor;
 use etalon_render::water_surface::SubmersionState;
+
+const DEFAULT_STEP_UP_HEIGHT_M: f32 = 0.35;
 
 /// Character controller movement configuration.
 #[repr(C)]
@@ -17,8 +20,12 @@ pub struct CharacterConfig {
     pub height: f32,
     /// Crouching capsule height in meters.
     pub crouch_height: f32,
-    /// Maximum step-up height in meters.
+    /// Maximum step-up height in meters (legacy alias kept for compatibility).
     pub max_step_height: f32,
+    /// Configurable stair step-up height in meters (`step_up_height_m`).
+    pub step_up_height_m: f32,
+    /// Downhill floor-sticking probe distance in meters (`stick_to_floor_m`).
+    pub stick_to_floor_m: f32,
     /// Maximum traversable slope in radians (e.g., 0.785 rad ≈ 45°).
     pub max_slope_angle: f32,
     /// Walking speed in m/s.
@@ -45,7 +52,9 @@ impl Default for CharacterConfig {
             radius: 0.4,
             height: 1.8,
             crouch_height: 1.1,
-            max_step_height: 0.35,
+            max_step_height: DEFAULT_STEP_UP_HEIGHT_M,
+            step_up_height_m: DEFAULT_STEP_UP_HEIGHT_M,
+            stick_to_floor_m: 0.15,
             max_slope_angle: 0.785398, // 45 degrees
             walk_speed: 4.5,
             run_speed: 8.5,
@@ -55,6 +64,18 @@ impl Default for CharacterConfig {
             jump_impulse: 5.8,
             gravity: -18.0,
             terminal_velocity: -35.0,
+        }
+    }
+}
+
+impl CharacterConfig {
+    /// Resolves the effective stair step-up height from `step_up_height_m` and `max_step_height`.
+    #[inline]
+    pub fn effective_step_up_height(&self) -> f32 {
+        if (self.step_up_height_m - DEFAULT_STEP_UP_HEIGHT_M).abs() > 1e-6 {
+            self.step_up_height_m.max(0.0)
+        } else {
+            self.max_step_height.max(0.0)
         }
     }
 }
@@ -79,6 +100,12 @@ pub struct CharacterState {
     pub ground_normal: [f32; 3],
     /// Moving platform velocity [vx, vy, vz] imparted to the character.
     pub platform_velocity: [f32; 3],
+    /// Collider ID of the ground / moving platform supporting the character (`u32::MAX` if ungrounded).
+    pub grounded_collider_id: u32,
+    /// Previous world PGA [`Motor`] of the grounded moving platform (local platform frame carry).
+    pub platform_motor: Motor,
+    /// True when `platform_motor` holds a valid prior-tick pose for `grounded_collider_id`.
+    pub has_platform_motor: bool,
     /// Accumulated walking distance in meters (drives footstep sounds & head bob).
     pub stride_distance: f32,
     /// Fluid submersion locomotion state.
@@ -100,6 +127,9 @@ impl Default for CharacterState {
             is_crouching: false,
             ground_normal: [0.0, 1.0, 0.0],
             platform_velocity: [0.0, 0.0, 0.0],
+            grounded_collider_id: u32::MAX,
+            platform_motor: Motor::identity(),
+            has_platform_motor: false,
             stride_distance: 0.0,
             submersion: SubmersionState::Dry,
             water_depth: 0.0,
@@ -129,6 +159,9 @@ impl CharacterController {
                 is_crouching: false,
                 ground_normal: [0.0, 1.0, 0.0],
                 platform_velocity: [0.0, 0.0, 0.0],
+                grounded_collider_id: u32::MAX,
+                platform_motor: Motor::identity(),
+                has_platform_motor: false,
                 stride_distance: 0.0,
                 submersion: SubmersionState::Dry,
                 water_depth: 0.0,

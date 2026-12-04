@@ -4,6 +4,7 @@ use std::fmt;
 pub enum ReconstructError {
     EmptyViews,
     InvalidResolution,
+    InvalidInput,
     Decode(String),
     EmptySilhouette { view: String },
     EmptyMesh,
@@ -17,6 +18,7 @@ impl fmt::Display for ReconstructError {
             Self::InvalidResolution => {
                 write!(f, "resolution must be in 8..=256")
             }
+            Self::InvalidInput => write!(f, "invalid TSDF reconstruction input"),
             Self::Decode(msg) => write!(f, "image decode: {msg}"),
             Self::EmptySilhouette { view } => {
                 write!(f, "silhouette is empty in view {view}")

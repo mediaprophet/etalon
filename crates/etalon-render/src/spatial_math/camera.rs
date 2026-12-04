@@ -3,6 +3,7 @@
 use super::telemetry::CameraUniform;
 
 pub use super::camera_controllers::*;
+pub use super::simd::{invert_affine_3x4, invert_rigid_orthonormal, mul_affine_3x4};
 
 pub const CAMERA_NEAR_PLANE: f32 = 0.05;
 pub const CAMERA_FAR_PLANE: f32 = 15_000.0;
@@ -257,14 +258,7 @@ pub fn perspective_rh_zo(tan_half_fov: f32, aspect: f32, near: f32, far: f32) ->
 /// Column-major $4\times 4$ matrix product `a * b`.
 #[inline]
 pub fn mat4_mul_col(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
-    let mut out = [[0.0; 4]; 4];
-    for c in 0..4 {
-        for r in 0..4 {
-            out[c][r] =
-                a[0][r] * b[c][0] + a[1][r] * b[c][1] + a[2][r] * b[c][2] + a[3][r] * b[c][3];
-        }
-    }
-    out
+    super::simd::simd_mat4_mul(a, b)
 }
 
 /// Extracts 6 normalized inward-pointing frustum planes `[nx, ny, nz, d]` from a column-major
@@ -473,5 +467,128 @@ mod tests {
         let planes = extract_frustum_planes(vp);
         assert!(sphere_in_frustum(&planes, [0.0, 0.0, 0.0], 1.0));
         assert!(!sphere_in_frustum(&planes, [0.0, 0.0, 3_000.0], 1.0));
+    }
+
+    fn invert_mat4_reference(m: [[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
+        let mut aug = [[0.0_f64; 8]; 4];
+        for r in 0..4 {
+            for c in 0..4 {
+                aug[r][c] = f64::from(m[c][r]);
+                aug[r][4 + c] = if r == c { 1.0 } else { 0.0 };
+            }
+        }
+        for col in 0..4 {
+            let mut pivot_row = col;
+            let mut best = aug[col][col].abs();
+            for r in (col + 1)..4 {
+                let cand = aug[r][col].abs();
+                if cand > best {
+                    best = cand;
+                    pivot_row = r;
+                }
+            }
+            if best < 1e-12 {
+                return None;
+            }
+            if pivot_row != col {
+                aug.swap(col, pivot_row);
+            }
+            let inv_piv = 1.0 / aug[col][col];
+            for k in 0..8 {
+                aug[col][k] *= inv_piv;
+            }
+            for r in 0..4 {
+                if r == col {
+                    continue;
+                }
+                let factor = aug[r][col];
+                if factor != 0.0 {
+                    for k in 0..8 {
+                        aug[r][k] -= factor * aug[col][k];
+                    }
+                }
+            }
+        }
+        let mut out = [[0.0_f32; 4]; 4];
+        for c in 0..4 {
+            for r in 0..4 {
+                out[c][r] = aug[r][4 + c] as f32;
+            }
+        }
+        Some(out)
+    }
+
+    #[test]
+    fn rigid_orthonormal_inverse_matches_full_mat4_inverse() {
+        let view = look_at_rh([12.5, -4.0, 7.25], [1.0, 2.5, -3.0], [0.0, 1.0, 0.0]);
+        let fast = invert_rigid_orthonormal(view);
+        let full = invert_mat4_reference(view).expect("rigid view is invertible");
+        for c in 0..4 {
+            for r in 0..4 {
+                assert!(
+                    (fast[c][r] - full[c][r]).abs() < 1e-6,
+                    "rigid inv[{c}][{r}]: {} != {}",
+                    fast[c][r],
+                    full[c][r]
+                );
+            }
+        }
+        let prod = mul_affine_3x4(view, fast);
+        for c in 0..4 {
+            for r in 0..4 {
+                let expected = if c == r { 1.0 } else { 0.0 };
+                assert!((prod[c][r] - expected).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn affine_3x4_inverse_and_mul_match_full_mat4() {
+        let a = [
+            [1.8, 0.4, -0.2, 0.0],
+            [-0.3, 0.75, 0.5, 0.0],
+            [0.25, -0.6, 2.2, 0.0],
+            [10.0, -5.5, 3.25, 1.0],
+        ];
+        let b = [
+            [0.9, -0.2, 0.1, 0.0],
+            [0.15, 1.3, -0.4, 0.0],
+            [-0.25, 0.35, 0.85, 0.0],
+            [-4.0, 2.0, 7.5, 1.0],
+        ];
+
+        let fast_inv = invert_affine_3x4(a).expect("affine matrix is invertible");
+        let full_inv = invert_mat4_reference(a).expect("reference inverse exists");
+        for c in 0..4 {
+            for r in 0..4 {
+                assert!(
+                    (fast_inv[c][r] - full_inv[c][r]).abs() < 1e-6,
+                    "affine inv[{c}][{r}]: {} != {}",
+                    fast_inv[c][r],
+                    full_inv[c][r]
+                );
+            }
+        }
+
+        let mul_fast = mul_affine_3x4(a, b);
+        let mul_full = mat4_mul_col(a, b);
+        for c in 0..4 {
+            for r in 0..4 {
+                assert!(
+                    (mul_fast[c][r] - mul_full[c][r]).abs() < 1e-6,
+                    "mul[{c}][{r}]: {} != {}",
+                    mul_fast[c][r],
+                    mul_full[c][r]
+                );
+            }
+        }
+
+        let singular = [
+            [1.0, 2.0, 3.0, 0.0],
+            [2.0, 4.0, 6.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [1.0, 2.0, 3.0, 1.0],
+        ];
+        assert!(invert_affine_3x4(singular).is_none());
     }
 }
