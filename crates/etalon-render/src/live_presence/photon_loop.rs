@@ -249,7 +249,10 @@ pub fn observation_from_emf_cells(
     }
 }
 
-fn zero_mean_ncc(expected: &[f32; PHOTON_SEQUENCE_LEN], observed: &[f32; PHOTON_SEQUENCE_LEN]) -> Result<f32, PhotonLoopRejectionReason> {
+fn zero_mean_ncc(
+    expected: &[f32; PHOTON_SEQUENCE_LEN],
+    observed: &[f32; PHOTON_SEQUENCE_LEN],
+) -> Result<f32, PhotonLoopRejectionReason> {
     let mut mean_x = 0.0f64;
     let mut mean_y = 0.0f64;
     for i in 0..PHOTON_SEQUENCE_LEN {
@@ -312,9 +315,16 @@ fn evaluate_corneal_stokes(
     Ok((dolp, circ_ratio))
 }
 
-fn all_finite(nonce: &PhotonChallengeNonce, obs: &PhotonLoopObservation, thr: &PhotonLoopThresholds) -> bool {
+fn all_finite(
+    nonce: &PhotonChallengeNonce,
+    obs: &PhotonLoopObservation,
+    thr: &PhotonLoopThresholds,
+) -> bool {
     nonce.max_causal_latency_ms.is_finite()
-        && nonce.border_opponent_lb_sequence.iter().all(|v| v.is_finite())
+        && nonce
+            .border_opponent_lb_sequence
+            .iter()
+            .all(|v| v.is_finite())
         && obs.corneal_stokes_glint.iter().all(|v| v.is_finite())
         && obs.subsurface_hemoglobin_ratio.is_finite()
         && obs.observed_lb_sequence.iter().all(|v| v.is_finite())
