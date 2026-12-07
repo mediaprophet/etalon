@@ -92,11 +92,13 @@ pub mod lighting;
 #[cfg(feature = "gpu")]
 pub mod texture_precomputed;
 
+pub mod anchor_vision;
 pub mod control;
 pub mod frame_lock;
 pub mod frame_quality;
 pub mod geo_viewport;
 pub mod ibl_cubemap;
+pub mod live_presence;
 pub mod naga_webgl2;
 pub mod shaders;
 pub mod skeletal;
