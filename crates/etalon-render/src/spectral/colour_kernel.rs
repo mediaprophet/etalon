@@ -428,9 +428,9 @@ mod tests {
             prism::valid::ValidationFlags::all(),
             prism::valid::Capabilities::all(),
         );
-        let _info = validator
-            .validate(&module)
-            .unwrap_or_else(|err| panic!("GPU_COLOUR_KERNEL_WGSL failed prism validation: {err:?}"));
+        let _info = validator.validate(&module).unwrap_or_else(|err| {
+            panic!("GPU_COLOUR_KERNEL_WGSL failed prism validation: {err:?}")
+        });
         assert_eq!(module.entry_points.len(), 1);
         assert_eq!(module.entry_points[0].name, "main");
         assert_eq!(module.entry_points[0].stage, prism::ShaderStage::Compute);

@@ -24,7 +24,7 @@ adapter/driver above:
 | Constant write through storage texture descriptor array       | Exact match               |
 | Uniform read through the same descriptor array                | Exact match               |
 | Varying read marked `NonUniformResourceIndex`                 | All sixteen pixels zero   |
-| Raw HLSL passthrough, bypassing Prism                          | Same varying-read failure |
+| Raw HLSL passthrough, bypassing Prism                         | Same varying-read failure |
 | Shader Model 6.0 and 6.5                                      | Same failure              |
 | `unorm float4` and `float4` resources                         | Same failure              |
 | Official DXC-generated DXIL with optimizations disabled       | Same failure              |

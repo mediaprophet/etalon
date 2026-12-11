@@ -34,7 +34,7 @@ Every crate in the workspace is assigned a distinct, authoritative Etalon identi
 | `wgpu-types`             | `wgpu-types/`             | **`etalon-types`**             | `etalon-types/`             | Fundamental types, 64-bit BDA descriptors, feature flags, device limits.          |
 | `wgpu-sync`              | `wgpu-sync/`              | **`etalon-sync`**              | `etalon-sync/`              | Thread synchronization primitives, lock rank checking, epoch trackers.            |
 | `wgpu-hal`               | `wgpu-hal/`               | **`etalon-hal`**               | `etalon-hal/`               | The Silicon Steward: Vulkan, Metal 3, DX12, GLES, and native CUDA driver backend. |
-| `wgpu-prism-bridge`       | `wgpu-prism-bridge/`       | **`etalon-prism-bridge`**       | `etalon-prism-bridge/`       | Translation seam connecting Prism IR to Etalon pipeline layouts.                   |
+| `wgpu-prism-bridge`      | `wgpu-prism-bridge/`      | **`etalon-prism-bridge`**      | `etalon-prism-bridge/`      | Translation seam connecting Prism IR to Etalon pipeline layouts.                  |
 | `wgpu-core`              | `wgpu-core/`              | **`etalon-core`**              | `etalon-core/`              | Resource state machine, validation, multi-queue dispatch, SnatchLock removal.     |
 | `wgpu`                   | `wgpu/`                   | **`etalon`**                   | `etalon/`                   | Authoritative, idiomatic Rust API for graphics, AI compute, and tensor ops.       |
 | `wgpu-info`              | `wgpu-info/`              | **`etalon-info`**              | `etalon-info/`              | CLI hardware introspection, warp geometry, and capability inspection.             |
@@ -183,7 +183,7 @@ pub use etalon::*;
 | **HAL Logger**     | `"wgpu_hal"`               | `"etalon_hal"`               | Hardware abstraction trace target     |
 | **Core Logger**    | `"wgpu_core"`              | `"etalon_core"`              | Resource lifecycle and lock tracing   |
 | **Lock Validator** | `cfg(wgpu_validate_locks)` | `cfg(etalon_validate_locks)` | Compile-time lock hierarchy checking  |
-| **Shader Bridge**  | `wgpu_prism_bridge`         | `etalon_prism_bridge`         | AST to pipeline layout mapping        |
+| **Shader Bridge**  | `wgpu_prism_bridge`        | `etalon_prism_bridge`        | AST to pipeline layout mapping        |
 | **Global Structs** | `WgpuInstance`             | `EtalonInstance`             | Top-level host handle                 |
 | **Error Enums**    | `WgpuError`                | `EtalonError`                | Core typed error representations      |
 

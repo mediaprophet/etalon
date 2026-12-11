@@ -436,7 +436,10 @@ impl super::Device {
 
             let mut output = String::new();
             let needs_temp_options = stage.zero_initialize_workgroup_memory
-                != context.layout.prism_options.zero_initialize_workgroup_memory;
+                != context
+                    .layout
+                    .prism_options
+                    .zero_initialize_workgroup_memory;
             let mut temp_options;
             let prism_options = if needs_temp_options {
                 // We use a conditional here, as cloning the prism_options could be expensive

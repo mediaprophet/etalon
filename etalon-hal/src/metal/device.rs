@@ -1916,7 +1916,9 @@ impl crate::Device for super::Device {
                     function: passthrough_desc
                         .library
                         .newFunctionWithName(&NSString::from_str(desc.stage.entry_point))
-                        .ok_or(crate::PipelineError::EntryPoint(prism::ShaderStage::Compute))?,
+                        .ok_or(crate::PipelineError::EntryPoint(
+                            prism::ShaderStage::Compute,
+                        ))?,
                     wg_size: MTLSize {
                         width: size.0 as usize,
                         height: size.1 as usize,

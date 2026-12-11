@@ -566,7 +566,7 @@ was used to dismiss a failure as unrelated.
 | Intel Vulkan    | `planar_texture::nv12_texture_rendering`                                  | Abort from a validation-callback panic on unsupported parent-image usage; now verifies a safe validation rejection, not successful NV12 rendering |
 | Intel DX12      | `binding_array::storage_textures::binding_array_storage_textures`         | Dynamic loads return zero with both FXC and DXC; capability withdrawn only for the reproduced adapter/driver                                      |
 | Intel DX12      | `binding_array::storage_textures::partial_binding_array_storage_textures` | Same dynamic-load failure; uniform/static-index coverage remains enabled                                                                          |
-| Prism host test  | `wgsl_errors::recursion_depth_template`                                   | Stack-overflow abort reproduced serially; passes after iterative precedence parsing, including explicit 2 MiB stack regressions                   |
+| Prism host test | `wgsl_errors::recursion_depth_template`                                   | Stack-overflow abort reproduced serially; passes after iterative precedence parsing, including explicit 2 MiB stack regressions                   |
 
 Earlier NVIDIA passthrough failures caused by a missing DXC executable passed
 after installing the repository-pinned DXC. The auxiliary device-error test

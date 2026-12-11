@@ -583,7 +583,10 @@ impl<W: Write> super::Writer<'_, W> {
             ImageQuery::NumSamples => "NumSamples",
         };
 
-        write!(self.out, "Prism{class_str}{query_str}{dim_str}{arrayed_str}")?;
+        write!(
+            self.out,
+            "Prism{class_str}{query_str}{dim_str}{arrayed_str}"
+        )?;
 
         Ok(())
     }

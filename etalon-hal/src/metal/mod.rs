@@ -38,7 +38,6 @@ use core::{fmt, iter, ops, ptr::NonNull};
 use bitflags::bitflags;
 use etalon_sync::{atomic, Condvar, Mutex, OnceCell, RwLock};
 use hashbrown::HashMap;
-use prism::FastHashMap;
 use objc2::{
     available,
     rc::{autoreleasepool, Retained},
@@ -56,6 +55,7 @@ use objc2_metal::{
     MTLTriangleFillMode, MTLWinding,
 };
 use objc2_quartz_core::CAMetalLayer;
+use prism::FastHashMap;
 
 #[derive(Clone, Debug)]
 pub struct Api;

@@ -169,10 +169,10 @@ mod tests {
                 }
             );
             if name != "graph_radix_prefix.wgsl" {
-                assert!(module
-                    .types
-                    .iter()
-                    .any(|(_, ty)| matches!(&ty.inner, prism::TypeInner::Array { stride: 12, .. })));
+                assert!(module.types.iter().any(|(_, ty)| matches!(
+                    &ty.inner,
+                    prism::TypeInner::Array { stride: 12, .. }
+                )));
             }
 
             let mut validator = prism::valid::Validator::new(

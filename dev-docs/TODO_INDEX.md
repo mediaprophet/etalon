@@ -8,39 +8,39 @@
 
 ## 1. Executive Summary by Subsystem
 
-| Subsystem / Component                 | Item Count | Architectural Focus & Technical Themes                                                    |
-| :------------------------------------ | :--------: | :---------------------------------------------------------------------------------------- |
-| **deno_webgpu**                       |    `24`    | implement when wgpu has architecture detection; no-op, needs wpgu to implement cha...     |
+| Subsystem / Component                  | Item Count | Architectural Focus & Technical Themes                                                    |
+| :------------------------------------- | :--------: | :---------------------------------------------------------------------------------------- |
+| **deno_webgpu**                        |    `24`    | implement when wgpu has architecture detection; no-op, needs wpgu to implement cha...     |
 | **prism (front/glsl)**                 |    `21`    | Encode precision hints in the IR; glsl supports using bias with depth samplers but...     |
-| **etalon-hal (gles)**                 |    `21`    | make this even more lenient so that we can also accept; handle Intel Iris XE as di...     |
-| **etalon-hal (dx12)**                 |    `18`    | in order to expose this, we need to run a compute shader; Determine if IPresentati...     |
-| **etalon-hal (vulkan)**               |    `18`    | programmatically determine this, if possible. It's unclear whether we can; Use `vk...     |
+| **etalon-hal (gles)**                  |    `21`    | make this even more lenient so that we can also accept; handle Intel Iris XE as di...     |
+| **etalon-hal (dx12)**                  |    `18`    | in order to expose this, we need to run a compute shader; Determine if IPresentati...     |
+| **etalon-hal (vulkan)**                |    `18`    | programmatically determine this, if possible. It's unclear whether we can; Use `vk...     |
 | **prism**                              |    `16`    | may also fuzz the flags and capabilities; Eliminate this re-export and migrate use...     |
 | **prism (front/spv)**                  |    `16`    | handle arrays and cubes; the SPIR-V frontend does not read `NonSemantic.DebugPrint...     |
-| **etalon-hal (metal)**                |    `14`    | separate the mutable comparisons from immutable ones; add another flag for `first_...     |
-| **etalon (Public API)**               |    `12`    | Remove this when an alternative Mutex implementation is available for `no_std`.; m...     |
-| **examples & benchmarks**             |    `11`    | The extra whitespace between the angle brackets is needed to workaround a parsing ...     |
+| **etalon-hal (metal)**                 |    `14`    | separate the mutable comparisons from immutable ones; add another flag for `first_...     |
+| **etalon (Public API)**                |    `12`    | Remove this when an alternative Mutex implementation is available for `no_std`.; m...     |
+| **examples & benchmarks**              |    `11`    | The extra whitespace between the angle brackets is needed to workaround a parsing ...     |
 | **prism (back/spv)**                   |    `11`    | why not just rely on `Fadd` for matrices?; consider using integer dot product if V...     |
-| **tests & CTS runner**                |    `11`    | ;                                                                                         |
-| **etalon-types**                      |    `11`    | convert `vendor` and `device` to `u32`; #[cfg(features=)]                                 |
+| **tests & CTS runner**                 |    `11`    | ;                                                                                         |
+| **etalon-types**                       |    `11`    | convert `vendor` and `device` to `u32`; #[cfg(features=)]                                 |
 | **prism (back/hlsl)**                  |    `10`    | we could merge this with iteration in write_wrapped_expression_functions...; asint...     |
 | **prism (back/msl)**                   |    `9`     | figure out how to make this written as a function call; check for misuse.                 |
-| **etalon-hal**                        |    `9`     | On WGL this should only be called after the context was; this should have a cfg           |
-| **etalon-core**                       |    `8`     | "std" is a default feature for; there should be a hal feature                             |
+| **etalon-hal**                         |    `9`     | On WGL this should only be called after the context was; this should have a cfg           |
+| **etalon-core**                        |    `8`     | "std" is a default feature for; there should be a hal feature                             |
 | **prism (back/glsl)**                  |    `7`     | figure out how to map these to glsl things as glsl treats them as arrays;                 |
-| **etalon-core (command)**             |    `7`     | Currently COPY_DST for NV12 and P010 textures is unsupported.; Only doing one laye...     |
+| **etalon-core (command)**              |    `7`     | Currently COPY_DST for NV12 and P010 textures is unsupported.; Only doing one laye...     |
 | **prism (back/wgsl)**                  |    `6`     | Error used only during development; copy-paste from glsl-out                              |
-| **etalon-core (device)**              |    `6`     | move out common parts of write_xxx.; Tracing                                              |
+| **etalon-core (device)**               |    `6`     | move out common parts of write_xxx.; Tracing                                              |
 | **prism (valid/mod.rs)**               |    `4`     | analyze the model at the same time as we validate it,; Consider removing this             |
 | **prism (front/wgsl)**                 |    `3`     | replace with try_map once stabilized; We shouldn't ignore the                             |
 | **prism (ir/mod.rs)**                  |    `3`     | should this be unaligned?; consider moving `multisampled: bool` out                       |
 | **prism (proc/constant_evaluator.rs)** |    `3`     | should a vector of i32 be constructible from abstract int?; just re-use the expression... |
 | **prism (valid/function.rs)**          |    `2`     | ; the format string itself is not validated, so a mismatch between the                    |
 | **prism (valid/handles.rs)**           |    `2`     | what errors should this be?; internal error ? We should never get here.                   |
-| **other (player)**                    |    `2`     | setting for the backend bits; setting for the target frame, or controls                   |
-| **etalon-core (track)**               |    `2`     | consider getting rid of it.; randomized/fuzzy testing                                     |
-| **etalon-hal (auxil)**                |    `2`     | Remove this when compat mode is implemented, see; replace with libloading API once...     |
-| **other (clippy.toml)**               |    `1`     | Consider reducing this further                                                            |
+| **other (player)**                     |    `2`     | setting for the backend bits; setting for the target frame, or controls                   |
+| **etalon-core (track)**                |    `2`     | consider getting rid of it.; randomized/fuzzy testing                                     |
+| **etalon-hal (auxil)**                 |    `2`     | Remove this when compat mode is implemented, see; replace with libloading API once...     |
+| **other (clippy.toml)**                |    `1`     | Consider reducing this further                                                            |
 | **prism (back/mod.rs)**                |    `1`     | We need a better fix for named `Load` expressions                                         |
 | **prism (back/dot)**                   |    `1`     | link to the beginning                                                                     |
 | **prism (valid/analyzer.rs)**          |    `1`     | Yes, this isn't contextualized with source, because                                       |
@@ -48,9 +48,9 @@
 | **prism (valid/interface.rs)**         |    `1`     | add span info to function arguments                                                       |
 | **prism (valid/type.rs)**              |    `1`     | this could be nicer. We want to allow some structures                                     |
 | **other (prism-cli)**                  |    `1`     | read the parameters from RON?                                                             |
-| **etalon-core (lock)**                |    `1`     | Resolve invalid                                                                           |
-| **etalon-sync**                       |    `1`     |                                                                                           |
-| **TOTAL**                             |   `299`    | **Complete codebase coverage**                                                            |
+| **etalon-core (lock)**                 |    `1`     | Resolve invalid                                                                           |
+| **etalon-sync**                        |    `1`     |                                                                                           |
+| **TOTAL**                              |   `299`    | **Complete codebase coverage**                                                            |
 
 ---
 
@@ -101,8 +101,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (front/glsl) (21 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                            |
-| :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :----------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                            |
+| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :----------------------------------------------------- |
 | `RESOLVED` | [`prism/src/front/glsl/ast.rs:343`](prism/src/front/glsl/ast.rs#L343) | [`prism/src/front/glsl/ast.rs:343`](prism/src/front/glsl/ast.rs#L343) | **[Wave 2 Complete]** Encode precision hints in the IR |
 
 | `RESOLVED` | [`prism/src/front/glsl/builtins.rs:183`](prism/src/front/glsl/builtins.rs#L183) | [`prism/src/front/glsl/builtins.rs:183`](prism/src/front/glsl/builtins.rs#L183) | **[Wave 2 Complete]** glsl supports using bias with depth samplers but prism doesn't |
@@ -219,8 +219,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (16 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                                                                  |
-| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                                                                                  |
+| :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/fuzz/fuzz_targets/ir.rs:10`](prism/fuzz/fuzz_targets/ir.rs#L10) | [`prism/fuzz/fuzz_targets/ir.rs:10`](prism/fuzz/fuzz_targets/ir.rs#L10) | **[Wave 6 Complete]** may also fuzz the flags and capabilities                                               |
 | `RESOLVED` | [`prism/src/lib.rs:134`](prism/src/lib.rs#L134)                         | [`prism/src/lib.rs:134`](prism/src/lib.rs#L134)                         | **[Wave 2 Complete]** Eliminate this re-export and migrate uses of `crate::Foo` to `use crate::ir; ir::Foo`. |
 
@@ -241,8 +241,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (front/spv) (16 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                   |
-| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :-------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                   |
+| :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------- |
 | `RESOLVED` | [`prism/src/front/spv/image.rs:855`](prism/src/front/spv/image.rs#L855) | [`prism/src/front/spv/image.rs:855`](prism/src/front/spv/image.rs#L855) | **[Wave 2 Complete]** handle arrays and cubes |
 
 | `RESOLVED` | [`prism/src/front/spv/mod.rs:1668`](prism/src/front/spv/mod.rs#L1668) | [`prism/src/front/spv/mod.rs:1668`](prism/src/front/spv/mod.rs#L1668) | **[Wave 2 Complete]** the SPIR-V frontend does not read `NonSemantic.DebugPrintf` extended |
@@ -319,7 +319,7 @@ _Total linked upstream issues:_ `3`
 | `RESOLVED` | [`benches/benches/wgpu-benchmark/computepass.rs:79`](benches/benches/wgpu-benchmark/computepass.rs#L79)                     | [`benches/benches/wgpu-benchmark/computepass.rs:79`](benches/benches/wgpu-benchmark/computepass.rs#L79)                     | **[Wave 6 Complete]** as of writing llvmpipe segfaults the bindless benchmark on ci                                                                         |
 | `RESOLVED` | [`benches/benches/wgpu-benchmark/computepass.rs:81`](benches/benches/wgpu-benchmark/computepass.rs#L81)                     | [`benches/benches/wgpu-benchmark/computepass.rs:81`](benches/benches/wgpu-benchmark/computepass.rs#L81)                     | **[Wave 6 Complete]** Currently broken on Metal _(https://github.com/gfx-rs/wgpu/issues/9849)_                                                              |
 | `RESOLVED` | [`examples/features/src/msaa_line/mod.rs:230`](examples/features/src/msaa_line/mod.rs#L230)                                 | [`examples/features/src/msaa_line/mod.rs:230`](examples/features/src/msaa_line/mod.rs#L230)                                 | **[Wave 6 Complete]** Switch back to full scans of possible options when we expose                                                                          |
-| `RESOLVED` | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | **[Wave 6 Complete]** Because prism's capabilities are evaluated on validate, not on write, we cannot make a shader module with unsupported                  |
+| `RESOLVED` | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | **[Wave 6 Complete]** Because prism's capabilities are evaluated on validate, not on write, we cannot make a shader module with unsupported                 |
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:49`](examples/features/src/water/water.wgsl#L49)                                   | [`examples/features/src/water/water.wgsl:49`](examples/features/src/water/water.wgsl#L49)                                   | **[Wave 6 Complete]** use the splat operations when available                                                                                               |
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:130`](examples/features/src/water/water.wgsl#L130)                                 | [`examples/features/src/water/water.wgsl:130`](examples/features/src/water/water.wgsl#L130)                                 | **[Wave 6 Complete]** we should be able to name them `sin` and `cos`.                                                                                       |
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:159`](examples/features/src/water/water.wgsl#L159)                                 | [`examples/features/src/water/water.wgsl:159`](examples/features/src/water/water.wgsl#L159)                                 | **[Wave 6 Complete]** use splats                                                                                                                            |
@@ -329,8 +329,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (back/spv) (11 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                     |
-| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                                     |
+| :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/back/spv/block.rs:1150`](prism/src/back/spv/block.rs#L1150) | [`prism/src/back/spv/block.rs:1150`](prism/src/back/spv/block.rs#L1150) | **[Wave 3 Complete]** why not just rely on `Fadd` for matrices? |
 
 | `RESOLVED` | [`prism/src/back/spv/block.rs:1522`](prism/src/back/spv/block.rs#L1522) | [`prism/src/back/spv/block.rs:1522`](prism/src/back/spv/block.rs#L1522) | **[Wave 3 Complete]** consider using integer dot product if VK_KHR_shader_integer_dot_product is available |
@@ -355,19 +355,19 @@ _Total linked upstream issues:_ `3`
 
 ### tests & CTS runner (11 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                                                                                | Etalon Target Path                                                                                                          | Description                                                                                           |
-| :--------- | :-------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
-| `RESOLVED` | [`tests/src/report.rs:27`](tests/src/report.rs#L27)                                                                         | [`tests/src/report.rs:27`](tests/src/report.rs#L27)                                                                         | **[Wave 6 Complete]**                                                                                 |
-| `RESOLVED` | [`tests/src/report.rs:63`](tests/src/report.rs#L63)                                                                         | [`tests/src/report.rs:63`](tests/src/report.rs#L63)                                                                         | **[Wave 6 Complete]**                                                                                 |
+| Kind       | Upstream Path (`wgpu-trunk`)                                                                                                | Etalon Target Path                                                                                                          | Description                                                                                            |
+| :--------- | :-------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------- |
+| `RESOLVED` | [`tests/src/report.rs:27`](tests/src/report.rs#L27)                                                                         | [`tests/src/report.rs:27`](tests/src/report.rs#L27)                                                                         | **[Wave 6 Complete]**                                                                                  |
+| `RESOLVED` | [`tests/src/report.rs:63`](tests/src/report.rs#L63)                                                                         | [`tests/src/report.rs:63`](tests/src/report.rs#L63)                                                                         | **[Wave 6 Complete]**                                                                                  |
 | `RESOLVED` | [`tests/tests/wgpu-gpu/draw_index.rs:184`](tests/tests/wgpu-gpu/draw_index.rs#L184)                                         | [`tests/tests/wgpu-gpu/draw_index.rs:184`](tests/tests/wgpu-gpu/draw_index.rs#L184)                                         | **[Wave 6 Complete]** when support for mesh shaders in prism on dx12/metal lands enable those backends |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/encoder.rs:38`](tests/tests/wgpu-gpu/encoder.rs#L38)                                                 | [`tests/tests/wgpu-gpu/encoder.rs:38`](tests/tests/wgpu-gpu/encoder.rs#L38)                                                 | **[Wave 6 Complete]** revisit this _(https://github.com/gfx-rs/wgpu/issues/7781)_                     |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/prism_capabilities.rs:20`](tests/tests/wgpu-gpu/prism_capabilities.rs#L20)                             | [`tests/tests/wgpu-gpu/prism_capabilities.rs:20`](tests/tests/wgpu-gpu/prism_capabilities.rs#L20)                             | **[Wave 6 Complete]** mask off _(https://github.com/gfx-rs/wgpu/issues/9849)_                         |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/poll.rs:187`](tests/tests/wgpu-gpu/poll.rs#L187)                                                     | [`tests/tests/wgpu-gpu/poll.rs:187`](tests/tests/wgpu-gpu/poll.rs#L187)                                                     | **[Wave 6 Complete]** `wgpu` should raise an error _(https://github.com/gfx-rs/wgpu/issues/9545)_     |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/encoder.rs:38`](tests/tests/wgpu-gpu/encoder.rs#L38)                                                 | [`tests/tests/wgpu-gpu/encoder.rs:38`](tests/tests/wgpu-gpu/encoder.rs#L38)                                                 | **[Wave 6 Complete]** revisit this _(https://github.com/gfx-rs/wgpu/issues/7781)_                      |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/prism_capabilities.rs:20`](tests/tests/wgpu-gpu/prism_capabilities.rs#L20)                           | [`tests/tests/wgpu-gpu/prism_capabilities.rs:20`](tests/tests/wgpu-gpu/prism_capabilities.rs#L20)                           | **[Wave 6 Complete]** mask off _(https://github.com/gfx-rs/wgpu/issues/9849)_                          |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/poll.rs:187`](tests/tests/wgpu-gpu/poll.rs#L187)                                                     | [`tests/tests/wgpu-gpu/poll.rs:187`](tests/tests/wgpu-gpu/poll.rs#L187)                                                     | **[Wave 6 Complete]** `wgpu` should raise an error _(https://github.com/gfx-rs/wgpu/issues/9545)_      |
 | `RESOLVED` | [`tests/tests/wgpu-gpu/primitive_index.rs:150`](tests/tests/wgpu-gpu/primitive_index.rs#L150)                               | [`tests/tests/wgpu-gpu/primitive_index.rs:150`](tests/tests/wgpu-gpu/primitive_index.rs#L150)                               | **[Wave 6 Complete]** when prism support for MSL/HLSL mesh shaders lands enable Metal and DX12         |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/shader/array_size_overrides.rs:69`](tests/tests/wgpu-gpu/shader/array_size_overrides.rs#L69)         | [`tests/tests/wgpu-gpu/shader/array_size_overrides.rs:69`](tests/tests/wgpu-gpu/shader/array_size_overrides.rs#L69)         | **[Wave 6 Complete]** Restore this with the resolution for                                            |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs:173`](tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs#L173) | [`tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs:173`](tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs#L173) | **[Wave 6 Complete]** use div_ceil once stabilized                                                    |
-| `FIXME`    | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:1`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L1)               | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:1`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L1)               | Now that MAP_WRITE mappings are write-only,                                                           |
-| `FIXME`    | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:16`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L16)             | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:16`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L16)             | Is the goal of these tests to ensure that zeroes are what is exposed to Rust,                         |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/shader/array_size_overrides.rs:69`](tests/tests/wgpu-gpu/shader/array_size_overrides.rs#L69)         | [`tests/tests/wgpu-gpu/shader/array_size_overrides.rs:69`](tests/tests/wgpu-gpu/shader/array_size_overrides.rs#L69)         | **[Wave 6 Complete]** Restore this with the resolution for                                             |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs:173`](tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs#L173) | [`tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs:173`](tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs#L173) | **[Wave 6 Complete]** use div_ceil once stabilized                                                     |
+| `FIXME`    | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:1`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L1)               | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:1`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L1)               | Now that MAP_WRITE mappings are write-only,                                                            |
+| `FIXME`    | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:16`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L16)             | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:16`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L16)             | Is the goal of these tests to ensure that zeroes are what is exposed to Rust,                          |
 
 ### etalon-types (11 items)
 
@@ -397,8 +397,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (back/hlsl) (10 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                                                       |
-| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                                                                       |
+| :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
 | `RESOLVED` | [`prism/src/back/hlsl/help.rs:1351`](prism/src/back/hlsl/help.rs#L1351) | [`prism/src/back/hlsl/help.rs:1351`](prism/src/back/hlsl/help.rs#L1351) | **[Wave 3 Complete]** we could merge this with iteration in write_wrapped_expression_functions... |
 
 | `RESOLVED` | [`prism/src/back/hlsl/help.rs:1506`](prism/src/back/hlsl/help.rs#L1506) | [`prism/src/back/hlsl/help.rs:1506`](prism/src/back/hlsl/help.rs#L1506) | **[Wave 3 Complete]** asint()/asuint() only support 32-bit integers, so we _(#7109)_ |
@@ -421,8 +421,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (back/msl) (9 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                    | Etalon Target Path                                              | Description                                                                  |
-| :--------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                      | Etalon Target Path                                                | Description                                                                  |
+| :--------- | :---------------------------------------------------------------- | :---------------------------------------------------------------- | :--------------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/back/msl/mod.rs:689`](prism/src/back/msl/mod.rs#L689) | [`prism/src/back/msl/mod.rs:689`](prism/src/back/msl/mod.rs#L689) | **[Wave 3 Complete]** figure out how to make this written as a function call |
 
 | `RESOLVED` | [`prism/src/back/msl/ray.rs:236`](prism/src/back/msl/ray.rs#L236) | [`prism/src/back/msl/ray.rs:236`](prism/src/back/msl/ray.rs#L236) | **[Wave 3 Complete]** check for misuse. |
@@ -475,8 +475,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (back/glsl) (7 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                                                                    |
-| :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                                                    |
+| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/back/glsl/conv.rs:134`](prism/src/back/glsl/conv.rs#L134) | [`prism/src/back/glsl/conv.rs:134`](prism/src/back/glsl/conv.rs#L134) | **[Wave 3 Complete]** figure out how to map these to glsl things as glsl treats them as arrays |
 
 | `RESOLVED` | [`prism/src/back/glsl/mod.rs:123`](prism/src/back/glsl/mod.rs#L123) | [`prism/src/back/glsl/mod.rs:123`](prism/src/back/glsl/mod.rs#L123) | **[Wave 3 Complete]** |
@@ -505,8 +505,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (back/wgsl) (6 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                    | Etalon Target Path                                              | Description                                              |
-| :--------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                      | Etalon Target Path                                                | Description                                              |
+| :--------- | :---------------------------------------------------------------- | :---------------------------------------------------------------- | :------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/back/wgsl/mod.rs:26`](prism/src/back/wgsl/mod.rs#L26) | [`prism/src/back/wgsl/mod.rs:26`](prism/src/back/wgsl/mod.rs#L26) | **[Wave 3 Complete]** Error used only during development |
 
 | `RESOLVED` | [`prism/src/back/wgsl/writer.rs:791`](prism/src/back/wgsl/writer.rs#L791) | [`prism/src/back/wgsl/writer.rs:791`](prism/src/back/wgsl/writer.rs#L791) | **[Wave 3 Complete]** copy-paste from glsl-out |
@@ -532,8 +532,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (valid/mod.rs) (4 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                            | Etalon Target Path                                      | Description                                                                 |
-| :--------- | :------------------------------------------------------ | :------------------------------------------------------ | :-------------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                              | Etalon Target Path                                        | Description                                                                 |
+| :--------- | :-------------------------------------------------------- | :-------------------------------------------------------- | :-------------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/valid/mod.rs:25`](prism/src/valid/mod.rs#L25) | [`prism/src/valid/mod.rs:25`](prism/src/valid/mod.rs#L25) | **[Wave 2 Complete]** analyze the model at the same time as we validate it, |
 
 | `RESOLVED` | [`prism/src/valid/mod.rs:648`](prism/src/valid/mod.rs#L648) | [`prism/src/valid/mod.rs:648`](prism/src/valid/mod.rs#L648) | **[Wave 2 Complete]** Consider removing this _(https://github.com/gfx-rs/wgpu/issues/8207)_ |
@@ -544,8 +544,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (front/wgsl) (3 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                                      | Etalon Target Path                                                                | Description                                                |
-| :--------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- | :--------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                                        | Etalon Target Path                                                                  | Description                                                |
+| :--------- | :---------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- | :--------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/front/wgsl/lower/mod.rs:1657`](prism/src/front/wgsl/lower/mod.rs#L1657) | [`prism/src/front/wgsl/lower/mod.rs:1657`](prism/src/front/wgsl/lower/mod.rs#L1657) | **[Wave 2 Complete]** replace with try_map once stabilized |
 
 | `RESOLVED` | [`prism/src/front/wgsl/lower/mod.rs:2733`](prism/src/front/wgsl/lower/mod.rs#L2733) | [`prism/src/front/wgsl/lower/mod.rs:2733`](prism/src/front/wgsl/lower/mod.rs#L2733) | **[Wave 2 Complete]** We shouldn't ignore the _(https://github.com/gfx-rs/wgpu/issues/8440)_ |
@@ -554,8 +554,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (ir/mod.rs) (3 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                        | Etalon Target Path                                  | Description                                     |
-| :--------- | :-------------------------------------------------- | :-------------------------------------------------- | :---------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                          | Etalon Target Path                                    | Description                                     |
+| :--------- | :---------------------------------------------------- | :---------------------------------------------------- | :---------------------------------------------- |
 | `RESOLVED` | [`prism/src/ir/mod.rs:977`](prism/src/ir/mod.rs#L977) | [`prism/src/ir/mod.rs:977`](prism/src/ir/mod.rs#L977) | **[Wave 2 Complete]** should this be unaligned? |
 
 | `RESOLVED` | [`prism/src/ir/mod.rs:984`](prism/src/ir/mod.rs#L984) | [`prism/src/ir/mod.rs:984`](prism/src/ir/mod.rs#L984) | **[Wave 2 Complete]** consider moving `multisampled: bool` out |
@@ -564,8 +564,8 @@ _Total linked upstream issues:_ `3`
 
 ### prism (proc/constant_evaluator.rs) (3 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                                          | Etalon Target Path                                                                    | Description                                                                      |
-| :--------- | :------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                                            | Etalon Target Path                                                                      | Description                                                                      |
+| :--------- | :-------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/proc/constant_evaluator.rs:349`](prism/src/proc/constant_evaluator.rs#L349) | [`prism/src/proc/constant_evaluator.rs:349`](prism/src/proc/constant_evaluator.rs#L349) | **[Wave 2 Complete]** should a vector of i32 be constructible from abstract int? |
 
 | `RESOLVED` | [`prism/src/proc/constant_evaluator.rs:1521`](prism/src/proc/constant_evaluator.rs#L1521) | [`prism/src/proc/constant_evaluator.rs:1521`](prism/src/proc/constant_evaluator.rs#L1521) | **[Wave 2 Complete]** just re-use the expression, ezpz |
@@ -574,16 +574,16 @@ _Total linked upstream issues:_ `3`
 
 ### prism (valid/function.rs) (2 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                                          |
-| :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                          |
+| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/valid/function.rs:788`](prism/src/valid/function.rs#L788) | [`prism/src/valid/function.rs:788`](prism/src/valid/function.rs#L788) | **[Wave 2 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
 
 | `RESOLVED` | [`prism/src/valid/function.rs:1789`](prism/src/valid/function.rs#L1789) | [`prism/src/valid/function.rs:1789`](prism/src/valid/function.rs#L1789) | **[Wave 2 Complete]** the format string itself is not validated, so a mismatch between the |
 
 ### prism (valid/handles.rs) (2 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                      | Etalon Target Path                                                | Description                                       |
-| :--------- | :---------------------------------------------------------------- | :---------------------------------------------------------------- | :------------------------------------------------ |
+| Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                       |
+| :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :------------------------------------------------ |
 | `RESOLVED` | [`prism/src/valid/handles.rs:305`](prism/src/valid/handles.rs#L305) | [`prism/src/valid/handles.rs:305`](prism/src/valid/handles.rs#L305) | **[Wave 2 Complete]** what errors should this be? |
 
 | `RESOLVED` | [`prism/src/valid/handles.rs:316`](prism/src/valid/handles.rs#L316) | [`prism/src/valid/handles.rs:316`](prism/src/valid/handles.rs#L316) | **[Wave 2 Complete]** internal error ? We should never get here. |
@@ -618,44 +618,44 @@ _Total linked upstream issues:_ `3`
 
 ### prism (back/mod.rs) (1 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                            | Etalon Target Path                                      | Description                                                             |
-| :--------- | :------------------------------------------------------ | :------------------------------------------------------ | :---------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                              | Etalon Target Path                                        | Description                                                             |
+| :--------- | :-------------------------------------------------------- | :-------------------------------------------------------- | :---------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/back/mod.rs:307`](prism/src/back/mod.rs#L307) | [`prism/src/back/mod.rs:307`](prism/src/back/mod.rs#L307) | **[Wave 3 Complete]** We need a better fix for named `Load` expressions |
 
 ### prism (back/dot) (1 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                  | Etalon Target Path                                            | Description                                 |
-| :--------- | :------------------------------------------------------------ | :------------------------------------------------------------ | :------------------------------------------ |
+| Kind       | Upstream Path (`wgpu-trunk`)                                    | Etalon Target Path                                              | Description                                 |
+| :--------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :------------------------------------------ |
 | `RESOLVED` | [`prism/src/back/dot/mod.rs:94`](prism/src/back/dot/mod.rs#L94) | [`prism/src/back/dot/mod.rs:94`](prism/src/back/dot/mod.rs#L94) | **[Wave 3 Complete]** link to the beginning |
 
 ### prism (valid/analyzer.rs) (1 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                                               |
-| :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :------------------------------------------------------------------------ |
+| Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                               |
+| :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------------ |
 | `RESOLVED` | [`prism/src/valid/analyzer.rs:910`](prism/src/valid/analyzer.rs#L910) | [`prism/src/valid/analyzer.rs:910`](prism/src/valid/analyzer.rs#L910) | **[Wave 2 Complete]** Yes, this isn't contextualized with source, because |
 
 ### prism (valid/expression.rs) (1 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                   |
-| :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                              | Etalon Target Path                                                        | Description                                   |
+| :--------- | :------------------------------------------------------------------------ | :------------------------------------------------------------------------ | :-------------------------------------------- |
 | `RESOLVED` | [`prism/src/valid/expression.rs:416`](prism/src/valid/expression.rs#L416) | [`prism/src/valid/expression.rs:416`](prism/src/valid/expression.rs#L416) | **[Wave 2 Complete]** only allow one of these |
 
 ### prism (valid/interface.rs) (1 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                               |
-| :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                              | Etalon Target Path                                                        | Description                                               |
+| :--------- | :------------------------------------------------------------------------ | :------------------------------------------------------------------------ | :-------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/valid/interface.rs:1386`](prism/src/valid/interface.rs#L1386) | [`prism/src/valid/interface.rs:1386`](prism/src/valid/interface.rs#L1386) | **[Wave 2 Complete]** add span info to function arguments |
 
 ### prism (valid/type.rs) (1 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                | Etalon Target Path                                          | Description                                                                 |
-| :--------- | :---------------------------------------------------------- | :---------------------------------------------------------- | :-------------------------------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                  | Etalon Target Path                                            | Description                                                                 |
+| :--------- | :------------------------------------------------------------ | :------------------------------------------------------------ | :-------------------------------------------------------------------------- |
 | `RESOLVED` | [`prism/src/valid/type.rs:753`](prism/src/valid/type.rs#L753) | [`prism/src/valid/type.rs:753`](prism/src/valid/type.rs#L753) | **[Wave 2 Complete]** this could be nicer. We want to allow some structures |
 
 ### other (prism-cli) (1 items)
 
-| Kind       | Upstream Path (`wgpu-trunk`)                                    | Etalon Target Path                                              | Description                                         |
-| :--------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :-------------------------------------------------- |
+| Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                         |
+| :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :-------------------------------------------------- |
 | `RESOLVED` | [`prism-cli/src/bin/prism.rs:507`](prism-cli/src/bin/prism.rs#L507) | [`prism-cli/src/bin/prism.rs:507`](prism-cli/src/bin/prism.rs#L507) | **[Wave 6 Complete]** read the parameters from RON? |
 
 ### etalon-core (lock) (1 items)

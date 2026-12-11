@@ -500,14 +500,19 @@ fn incompatible_interpolation_and_sampling_types() {
                 | (
                     prism::Interpolation::Perspective | prism::Interpolation::Linear,
                     Some(
-                        prism::Sampling::Center | prism::Sampling::Centroid | prism::Sampling::Sample
+                        prism::Sampling::Center
+                            | prism::Sampling::Centroid
+                            | prism::Sampling::Sample
                     ),
                 )
                 | (
                     prism::Interpolation::Flat,
                     Some(prism::Sampling::First | prism::Sampling::Either)
                 )
-                | (prism::Interpolation::PerVertex, Some(prism::Sampling::Center))
+                | (
+                    prism::Interpolation::PerVertex,
+                    Some(prism::Sampling::Center)
+                )
         );
 
         if valid {
@@ -619,7 +624,8 @@ fn no_linear_interpolation_in_glsl_es() {
         entry_point,
     } = DummyInterpolationShader::new(prism::Interpolation::Linear, None);
 
-    let mut validator = prism::valid::Validator::new(Default::default(), valid::Capabilities::all());
+    let mut validator =
+        prism::valid::Validator::new(Default::default(), valid::Capabilities::all());
     let module_info = validator.validate(&module).unwrap();
 
     let options = prism::back::glsl::Options {

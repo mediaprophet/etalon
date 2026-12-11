@@ -1338,10 +1338,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
             }
         }
         if pipeline.fs_info.is_some() {
-            if let Some((index, sizes)) = self
-                .state
-                .make_sizes_buffer_update(prism::ShaderStage::Fragment, &mut self.temp.binding_sizes)
-            {
+            if let Some((index, sizes)) = self.state.make_sizes_buffer_update(
+                prism::ShaderStage::Fragment,
+                &mut self.temp.binding_sizes,
+            ) {
                 unsafe {
                     encoder.setFragmentBytes_length_atIndex(
                         NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),

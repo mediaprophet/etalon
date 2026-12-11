@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AdapterConstraints, ComparisonReport, ForgeError, GeneratedShader, Schedule, TuningResult,
-    ValidationReport, CUDARC_API_VERSION, FORGE_SCHEMA_VERSION, PRISM_API_VERSION, WGPU_API_VERSION,
+    ValidationReport, CUDARC_API_VERSION, FORGE_SCHEMA_VERSION, PRISM_API_VERSION,
+    WGPU_API_VERSION,
 };
 
 /// Rich, queryable description of the local compute hardware (plan §9

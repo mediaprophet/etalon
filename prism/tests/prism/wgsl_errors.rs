@@ -5676,7 +5676,9 @@ fn cooperative_matrix_enable_extension() {
 "#,
             ),
             Err(prism::valid::ValidationError::Type {
-                source: prism::valid::TypeError::MissingCapability(Capabilities::COOPERATIVE_MATRIX),
+                source: prism::valid::TypeError::MissingCapability(
+                    Capabilities::COOPERATIVE_MATRIX
+                ),
                 ..
             })
         );
@@ -5702,7 +5704,9 @@ fn cooperative_matrix_enable_extension() {
 "#,
             ),
             Err(prism::valid::ValidationError::Type {
-                source: prism::valid::TypeError::MissingCapability(Capabilities::COOPERATIVE_MATRIX),
+                source: prism::valid::TypeError::MissingCapability(
+                    Capabilities::COOPERATIVE_MATRIX
+                ),
                 ..
             })
         );

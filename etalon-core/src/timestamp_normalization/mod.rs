@@ -59,7 +59,9 @@ pub enum TimestampNormalizerInitError {
     #[error("Failed to parse shader")]
     ParseWgsl(#[source] prism::error::ShaderError<prism::front::wgsl::ParseError>),
     #[error("Failed to validate shader module")]
-    ValidateWgsl(#[source] prism::error::ShaderError<prism::WithSpan<prism::valid::ValidationError>>),
+    ValidateWgsl(
+        #[source] prism::error::ShaderError<prism::WithSpan<prism::valid::ValidationError>>,
+    ),
     #[error("Failed to create shader module")]
     CreateShaderModule(#[from] CreateShaderModuleError),
     #[error("Failed to create pipeline layout")]

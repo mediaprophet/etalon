@@ -1362,7 +1362,11 @@ impl Interface {
     /// The `info` argument must be the results from validating `module`, and
     /// `limits` must be the limits for the device that we will use to create
     /// this shader module.
-    pub fn new(module: &prism::Module, info: &prism::valid::ModuleInfo, limits: wgt::Limits) -> Self {
+    pub fn new(
+        module: &prism::Module,
+        info: &prism::valid::ModuleInfo,
+        limits: wgt::Limits,
+    ) -> Self {
         let mut resources = prism::Arena::new();
         let mut resource_mapping = FastHashMap::default();
         for (var_handle, var) in module.global_variables.iter() {
@@ -1471,7 +1475,9 @@ impl Interface {
                     max_vertices: mesh_info.max_vertices,
                     max_primitives: mesh_info.max_primitives,
                     primitive_topology: match mesh_info.topology {
-                        prism::MeshOutputTopology::Triangles => wgt::PrimitiveTopology::TriangleList,
+                        prism::MeshOutputTopology::Triangles => {
+                            wgt::PrimitiveTopology::TriangleList
+                        }
                         prism::MeshOutputTopology::Lines => wgt::PrimitiveTopology::LineList,
                         prism::MeshOutputTopology::Points => wgt::PrimitiveTopology::PointList,
                     },
@@ -1741,7 +1747,8 @@ impl Interface {
                         .get(&location)
                         .ok_or(InputError::Missing)
                         .and_then(|provided| {
-                            let (compatible, per_primitive_correct) = match shader_stage.to_prism() {
+                            let (compatible, per_primitive_correct) = match shader_stage.to_prism()
+                            {
                                 // For vertex attributes, there are defaults filled out
                                 // by the driver if data is not provided.
                                 prism::ShaderStage::Vertex => {
@@ -1908,16 +1915,18 @@ impl Interface {
                 let deductions = entry_point.inputs.iter().filter_map(|output| match output {
                     Varying::UserDefined { .. } => None,
                     Varying::BuiltIn(builtin) => {
-                        MaxFragmentShaderInputDeduction::from_inter_stage_builtin(builtin.to_prism())
-                            .or_else(|| {
-                                unreachable!(
-                                    concat!(
-                                        "unexpected built-in provided; ",
-                                        "{:?} is not used for fragment stage input",
-                                    ),
-                                    builtin
-                                )
-                            })
+                        MaxFragmentShaderInputDeduction::from_inter_stage_builtin(
+                            builtin.to_prism(),
+                        )
+                        .or_else(|| {
+                            unreachable!(
+                                concat!(
+                                    "unexpected built-in provided; ",
+                                    "{:?} is not used for fragment stage input",
+                                ),
+                                builtin
+                            )
+                        })
                     }
                 });
 
