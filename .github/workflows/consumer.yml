@@ -2,7 +2,8 @@ name: Git consumer
 
 on:
   push:
-    branches: [dev, stable]
+    branches: [dev, stable, "0.0.41", "0.0.41.*"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 

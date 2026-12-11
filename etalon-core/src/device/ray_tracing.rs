@@ -3,7 +3,6 @@ use core::mem::{size_of, ManuallyDrop};
 
 #[cfg(feature = "trace")]
 use crate::device::trace::{Action, IntoTrace};
-use crate::device::DeviceError;
 use crate::resource::ResourceState;
 use crate::{
     api_log,
@@ -194,22 +193,27 @@ impl Device {
             .flags
             .contains(etalon_types::AccelerationStructureFlags::ALLOW_COMPACTION)
         {
-            Some(ManuallyDrop::new(unsafe {
-                self.raw()
-                    .create_buffer(&hal::BufferDescriptor {
-                        label: hal_label(
-                            Some("(etalon internal) compaction read-back buffer"),
-                            self.instance_flags,
-                        ),
-                        size: size_of::<etalon_types::BufferAddress>()
-                            as etalon_types::BufferAddress,
-                        usage: etalon_types::BufferUses::ACCELERATION_STRUCTURE_QUERY
-                            | etalon_types::BufferUses::MAP_READ,
-                        memory_flags: hal::MemoryFlags::PREFER_COHERENT,
-                    })
-                    .map_err(DeviceError::from_hal)?
-                    .0
-            }))
+            let buffer = match unsafe {
+                self.raw().create_buffer(&hal::BufferDescriptor {
+                    label: hal_label(
+                        Some("(etalon internal) compaction read-back buffer"),
+                        self.instance_flags,
+                    ),
+                    size: size_of::<etalon_types::BufferAddress>() as etalon_types::BufferAddress,
+                    usage: etalon_types::BufferUses::ACCELERATION_STRUCTURE_QUERY
+                        | etalon_types::BufferUses::MAP_READ,
+                    memory_flags: hal::MemoryFlags::PREFER_COHERENT,
+                })
+            } {
+                Ok((buffer, _)) => buffer,
+                Err(e) => {
+                    unsafe {
+                        self.raw().destroy_acceleration_structure(raw);
+                    }
+                    return Err(self.handle_hal_error_with_nonfatal_oom(e).into());
+                }
+            };
+            Some(ManuallyDrop::new(buffer))
         } else {
             None
         };
@@ -319,7 +323,7 @@ impl Device {
             .raw_tlas_instance_size
             .checked_mul(desc.max_instances.max(1))
             .expect("max_tlas_instance_count should not allow excessive buffer size");
-        let (instance_buffer, _) = unsafe {
+        let (instance_buffer, _) = match unsafe {
             self.raw().create_buffer(&hal::BufferDescriptor {
                 label: hal_label(Some("(etalon-core) instances_buffer"), self.instance_flags),
                 size: u64::from(instance_buffer_size),
@@ -327,8 +331,15 @@ impl Device {
                     | wgt::BufferUses::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT,
                 memory_flags: hal::MemoryFlags::PREFER_COHERENT,
             })
-        }
-        .map_err(|e| self.handle_hal_error_with_nonfatal_oom(e))?;
+        } {
+            Ok(res) => res,
+            Err(e) => {
+                unsafe {
+                    self.raw().destroy_acceleration_structure(raw);
+                }
+                return Err(self.handle_hal_error_with_nonfatal_oom(e).into());
+            }
+        };
 
         Ok(Arc::new(resource::Tlas {
             state: ResourceState::Valid(resource::TlasState {

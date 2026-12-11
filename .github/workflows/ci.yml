@@ -13,6 +13,8 @@ on:
       - "0.0.41.*"
       - 0.0.41.2
       # latest and version-line aliases promote already-qualified stable commits.
+    tags:
+      - "v*"
   workflow_dispatch:
 
 env:
@@ -216,7 +218,8 @@ jobs:
     name: Clippy ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
 
-    permissions: {}
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repo
@@ -414,10 +417,20 @@ jobs:
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-core --no-default-features --features api_log_info,resource_log_info,strict_asserts,serde,wgsl,spirv,counters,noop
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon --no-default-features --features webgpu,drm,wgsl,strict_asserts,serde,counters
 
+      - name: (Windows) Validate authenticated static DXC release metadata
+        if: matrix.os == 'windows-2022' && matrix.kind == 'native'
+        id: static-dxc
+        shell: pwsh
+        env:
+          DXC_GITHUB_TOKEN: ${{ github.token }}
+        run: ./.github/actions/native-dxc-auth/prepare.ps1
+
       # Building for native platforms with standard tests.
       - name: Check native
         if: matrix.kind == 'native'
         shell: bash
+        env:
+          CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
         run: |
           set -e
 
@@ -469,6 +482,13 @@ jobs:
             tail -c 131072 "$RUNNER_TEMP/ohos-cxx-errors.log"
           fi
 
+      - name: (Windows) Remove static DXC transport credentials
+        if: always() && matrix.os == 'windows-2022' && matrix.kind == 'native'
+        shell: pwsh
+        env:
+          DXC_CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
+        run: ./.github/actions/native-dxc-auth/cleanup.ps1
+
   # We run minimal checks on the MSRV of the `etalon` crate, ensuring that
   # its dependency tree does not cause issues for servo or other users.
   #
@@ -504,7 +524,8 @@ jobs:
     name: etalon MSRV Check ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
 
-    permissions: {}
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repo
@@ -544,13 +565,30 @@ jobs:
           # If we find a dependency that needs to be downgraded to achieve
           # the MSRV, we can do it here with `cargo update -p <crate> --precise <version>`
 
+      - name: (Windows) Validate authenticated static DXC release metadata
+        if: matrix.os == 'windows-2022'
+        id: static-dxc
+        shell: pwsh
+        env:
+          DXC_GITHUB_TOKEN: ${{ github.token }}
+        run: ./.github/actions/native-dxc-auth/prepare.ps1
+
       - name: Check native
         shell: bash
+        env:
+          CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
         run: |
           set -e
 
           # check `etalon` with all features.
           cargo check --target ${{ matrix.target }} --all-features -p etalon
+
+      - name: (Windows) Remove static DXC transport credentials
+        if: always() && matrix.os == 'windows-2022'
+        shell: pwsh
+        env:
+          DXC_CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
+        run: ./.github/actions/native-dxc-auth/cleanup.ps1
 
   # We run minimal checks on the MSRV of the core crates, ensuring that
   # its dependency tree does not cause issues for firefox.
@@ -769,7 +807,8 @@ jobs:
     name: Test ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
 
-    permissions: {}
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repo
@@ -860,12 +899,29 @@ jobs:
         with:
           output: host-metrics.csv
 
+      - name: (Windows) Validate authenticated static DXC release metadata
+        if: matrix.os == 'windows-2022'
+        id: static-dxc
+        shell: pwsh
+        env:
+          DXC_GITHUB_TOKEN: ${{ github.token }}
+        run: ./.github/actions/native-dxc-auth/prepare.ps1
+
       - name: Run tests
         shell: bash
+        env:
+          CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
         run: |
           set -e
 
           cargo --locked xtask test --llvm-cov
+
+      - name: (Windows) Remove static DXC transport credentials
+        if: always() && matrix.os == 'windows-2022'
+        shell: pwsh
+        env:
+          DXC_CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
+        run: ./.github/actions/native-dxc-auth/cleanup.ps1
 
       - name: (Linux) Qualify prepared submission allocation on software Vulkan
         if: matrix.os == 'ubuntu-24.04'

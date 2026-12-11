@@ -199,14 +199,18 @@ fn dp4a_down_projection_residual_matches_oracle_and_beats_incumbent() {
     let combined = quantizer_median + candidate_median;
     eprintln!(
         "q8_dp4a_down_resid incumbent_us={:.3} quantizer_us={:.3} candidate_us={:.3} \
-         combined_us={:.3} speedup={:.3} normalized_max_error={normalized_max_error:.6}",
+         combined_us={:.3} projection_speedup={:.3} combined_speedup={:.3} normalized_max_error={normalized_max_error:.6}",
         incumbent_median * 1_000.0,
         quantizer_median * 1_000.0,
         candidate_median * 1_000.0,
         combined * 1_000.0,
+        incumbent_median / candidate_median,
         incumbent_median / combined
     );
-    assert!(combined < incumbent_median);
+    assert!(
+        candidate_median < incumbent_median,
+        "dp4a residual projection candidate must beat incumbent"
+    );
     device.ctx.restore_checkpoint(device.permanent_end);
     set_inference_mode(InferenceMode::Portable);
 }

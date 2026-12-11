@@ -3205,13 +3205,16 @@ impl crate::Device for super::Device {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
                 })?;
 
-            self.shared
+            if let Err(e) = self
+                .shared
                 .raw
                 .bind_buffer_memory(raw_buffer, allocation.memory(), allocation.offset())
                 .map_err(super::map_host_device_oom_and_ioca_err)
-                .inspect_err(|_| {
-                    self.shared.raw.destroy_buffer(raw_buffer, None);
-                })?;
+            {
+                self.shared.raw.destroy_buffer(raw_buffer, None);
+                let _ = self.mem_allocator.free(allocation);
+                return Err(e);
+            }
 
             if let Some(label) = desc.label {
                 self.shared.set_object_name(raw_buffer, label);
@@ -3223,13 +3226,18 @@ impl crate::Device for super::Device {
                 .size(desc.size)
                 .ty(conv::map_acceleration_structure_format(desc.format));
 
-            let raw_acceleration_structure = ray_tracing_functions
+            let raw_acceleration_structure = match ray_tracing_functions
                 .acceleration_structure
                 .create_acceleration_structure(&vk_info, None)
                 .map_err(super::map_host_oom_and_ioca_err)
-                .inspect_err(|_| {
+            {
+                Ok(raw_as) => raw_as,
+                Err(e) => {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
-                })?;
+                    let _ = self.mem_allocator.free(allocation);
+                    return Err(e);
+                }
+            };
 
             if let Some(label) = desc.label {
                 self.shared
@@ -3241,17 +3249,22 @@ impl crate::Device for super::Device {
                     .query_type(vk::QueryType::ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR)
                     .query_count(1);
 
-                let raw = self
+                let raw = match self
                     .shared
                     .raw
                     .create_query_pool(&vk_info, None)
                     .map_err(super::map_host_device_oom_err)
-                    .inspect_err(|_| {
+                {
+                    Ok(pool) => pool,
+                    Err(e) => {
                         ray_tracing_functions
                             .acceleration_structure
                             .destroy_acceleration_structure(raw_acceleration_structure, None);
                         self.shared.raw.destroy_buffer(raw_buffer, None);
-                    })?;
+                        let _ = self.mem_allocator.free(allocation);
+                        return Err(e);
+                    }
+                };
                 Some(raw)
             } else {
                 None

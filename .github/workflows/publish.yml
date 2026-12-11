@@ -1,73 +1,170 @@
-name: Publish
+name: Release
 
 on:
   push:
-    branches: [trunk, "firefox*"]
-  pull_request:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag to create or update on GitHub Releases (for example v0.0.41.10)"
+        required: true
+        type: string
+
+permissions: {}
 
 env:
+  REPO_MSRV: "1.99.1"
   CARGO_INCREMENTAL: false
   CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: full
+  CARGO_PROFILE_DEV_DEBUG: 0
 
-# Every time a PR is pushed to, cancel any previous jobs. This
-# makes us behave nicer to github and get faster turnaround times
-# on PRs that are pushed to multiple times in rapid succession.
 concurrency:
-  group: ${{github.workflow}}-${{github.ref}}
-  cancel-in-progress: ${{github.event_name == 'pull_request'}}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  qualify:
+    name: Qualify Git consumer and repository state
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
+    env:
+      ETALON_CONSUMER_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}.git
+      ETALON_CONSUMER_REVISION: ${{ github.sha }}
     steps:
-      - name: Checkout repo
+      - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Get `wasm-bindgen` version
+      - name: Install qualified toolchain
         run: |
-          WASM_BINDGEN_VERSION=$(cargo metadata --format-version 1 --all-features | jq '.packages[] | select(.name == "wasm-bindgen") | .version' | tr -d '"')
+          rustup toolchain install "$REPO_MSRV" --no-self-update --profile minimal --target wasm32-unknown-unknown --component rustfmt
+          rustup override set "$REPO_MSRV"
 
-          echo $WASM_BINDGEN_VERSION
+      - name: Verify repository file synchronization and formatting
+        run: |
+          cargo --locked xtask sync-repo-files --check
+          cargo --locked fmt -- --check
 
-          echo "WASM_BINDGEN_VERSION=$WASM_BINDGEN_VERSION" >> "$GITHUB_ENV"
+      - name: Qualify independent native and WASM Git consumer
+        run: python3 tests/consumer/check_git_consumer.py
 
-      - name: Install `wasm-bindgen`
-        run: cargo +stable install wasm-bindgen-cli --version=$WASM_BINDGEN_VERSION
+  github-release:
+    name: Publish GitHub Release (no crates.io)
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_REPO: ${{ github.repository }}
+      GITHUB_SERVER: ${{ github.server_url }}
+      CANDIDATE_SHA: ${{ github.sha }}
+      EVENT_NAME: ${{ github.event_name }}
+      REF_NAME: ${{ github.ref_name }}
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Debug symbols to line-tables-only
+      - name: Generate GitHub Release manifest and notes
+        id: meta
         shell: bash
         run: |
-          mkdir -p .cargo
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import tomllib
 
-          cat <<EOF >> .cargo/config.toml
-            [profile.dev]
-            debug = "line-tables-only"
-          EOF
+          event = os.environ["EVENT_NAME"]
+          tag = os.environ["INPUT_TAG"].strip() if event == "workflow_dispatch" else os.environ["REF_NAME"].strip()
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z.-]+)?", tag):
+              raise SystemExit(f"Invalid release tag: {tag!r}")
 
-      - name: Caching
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: publish-build
-          env-vars: ImageVersion
-          save-if: ${{ github.ref == 'refs/heads/trunk' }}
+          sha = os.environ["CANDIDATE_SHA"].strip()
+          if not re.fullmatch(r"[0-9a-f]{40}", sha):
+              raise SystemExit(f"Invalid commit SHA: {sha!r}")
 
-      - name: Build examples
-        run: cargo xtask run-wasm --no-serve
+          repo = os.environ["GITHUB_REPO"].strip()
+          server = os.environ["GITHUB_SERVER"].strip().rstrip("/")
+          repo_git = f"{server}/{repo}.git"
 
-      - name: Deploy WebGPU examples
-        uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
-        if: github.ref == 'refs/heads/trunk'
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          folder: target/generated
-          repository-name: mediaprophet/etalon
-          branch: gh-pages
-          target-folder: examples/
+          cargo_toml = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
+          ws_pkg = cargo_toml["workspace"]["package"]
+          crate_version = ws_pkg["version"]
+          rust_version = ws_pkg["rust-version"]
+
+          out_dir = pathlib.Path(os.environ["RUNNER_TEMP"]) / "etalon-release"
+          out_dir.mkdir(parents=True, exist_ok=True)
+
+          manifest = {
+              "schema_version": 1,
+              "tag": tag,
+              "revision": sha,
+              "repository": repo_git,
+              "crate_version": crate_version,
+              "rust_version": rust_version,
+              "crates_io_published": False,
+              "distribution": "github-only",
+          }
+          (out_dir / "etalon-release-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          (out_dir / "etalon-revision.txt").write_text(sha + "\n", encoding="utf-8")
+
+          notes = (
+              f"## Etalon `{tag}` (GitHub Release — not published to crates.io)\n\n"
+              f"- **Qualified Commit (`rev`)**: `{sha}`\n"
+              f"- **Workspace Crate Version**: `{crate_version}`\n"
+              f"- **MSRV**: `{rust_version}`\n\n"
+              f"### Downstream `Cargo.toml` Pin (for `qualiaDB`, `Aether`, `hypermedia-production`, `synth`)\n\n"
+              f"```toml\n"
+              f'etalon = {{ version = "{crate_version}", git = "{repo_git}", rev = "{sha}", default-features = false }}\n'
+              f"```\n\n"
+              f"Or by release tag:\n\n"
+              f"```toml\n"
+              f'etalon = {{ version = "{crate_version}", git = "{repo_git}", tag = "{tag}", default-features = false }}\n'
+              f"```\n"
+          )
+          (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tag={tag}\n")
+              fh.write(f"out_dir={out_dir}\n")
+          PY
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_DIR: ${{ steps.meta.outputs.out_dir }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" \
+              --repo "$GITHUB_REPO" \
+              --title "Etalon $RELEASE_TAG" \
+              --notes-file "$RELEASE_DIR/RELEASE_NOTES.md"
+            gh release upload "$RELEASE_TAG" \
+              "$RELEASE_DIR/etalon-release-manifest.json" \
+              "$RELEASE_DIR/etalon-revision.txt" \
+              --repo "$GITHUB_REPO" \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              "$RELEASE_DIR/etalon-release-manifest.json" \
+              "$RELEASE_DIR/etalon-revision.txt" \
+              --repo "$GITHUB_REPO" \
+              --target "$CANDIDATE_SHA" \
+              --title "Etalon $RELEASE_TAG" \
+              --notes-file "$RELEASE_DIR/RELEASE_NOTES.md"
+          fi
