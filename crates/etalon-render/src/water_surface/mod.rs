@@ -1,5 +1,6 @@
 //! Caller-buffered shoreline attributes, Gerstner spectra, buoyancy, optics, and ripples for open water.
 
+pub mod aqua;
 pub mod buoyancy;
 pub mod gerstner;
 pub mod optics;
@@ -7,6 +8,7 @@ pub mod ripple;
 pub mod shoreline;
 pub mod spatial;
 
+pub use aqua::*;
 pub use buoyancy::*;
 pub use gerstner::*;
 pub use optics::*;
