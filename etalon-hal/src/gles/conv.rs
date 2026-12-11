@@ -298,7 +298,7 @@ pub(super) fn map_primitive_state(state: &wgt::PrimitiveState) -> super::Primiti
     super::PrimitiveState {
         //Note: we are flipping the front face, so that
         // the Y-flip in the generated GLSL keeps the same visibility.
-        // See `naga::back::glsl::WriterFlags::ADJUST_COORDINATE_SPACE`.
+        // See `prism::back::glsl::WriterFlags::ADJUST_COORDINATE_SPACE`.
         front_face: match state.front_face {
             wgt::FrontFace::Cw => glow::CCW,
             wgt::FrontFace::Ccw => glow::CW,

@@ -57,10 +57,10 @@ pub const INSTANCE_CULL_INDIRECT_WGSL: &str = include_str!("instance_cull_indire
 mod emf_tests {
     #[test]
     fn current_emf_shader_validates_with_sixteen_lane_storage_layout() {
-        let module = naga::front::wgsl::parse_str(super::EMF_VOLUMETRIC_WGSL).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        let module = prism::front::wgsl::parse_str(super::EMF_VOLUMETRIC_WGSL).unwrap();
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         )
         .validate(&module)
         .unwrap();
@@ -70,7 +70,7 @@ mod emf_tests {
                 .iter()
                 .find(|(_, ty)| ty.name.as_deref() == Some(name))
                 .unwrap();
-            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            let prism::TypeInner::Struct { members, span } = &ty.inner else {
                 panic!("expected struct");
             };
             assert_eq!(*span, 64, "{name} storage ABI");

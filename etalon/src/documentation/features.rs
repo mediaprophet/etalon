@@ -10,7 +10,7 @@ These features aren't actually features on the crate itself, but a convenient sh
 complicated cases.
 
 - **`etalon_core`** --- Enabled when there is any non-webgpu backend enabled on the platform.
-- **`naga`** --- Enabled when target `glsl` or `spirv` input is enabled, or when `etalon_core` is enabled.
+- **`prism`** --- Enabled when target `glsl` or `spirv` input is enabled, or when `etalon_core` is enabled.
 */
 
 use crate::Adapter;

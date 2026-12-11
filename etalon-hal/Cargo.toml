@@ -74,7 +74,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 ## Enables the Metal backend when targeting Apple platforms.
 metal = [
     # Metal is only available on Apple platforms, therefore request MSL output also only if we target an Apple platform.
-    "naga/msl-out",
+    "prism/msl-out",
     "etalon-sync/std", # Required for send/sync
     "dep:arrayvec",
     "dep:block2",
@@ -91,7 +91,7 @@ metal = [
     "dep:raw-window-metal",
 ]
 vulkan = [
-    "naga/spv-out",
+    "prism/spv-out",
     "etalon-sync/std", # Required for send/sync
     "dep:android_system_properties",
     "dep:arrayvec",
@@ -128,7 +128,7 @@ gles = [
     "dep:wayland-sys",
     "dep:web-sys",
     "dep:windows-result",
-    "naga/glsl-out",
+    "prism/glsl-out",
     "etalon-sync/std", # Required for send/sync
     "etalon-types/web",
     "windows-result/std", # Need to enable this for the `Error` impl on `windows_result::Error` to work.
@@ -149,7 +149,7 @@ dx12 = [
     "dep:range-alloc",
     "dep:windows-core",
     "gpu-allocator/d3d12",
-    "naga/hlsl-out",
+    "prism/hlsl-out",
     "etalon-sync/std", # Required for send/sync
     "windows/Win32_Devices_DeviceAndDriverInstallation",
     "windows/Win32_Devices_Display",
@@ -209,9 +209,9 @@ required-features = ["gles"]
 #####################
 
 [dependencies]
-naga.workspace = true
-etalon-naga-bridge.workspace = true
-naga-types = { workspace = true }
+prism.workspace = true
+etalon-prism-bridge.workspace = true
+prism-types = { workspace = true }
 etalon-sync = { workspace = true, default-features = false }
 etalon-types = { workspace = true, default-features = false }
 
@@ -356,5 +356,5 @@ cfg_aliases.workspace = true
 [dev-dependencies]
 env_logger.workspace = true
 glam.workspace = true # for ray-traced-triangle example
-naga = { workspace = true, features = ["wgsl-in", "termcolor"] }
+prism = { workspace = true, features = ["wgsl-in", "termcolor"] }
 winit.workspace = true # for "halmark" example

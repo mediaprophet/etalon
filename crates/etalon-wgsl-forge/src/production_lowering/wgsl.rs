@@ -21,7 +21,7 @@ pub enum EmitterKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum NagaStep {
+pub enum PrismStep {
     ParsedAndValidated {
         entry_points: Vec<String>,
         binding_count: usize,
@@ -58,7 +58,7 @@ pub struct LoweredWgsl {
     pub layout: LayoutKind,
     pub workgroup: WorkgroupSize,
     pub binding_count: usize,
-    pub naga: NagaStep,
+    pub prism: PrismStep,
     pub shader: GeneratedShader,
 }
 
@@ -110,14 +110,14 @@ pub fn lower_contract(
             "native WGSL f64 is not supported; existing df64 is paired f32".to_string(),
         ));
     }
-    let naga = naga_step(&shader.source, &contract.kernel)?;
+    let prism = prism_step(&shader.source, &contract.kernel)?;
     Ok(LoweredWgsl {
         schema_version: PRODUCTION_LOWERING_SCHEMA_VERSION,
         emitter,
         layout,
         workgroup,
         binding_count,
-        naga,
+        prism,
         shader,
     })
 }
@@ -154,12 +154,12 @@ fn emit_for_contract(
     }
 }
 
-fn naga_step(source: &str, kernel: &KernelSpec) -> Result<NagaStep, ForgeError> {
-    #[cfg(feature = "naga-validate")]
+fn prism_step(source: &str, kernel: &KernelSpec) -> Result<PrismStep, ForgeError> {
+    #[cfg(feature = "prism-validate")]
     {
         let report = crate::certify::validate_wgsl(source)?;
-        if !report.naga_validated {
-            return Ok(NagaStep::Unsupported);
+        if !report.prism_validated {
+            return Ok(PrismStep::Unsupported);
         }
         if !report
             .entry_points
@@ -167,20 +167,20 @@ fn naga_step(source: &str, kernel: &KernelSpec) -> Result<NagaStep, ForgeError> 
             .any(|entry| entry == &kernel.entry_point)
         {
             return Err(ForgeError::Validation(format!(
-                "naga module missing contract entry point {}",
+                "prism module missing contract entry point {}",
                 kernel.entry_point
             )));
         }
-        Ok(NagaStep::ParsedAndValidated {
+        Ok(PrismStep::ParsedAndValidated {
             entry_points: report.entry_points,
             binding_count: report.binding_count,
             source_hash: report.source_hash,
         })
     }
-    #[cfg(not(feature = "naga-validate"))]
+    #[cfg(not(feature = "prism-validate"))]
     {
         let _ = (source, kernel);
-        Ok(NagaStep::Unsupported)
+        Ok(PrismStep::Unsupported)
     }
 }
 

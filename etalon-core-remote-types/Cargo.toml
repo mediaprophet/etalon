@@ -31,6 +31,6 @@ targets = [
 
 [dependencies]
 hashbrown = { workspace = true }
-naga-types = { workspace = true }
+prism-types = { workspace = true }
 serde = { workspace = true }
 etalon-types = { workspace = true, features = ["serde"] }

@@ -66,7 +66,7 @@ pub mod db {
 /// offset at some intermediate point, internally, as i32.
 pub const MAX_I32_BINDING_SIZE: u32 = (1 << 31) - 1;
 
-pub use etalon_naga_bridge::map_naga_stage;
+pub use etalon_prism_bridge::map_prism_stage;
 
 impl crate::CopyExtent {
     pub fn map_extent_to_copy_size(extent: &wgt::Extent3d, dim: wgt::TextureDimension) -> Self {

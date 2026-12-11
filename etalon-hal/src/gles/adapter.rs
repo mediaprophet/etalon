@@ -13,7 +13,7 @@ const GL_UNMASKED_VENDOR_WEBGL: u32 = 0x9245;
 const GL_UNMASKED_RENDERER_WEBGL: u32 = 0x9246;
 
 impl super::Adapter {
-    pub fn get_glsl_version(&self) -> naga::back::glsl::Version {
+    pub fn get_glsl_version(&self) -> prism::back::glsl::Version {
         self.shared.shading_language_version
     }
 
@@ -282,15 +282,15 @@ impl super::Adapter {
             if full_ver.is_some() {
                 let (sl_major, sl_minor) = Self::parse_full_version(&sl_version).ok()?;
                 let mut value = sl_major as u16 * 100 + sl_minor as u16 * 10;
-                // Naga doesn't think it supports GL 460+, so we cap it at 450
+                // Prism doesn't think it supports GL 460+, so we cap it at 450
                 if value > 450 {
                     value = 450;
                 }
-                naga::back::glsl::Version::Desktop(value)
+                prism::back::glsl::Version::Desktop(value)
             } else {
                 let (sl_major, sl_minor) = Self::parse_version(&sl_version).ok()?;
                 let value = sl_major as u16 * 100 + sl_minor as u16 * 10;
-                naga::back::glsl::Version::Embedded {
+                prism::back::glsl::Version::Embedded {
                     version: value,
                     is_webgl: cfg!(any(webgl, Emscripten)),
                 }
@@ -1011,7 +1011,7 @@ impl super::Adapter {
                 alignments: crate::Alignments {
                     buffer_copy_offset: wgt::BufferSize::new(4).unwrap(),
                     buffer_copy_pitch: wgt::BufferSize::new(4).unwrap(),
-                    // #6151: `etalon_hal::gles` doesn't ask Naga to inject bounds
+                    // #6151: `etalon_hal::gles` doesn't ask Prism to inject bounds
                     // checks in GLSL, and it doesn't request extensions like
                     // `KHR_robust_buffer_access_behavior` that would provide
                     // them, so we can't really implement the checks promised by

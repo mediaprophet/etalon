@@ -23,7 +23,7 @@ Graph traversal, radix trees, and N3Logic unification over nquin quads are vastl
 - **Metal:** Map directly to MTLBuffer::gpuAddress (available natively in Metal 3\) in etalon-hal/src/metal/device.rs.
 - **DX12:** Map to ID3D12Resource::GetGPUVirtualAddress() in etalon-hal/src/dx12/device.rs.
 
-> - **naga (src/ir/mod.rs, src/front/wgsl/, src/back/spv/):** Extend TypeInner::Pointer in Naga's IR to support AddressSpace::PhysicalStorageBuffer. Allow casting u64 (requires Features::SHADER\_INT64, which is already in naga/tests/in/wgsl/int64.wgsl) to physical pointers so shaders can chase nquin pointers across .q42 memory pages without bind groups.
+> - **prism (src/ir/mod.rs, src/front/wgsl/, src/back/spv/):** Extend TypeInner::Pointer in Prism's IR to support AddressSpace::PhysicalStorageBuffer. Allow casting u64 (requires Features::SHADER\_INT64, which is already in prism/tests/in/wgsl/int64.wgsl) to physical pointers so shaders can chase nquin pointers across .q42 memory pages without bind groups.
 
 ### **B. Zero-Copy mmap & External Host Memory Import**
 
@@ -39,47 +39,47 @@ To stream .q42 files and HMC containers directly from disk or system RAM into th
 
 ### **C. Bypassing Zero-Initialization & Bounds-Check Taxes**
 
-For trusted QualiaDB kernels and pre-verified .q42 payloads, etalon's mandatory memory zeroing and Naga's index clamping burn up to 15–25% of compute bandwidth.
+For trusted QualiaDB kernels and pre-verified .q42 payloads, etalon's mandatory memory zeroing and Prism's index clamping burn up to 15–25% of compute bandwidth.
 
 > - **Skip Zero-Init (etalon-core/src/init\_tracker/, etalon-core/src/command/memory\_init.rs):** Add BufferDescriptor::uninitialized: bool (gated behind an unsafe/trusted feature flag) that bypasses init\_tracker range tracking and omits the clear\_buffer injections during command encoding.
-> - **Unchecked Shader Indexing (naga/src/proc/index.rs, naga/src/back/):** While BoundsCheckPolicy::Unchecked exists internally in Naga (naga/tests/in/wgsl/int-div-unchecked.toml), etalon-core often forces ReadZeroSkipWrite or Restrict. Expose a per-pipeline ShaderRuntimeChecks::none() flag in etalon-types to emit raw, un-clamped array/pointer loads in SPIR-V, MSL, and HLSL.
+> - **Unchecked Shader Indexing (prism/src/proc/index.rs, prism/src/back/):** While BoundsCheckPolicy::Unchecked exists internally in Prism (prism/tests/in/wgsl/int-div-unchecked.toml), etalon-core often forces ReadZeroSkipWrite or Restrict. Expose a per-pipeline ShaderRuntimeChecks::none() flag in etalon-types to emit raw, un-clamped array/pointer loads in SPIR-V, MSL, and HLSL.
 
 ### **D. 64-Bit Bitwise & Atomic Intrinsics for Graph Bitsets**
 
-> - **naga (src/ir/mod.rs, src/front/wgsl/):** Expand the existing atomicOps-int64 (naga/tests/in/wgsl/atomicOps-int64.wgsl) and int64 support to include 64-bit bitwise intrinsics (countOneBits, firstLeadingBit, firstTrailingBit on u64 / uvec2) and subgroup ballot masks. This accelerates roaring bitmaps, bloom filters, and N3Logic rule-matching bitmasks over 48-byte nquin structures.
+> - **prism (src/ir/mod.rs, src/front/wgsl/):** Expand the existing atomicOps-int64 (prism/tests/in/wgsl/atomicOps-int64.wgsl) and int64 support to include 64-bit bitwise intrinsics (countOneBits, firstLeadingBit, firstTrailingBit on u64 / uvec2) and subgroup ballot masks. This accelerates roaring bitmaps, bloom filters, and N3Logic rule-matching bitmasks over 48-byte nquin structures.
 
 ## **2\. AI & Local Model Compute: Tensor & Subgroup Acceleration**
 
-Your fork already contains early scaffolding for cooperative matrices (examples/features/src/cooperative\_matrix/, naga/tests/in/wgsl/cooperative-matrix.wgsl, naga/tests/in/wgsl/cooperative-matrix-mixed-accumulator.wgsl) and subgroups (tests/tests/etalon-gpu/subgroup\_operations/). Expanding this into a production-grade AI backend requires the following:
+Your fork already contains early scaffolding for cooperative matrices (examples/features/src/cooperative\_matrix/, prism/tests/in/wgsl/cooperative-matrix.wgsl, prism/tests/in/wgsl/cooperative-matrix-mixed-accumulator.wgsl) and subgroups (tests/tests/etalon-gpu/subgroup\_operations/). Expanding this into a production-grade AI backend requires the following:
 
 ### **A. Expand Cooperative Matrix & Low-Precision Quantization (BF16, FP8, INT8, INT4)**
 
 Currently, the cooperative matrix implementation focuses primarily on f16 16x16 tiles (examples/features/src/cooperative\_matrix/shader\_f16\_16x16.wgsl). Modern local LLM and embedding inference requires sub-16-bit quantized weights and bf16 activations:
 
-> - **naga-types & naga/src/ir/mod.rs:** Add ScalarKind::BFloat16 and ScalarKind::Float8 (E4M3 / E5M2), alongside packed i8x4 / u8x4 dot-product intrinsics (dot4I8Packed, dot4U8Packed via VK\_KHR\_shader\_integer\_dot\_product).
-> - **naga/src/back/:**
+> - **prism-types & prism/src/ir/mod.rs:** Add ScalarKind::BFloat16 and ScalarKind::Float8 (E4M3 / E5M2), alongside packed i8x4 / u8x4 dot-product intrinsics (dot4I8Packed, dot4U8Packed via VK\_KHR\_shader\_integer\_dot\_product).
+> - **prism/src/back/:**
 
-- **SPIR-V (naga/src/back/spv/writer.rs):** Lower cooperative matrix ops to SPV\_KHR\_cooperative\_matrix with support for int8, uint8, bf16, and f16 matrix types, plus rectangular tile sizes (16x8x16, 16x16x16).
-- **MSL (naga/src/back/msl/writer.rs):** Map 8x8 tiles to simdgroup\_matrix\<half, 8, 8\> and simdgroup\_bfloat8x8 (Apple Silicon AMX/GPU matrix cores), and wire simdgroup\_multiply\_accumulate.
-- **HLSL (naga/src/back/hlsl/writer.rs):** Lower to DirectX Shader Model 6.8+ WaveMatrix (WaveMatrixLeft, WaveMatrixRight, WaveMatrixMultiplyAccumulate) and dot4add\_i8packed.
+- **SPIR-V (prism/src/back/spv/writer.rs):** Lower cooperative matrix ops to SPV\_KHR\_cooperative\_matrix with support for int8, uint8, bf16, and f16 matrix types, plus rectangular tile sizes (16x8x16, 16x16x16).
+- **MSL (prism/src/back/msl/writer.rs):** Map 8x8 tiles to simdgroup\_matrix\<half, 8, 8\> and simdgroup\_bfloat8x8 (Apple Silicon AMX/GPU matrix cores), and wire simdgroup\_multiply\_accumulate.
+- **HLSL (prism/src/back/hlsl/writer.rs):** Lower to DirectX Shader Model 6.8+ WaveMatrix (WaveMatrixLeft, WaveMatrixRight, WaveMatrixMultiplyAccumulate) and dot4add\_i8packed.
 
 ### **B. Advanced Subgroup Shuffle & Reduction Operations**
 
-In naga/src/back/spv/subgroup.rs and naga/tests/in/wgsl/subgroup-operations.wgsl, basic subgroup reductions exist, but FlashAttention and fast KV-cache attention kernels need full register-level communication:
+In prism/src/back/spv/subgroup.rs and prism/tests/in/wgsl/subgroup-operations.wgsl, basic subgroup reductions exist, but FlashAttention and fast KV-cache attention kernels need full register-level communication:
 
-> - **naga:** Add full support for subgroupShuffleXor, subgroupShuffleUp, subgroupShuffleDown, subgroupClusteredAdd, and subgroupMatrixMultiply without requiring shared workgroup memory barriers.
-> - **Workgroup Memory Layout & Bank-Conflict Control:** In naga/src/proc/layouter.rs, support explicit @align(N) and @size(N) attributes on var\<workgroup\> arrays so AI kernels can pad shared memory tiles to avoid 32-bank conflicts on NVIDIA/AMD architectures.
+> - **prism:** Add full support for subgroupShuffleXor, subgroupShuffleUp, subgroupShuffleDown, subgroupClusteredAdd, and subgroupMatrixMultiply without requiring shared workgroup memory barriers.
+> - **Workgroup Memory Layout & Bank-Conflict Control:** In prism/src/proc/layouter.rs, support explicit @align(N) and @size(N) attributes on var\<workgroup\> arrays so AI kernels can pad shared memory tiles to avoid 32-bank conflicts on NVIDIA/AMD architectures.
 
 ### **C. First-Class Slang & Raw SPIR-V / DXIL / Metallib Fast-Paths**
 
-Since you develop shaders in **Slang** alongside WGSL (and naga/tests/in/spv/ already includes .slang test cases like binding-arrays.runtime.slang and gather.slang):
+Since you develop shaders in **Slang** alongside WGSL (and prism/tests/in/spv/ already includes .slang test cases like binding-arrays.runtime.slang and gather.slang):
 
 > - **Direct Backend Ingestion (etalon/src/util/spirv.rs, etalon-hal/src/metal/library\_from\_metallib.rs):** Expand Device::create\_shader\_module\_passthrough (tested in tests/tests/etalon-gpu/passthrough/) so it is not just an unsafe escape hatch, but a validated, reflection-enabled primary pipeline path.
-> - Allow Slang-compiled SPIR-V, DXIL, and .metallib binaries to bypass Naga's AST re-lowering entirely when targeting native backends, using a lightweight header/descriptor extractor to populate etalon-core/src/binding\_model.rs layouts while preserving Slang's loop unrolling, wave intrinsics, and tensor optimizations.
+> - Allow Slang-compiled SPIR-V, DXIL, and .metallib binaries to bypass Prism's AST re-lowering entirely when targeting native backends, using a lightweight header/descriptor extractor to populate etalon-core/src/binding\_model.rs layouts while preserving Slang's loop unrolling, wave intrinsics, and tensor optimizations.
 
 ## **3\. High-Performance 3D & Rendering Architecture**
 
-Your fork includes modern 3D features like mesh shaders (etalon-core/src/command/draw.rs, naga/src/back/\*/mesh\_shader.rs) and ray tracing (etalon-core/src/ray\_tracing.rs, etalon-hal/src/vulkan/, dx12/, metal/). To make it a top-tier 3D engine foundation:
+Your fork includes modern 3D features like mesh shaders (etalon-core/src/command/draw.rs, prism/src/back/\*/mesh\_shader.rs) and ray tracing (etalon-core/src/ray\_tracing.rs, etalon-hal/src/vulkan/, dx12/, metal/). To make it a top-tier 3D engine foundation:
 
 ### **A. True Bindless Descriptor Heaps (Resource Indexing at Scale)**
 
@@ -95,7 +95,7 @@ While etalon supports binding\_array (tests/tests/etalon-gpu/binding\_array/), i
 
 ### **C. Ray Tracing & BVH Acceleration Upgrades**
 
-In etalon-core/src/ray\_tracing.rs, etalon-types/src/ray\_tracing.rs, and naga/src/back/\*/ray.rs:
+In etalon-core/src/ray\_tracing.rs, etalon-types/src/ray\_tracing.rs, and prism/src/back/\*/ray.rs:
 
 > - **Ray Tracing Pipelines & Shader Binding Tables (SBT):** The current implementation focuses heavily on inline ray\_query (examples/features/src/ray\_traced\_triangle/) and experimental pipeline validation (tests/tests/etalon-validation/api/ray\_tracing\_pipeline.rs). Complete full SBT management, intersection shaders (critical for rendering non-triangle primitives like 3D Gaussian Splats, SDFs, or AABB graph nodes as seen in examples/features/src/ray\_aabb\_compute/), and callable shaders.
 > - **Micro-Maps & Fast BVH Compaction:** Expose asynchronous BLAS compaction without CPU readback stalls, and wire VK\_EXT\_opacity\_micromap for alpha-tested geometry.
@@ -127,10 +127,10 @@ Your repo includes a lock-analyzer/ crate and ranked locks (etalon-core/src/lock
 
 | Phase                             | Target Crates / Modules                                                                       | Deliverable                                                                                                                                       | Primary Benefit                                                                       |
 | :-------------------------------- | :-------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------ |
-| **Phase 1: Fast-Path Compute**    | etalon-core/src/indirect\_validation/, etalon-core/src/init\_tracker/, naga/src/proc/index.rs | Add TrustedCompute device flag to disable buffer zero-init, Naga bounds-checking, and indirect dispatch/draw validation shaders.                  | Immediate **15–30% speedup** for QualiaDB queries, AI kernels, and indirect 3D draws. |
-| **Phase 2: Zero-Copy & Pointers** | etalon-hal/src/{vulkan,metal,dx12}, etalon-types/src/features.rs, naga/src/ir/                | Implement BUFFER\_DEVICE\_ADDRESS (64-bit GPU pointers) and external mmap host-pointer buffer imports.                                            | Zero-copy .q42 / nquin graph traversal directly from system/unified memory.           |
+| **Phase 1: Fast-Path Compute**    | etalon-core/src/indirect\_validation/, etalon-core/src/init\_tracker/, prism/src/proc/index.rs | Add TrustedCompute device flag to disable buffer zero-init, Prism bounds-checking, and indirect dispatch/draw validation shaders.                  | Immediate **15–30% speedup** for QualiaDB queries, AI kernels, and indirect 3D draws. |
+| **Phase 2: Zero-Copy & Pointers** | etalon-hal/src/{vulkan,metal,dx12}, etalon-types/src/features.rs, prism/src/ir/                | Implement BUFFER\_DEVICE\_ADDRESS (64-bit GPU pointers) and external mmap host-pointer buffer imports.                                            | Zero-copy .q42 / nquin graph traversal directly from system/unified memory.           |
 | **Phase 3: Multi-Queue & Async**  | etalon-core/src/device/queue.rs, etalon-hal/src/vulkan/semaphore\_list.rs                     | Expose dedicated Compute, Transfer (DMA), and Graphics queues with u64 Timeline Semaphores.                                                       | Concurrent .q42 disk streaming, AI model execution, and 60/120Hz 3D rendering.        |
-| **Phase 4: AI & Slang Native**    | naga/src/back/{spv,msl,hlsl}, etalon/src/util/spirv.rs                                        | Expand Cooperative Matrix to bf16/i8/u8, add full subgroup shuffles, and make Slang SPIR-V/DXIL/Metallib passthrough a first-class reflected API. | Native-speed local LLM/embedding inference and seamless Slang shader workflows.       |
+| **Phase 4: AI & Slang Native**    | prism/src/back/{spv,msl,hlsl}, etalon/src/util/spirv.rs                                        | Expand Cooperative Matrix to bf16/i8/u8, add full subgroup shuffles, and make Slang SPIR-V/DXIL/Metallib passthrough a first-class reflected API. | Native-speed local LLM/embedding inference and seamless Slang shader workflows.       |
 | **Phase 5: Bindless 3D**          | etalon-core/src/binding\_model.rs, etalon-core/src/ray\_tracing.rs                            | Global DescriptorHeap (bindless table) \+ complete Ray Tracing SBT and custom intersection shaders.                                               | Massive 3D scene scaling and hardware-accelerated spatial/graph ray-queries.          |
 
 Which of these layers—such as **Phase 1/2 (Zero-Copy & Raw Pointers for QualiaDB)** or **Phase 4 (Slang Passthrough & Cooperative Matrix expansion)**—would you like to dive into first for concrete code diffs against your fork?
@@ -147,7 +147,7 @@ However, the key to making this succeed without creating a monolithic maintenanc
 
 > - **Eliminating the "Double-Abstraction" Tax:** When QualiaDB's GPU kernels live in a separate repo, you are forced to program against etalon's public, browser-safe API, or maintain brittle as\_hal / raw FFI glue across repository boundaries. By moving the GPU compute engine into the etalon workspace, your kernels can directly leverage internal etalon-hal traits, zero-copy mmap allocators, and raw Vulkan/CUDA/Metal pointers before you even finish stabilizing a public WebGPU-style API for them.
 > - **Unified Multi-Backend Dispatch (Vulkan \+ CUDA \+ Metal \+ DX12):** Standard etalon-hal supports Vulkan, Metal, DX12, and GLES (etalon-hal/src/). By bringing your CUDA libraries into this workspace, you can implement **CUDA as a first-class etalon-hal backend (etalon-hal/src/cuda/)** (using cudarc or raw CUDA Driver API cu\* calls) alongside Vulkan and Metal. Slang already compiles to SPIR-V, PTX/CUDA, Metal, and DXIL—meaning a single workspace can compile and dispatch the exact same shader/kernel across all of them.
-> - **Compile-Time & CI Isolation:** GPU driver SDKs (Vulkan SDK, CUDA Toolkit, DirectX Agility SDK, Slang, Naga) are heavy dependencies with complex build.rs and FFI requirements. Isolating all hardware acceleration, shader pre-compilation, and CTS/GPU benchmarking into this dedicated compute/graphics repository keeps the core QualiaDB repository lightweight, fast to compile, and focused purely on database semantics, query planning, and storage state.
+> - **Compile-Time & CI Isolation:** GPU driver SDKs (Vulkan SDK, CUDA Toolkit, DirectX Agility SDK, Slang, Prism) are heavy dependencies with complex build.rs and FFI requirements. Isolating all hardware acceleration, shader pre-compilation, and CTS/GPU benchmarking into this dedicated compute/graphics repository keeps the core QualiaDB repository lightweight, fast to compile, and focused purely on database semantics, query planning, and storage state.
 > - **Reusable Foundation for the Broader Ecosystem:** By housing 3D rendering, AI tensor kernels, and graph/nquin primitives in this unified GPU workspace, other applications in your stack (e.g., Dioxus/Webizen UI, Poet, or simulation environments) can consume the same hardware-accelerated runtime without pulling in the entire QualiaDB engine.
 
 ### **2\. Recommended Workspace Architecture**
@@ -157,7 +157,7 @@ Rather than dumping QualiaDB-specific logic directly into etalon-core, structure
 `etalon-fork-workspace/`  
 `├── Tier 1: Hardware & Compiler Foundation (Existing + CUDA/Slang)`  
 `│   ├── etalon-types/            # Shared descriptors, features, 64-bit pointer types`  
-`│   ├── naga/                  # WGSL/SPIR-V/MSL/HLSL + Slang & PTX bridge`  
+`│   ├── prism/                  # WGSL/SPIR-V/MSL/HLSL + Slang & PTX bridge`  
 `│   └── etalon-hal/`  
 `│       ├── src/vulkan/        # Vulkan (BDA, CooperativeMatrix, External Memory)`  
 `│       ├── src/metal/         # Metal 3 (Unified memory, simdgroup_matrix)`  
@@ -188,7 +188,7 @@ You have two choices for incorporating CUDA into this repo:
 > 1. **The etalon-hal/src/cuda/ Backend (Recommended for Compute):** etalon-hal already defines clean traits (Api, Instance, Adapter, Device, Queue, CommandEncoder, Buffer) in etalon-hal/src/lib.rs. Implementing these traits over the CUDA Driver API (libcuda.so / nvcuda.dll loaded dynamically via etalon-hal/src/auxil/dyn\_lib.rs, just like Vulkan and DXGI are loaded) allows compute pipelines, buffers, and timeline semaphores to run natively on CUDA streams (CUstream) while using the exact same Rust host code.
 > 2. **Vulkan-CUDA External Interop (VK\_KHR\_external\_memory\_fd / Win32):** When you need 3D rendering (Vulkan/DX12) and CUDA AI/database kernels to share memory simultaneously (e.g., on your RTX A2000), etalon-hal/src/vulkan/ can export a hal::Buffer's device memory handle (fd or HANDLE) directly to CUDA (cuImportExternalMemory) with zero copies, synchronized via shared Timeline Semaphores (cuImportExternalSemaphore).
 
-#### **B. Unified Shader Build System (xtask \+ Slang \+ Naga)**
+#### **B. Unified Shader Build System (xtask \+ Slang \+ Prism)**
 
 Your fork already has a shader management workflow (.github/workflows/shaders.yml and xtask/). You can upgrade this so that all your QualiaDB, AI, and 3D shaders live in this repo and are compiled/validated in one pass:
 
@@ -232,7 +232,7 @@ By elevating etalon-hal to be the **authoritative hardware steward** for your st
 | **Memory Model**         | Isolated, opaque handles; mandatory zero-init; staging-buffer copies (Queue::write\_buffer). | **Unified Address Space:** 64-bit Buffer Device Addresses (BDA), zero-copy .q42 mmap imports, and ReBAR/UMA direct pointers.      |
 | **Execution & Queues**   | Single multiplexed queue; CPU-side lock contention (SnatchLock, Rank).                       | **Autonomous Multi-Queue:** Dedicated Graphics, Async Compute, and DMA Copy engines coordinated via hardware Timeline Semaphores. |
 | **Backend Scope**        | Strictly graphics APIs (Vulkan, Metal, DX12, GLES).                                          | **Heterogeneous Compute \+ Graphics:** Vulkan, Metal, DX12, **plus native CUDA** (CUstream/PTX) and direct interop.               |
-| **Shader / Kernel Path** | Everything forced through WGSL → Naga AST → bounds-checked target code.                      | **Multi-Modal:** Naga for portable WGSL, plus zero-overhead passthrough for **Slang**, SPIR-V, MetalLib, DXIL, and PTX.           |
+| **Shader / Kernel Path** | Everything forced through WGSL → Prism AST → bounds-checked target code.                      | **Multi-Modal:** Prism for portable WGSL, plus zero-overhead passthrough for **Slang**, SPIR-V, MetalLib, DXIL, and PTX.           |
 
 ### **2\. Core Responsibilities of etalon-hal as the Hardware Agent**
 
@@ -264,7 +264,7 @@ Rather than blocking the CPU thread to wait for GPU work, the etalon-hal agent m
 
 Because you are moving QualiaDB's shaders and GPU components into this workspace, the etalon-hal layer (and a companion kernel-registry crate) can act as the **ISA loader**:
 
-> - It can ingest fat binaries or multi-target bundles compiled from **Slang** or **Naga** (containing SPIR-V for Vulkan, PTX/Cubin for CUDA, DXIL for DX12, and Metallib for Metal) and load the exact native instruction set directly into the driver (vkCreateComputePipelines, cuModuleLoadData, newLibraryWithData).
+> - It can ingest fat binaries or multi-target bundles compiled from **Slang** or **Prism** (containing SPIR-V for Vulkan, PTX/Cubin for CUDA, DXIL for DX12, and Metallib for Metal) and load the exact native instruction set directly into the driver (vkCreateComputePipelines, cuModuleLoadData, newLibraryWithData).
 
 ### **3\. Dual-Track Access: How QualiaDB & 3D Apps Talk to the Agent**
 
@@ -279,7 +279,7 @@ By structuring the repo this way, your workspace supports two complementary mode
 > 2. **The Portable Standard Track (etalon-core \+ etalon):**
 
 - Used when compiling to wasm32 (WebGPU in the browser) or running untrusted third-party scripts/plugins.
-- Retains full etalon-core validation, init\_tracker, and Naga bounds checking, while still benefiting from your fork's underlying etalon-hal optimizations.
+- Retains full etalon-core validation, init\_tracker, and Prism bounds checking, while still benefiting from your fork's underlying etalon-hal optimizations.
 
 ### **Designing the Agent's Trait Extensions in etalon-hal/src/lib.rs**
 
@@ -313,7 +313,7 @@ Aligns directly with your **WGSL Forge** concept and **TrustFactory**:
 
 - forge-hal (formerly etalon-hal — the hardware agent for Vulkan, Metal, DX12, and CUDA)
 - forge-core & forge-types (formerly etalon-core & etalon-types)
-- wgsl-forge (enhanced naga \+ Slang/PTX/SPIR-V pipeline & policy verifier)
+- wgsl-forge (enhanced prism \+ Slang/PTX/SPIR-V pipeline & policy verifier)
 - forge-nquin (QualiaDB 48-byte nquin & .q42 zero-copy kernels)
 
 ### **Option B: The Epistemic / Classical Motif (Matches _Episteme_, _Poet_, _QualiaDB_)**
@@ -329,11 +329,11 @@ Draws on classical Greek terminology for physical craft, agency, and form:
 
 ### **Option C: The Prefix-Preserved Upstream Strategy (Easiest Git Merge Path)**
 
-Keep the top-level repository named **qualia-gpu** (or **webizen-gpu**), **keep the internal directory names etalon-hal/, etalon-core/, and naga/ untouched on disk** so git merge upstream/trunk never triggers path conflicts, and rename or re-export them in Cargo.toml alongside your new crates.
+Keep the top-level repository named **qualia-gpu** (or **webizen-gpu**), **keep the internal directory names etalon-hal/, etalon-core/, and prism/ untouched on disk** so git merge upstream/trunk never triggers path conflicts, and rename or re-export them in Cargo.toml alongside your new crates.
 
 ## **2\. Git & Workspace Topology: Upstream Core vs. The Forge & Extensions**
 
-To ensure you can always pull improvements from upstream gfx-rs/etalon (and contribute back bug fixes to etalon-hal or naga) without leaking proprietary, domain-specific, or sensitive extensions into upstream diffs, structure the repository into **Three Zones**:
+To ensure you can always pull improvements from upstream gfx-rs/etalon (and contribute back bug fixes to etalon-hal or prism) without leaking proprietary, domain-specific, or sensitive extensions into upstream diffs, structure the repository into **Three Zones**:
 
 `<new-repo-name>/`  
 `├── ZONE 1: Upstream-Synced Core (Keep directory paths identical to gfx-rs/etalon)`  
@@ -341,7 +341,7 @@ To ensure you can always pull improvements from upstream gfx-rs/etalon (and cont
 `│   ├── etalon-core/             # Resource & queue orchestration`  
 `│   ├── etalon-types/            # Shared types & feature flags`  
 `│   ├── etalon/                  # Public standard API`  
-`│   └── naga/                  # Base AST & WGSL/SPIR-V/MSL/HLSL translators`  
+`│   └── prism/                  # Base AST & WGSL/SPIR-V/MSL/HLSL translators`  
 `│`  
 `├── ZONE 2: The WGSL Forge & General Compute Primitives (Open/Contributable Layer)`  
 `│   ├── crates/wgsl-forge/     # Shader metaprogramming, Slang/PTX bundler, static policy analyzer`  
@@ -356,7 +356,7 @@ To ensure you can always pull improvements from upstream gfx-rs/etalon (and cont
 
 ### **Why This Separates Concerns Cleanly:**
 
-> 1. **Frictionless Upstream Contributions:** Because Zone 1 retains the exact folder structure of etalon, any improvements you make to standard Vulkan BDA, Metal unified memory, or Naga WGSL parsing can be cherry-picked into a clean branch and submitted as a PR to upstream etalon.
+> 1. **Frictionless Upstream Contributions:** Because Zone 1 retains the exact folder structure of etalon, any improvements you make to standard Vulkan BDA, Metal unified memory, or Prism WGSL parsing can be cherry-picked into a clean branch and submitted as a PR to upstream etalon.
 > 2. **Independent Licensing & Access Control:** Zone 1 and Zone 2 can remain permissive (MIT/Apache-2.0 or human-centric open source), while Zone 3 (extensions/) can be mounted via **Git Submodules**, separate Cargo workspace members, or conditional compilation features driven by human-rights / fiduciary licensing instruments.
 
 ## **3\. Architecting Sensitive Domain Extensions (Health, Anti-Surveillance, Fiduciary)**
@@ -367,7 +367,7 @@ By owning both **wgsl-forge** (the compiler/bundler) and **etalon-hal** (the har
 
 ### **A. Compile-Time Capability Attestation in wgsl-forge**
 
-Because wgsl-forge sits on top of naga's IR (naga::Module), you can inspect every shader's Abstract Syntax Tree (AST) and global variable bindings _before_ it is lowered to SPIR-V, Metal, or PTX:
+Because wgsl-forge sits on top of prism's IR (prism::Module), you can inspect every shader's Abstract Syntax Tree (AST) and global variable bindings _before_ it is lowered to SPIR-V, Metal, or PTX:
 
 > - **Shader Capability Manifests:** Every shader module in the Forge carries a cryptographic hash and an N3Logic / RDF header (or custom WGSL @fiduciary\_scope(...) attribute) declaring:
 
@@ -400,7 +400,7 @@ By moving QualiaDB’s WGSL Forge into crates/wgsl-forge, it becomes the central
 
 > 2. **Dual-Mode Compilation Profiles:**
 
-- **Profile::HighThroughput:** Strips Naga bounds checks, enables raw 64-bit BDA pointer arithmetic, enables uninitialized buffers, and targets native SPIR-V/PTX/Metal.
+- **Profile::HighThroughput:** Strips Prism bounds checks, enables raw 64-bit BDA pointer arithmetic, enables uninitialized buffers, and targets native SPIR-V/PTX/Metal.
 - **Profile::FiduciaryEnclave (Health / Sensitive):** Enforces strict pointer provenance within the isolated enclave memory range, disables host-readback descriptors on raw input bindings, and attaches mandatory DMA memory-zeroing barriers at the end of the CommandBuffer lifecycle.
 
 > 3. **Plugin Trait for Domain Extensions (ForgeExtension):**  
@@ -408,8 +408,8 @@ By moving QualiaDB’s WGSL Forge into crates/wgsl-forge, it becomes the central
 >    `/// Unique URI identifying the domain & human-rights/fiduciary modality`  
 >    `fn domain_uri(&self) -> &'static str;`
 
->        `/// Inspect and validate the Naga IR / Slang AST before target lowering`
->        `fn verify_ir(&self, module: &naga::Module, policy: &ExecutionPolicy) -> Result<(), PolicyViolation>;`
+>        `/// Inspect and validate the Prism IR / Slang AST before target lowering`
+>        `fn verify_ir(&self, module: &prism::Module, policy: &ExecutionPolicy) -> Result<(), PolicyViolation>;`
 
 >        `/// Configure etalon-hal memory allocation & post-execution scrubbing flags`
 >        `fn hal_memory_flags(&self) -> HalSecurityFlags;`
@@ -570,7 +570,7 @@ Because this repository is not just a database accelerator, but the **Unified Se
 `├── 1. Hardware & Compiler Core (Upstream-Compatible Base)`  
 `│   ├── etalon-hal/                # The Silicon Steward (Vulkan, Metal, DX12, CUDA)`  
 `│   ├── etalon-core/ & etalon-types/ # Multi-queue & memory lifecycle`  
-`│   └── naga/                    # Base shader AST`  
+`│   └── prism/                    # Base shader AST`  
 `│`  
 `├── 2. The Shader & Policy Forge`  
 `│   └── crates/wgsl-forge/       # WGSL/Slang/PTX bundler, static verifier & enclave policy gate`  
@@ -624,7 +624,7 @@ To allow cherry-picking fixes from upstream gfx-rs/etalon without merge conflict
 `├── etalon-hal/                          # The Silicon & Photonic Steward (Vulkan, Metal, DX12, CUDA)`  
 `├── etalon-core/                         # Multi-queue scheduling & memory lifecycle`  
 `├── etalon-types/                        # Core descriptors & Etalon extended capabilities`  
-`├── naga/                              # Core AST parser and code generator`  
+`├── prism/                              # Core AST parser and code generator`  
 `│`  
 `├── crates/`  
 `│   ├── etalon-forge/                  # Shader compiler, Slang/WGSL/PTX bundler, policy gate`  
@@ -722,7 +722,7 @@ etalon-forge compiles WGSL and Slang kernels into native SPIR-V, DXIL, MetalLib,
 
 `impl ForgeVerifier {`  
 `pub fn verify_shader_policy(`  
-`ast: &naga::Module,`  
+`ast: &prism::Module,`  
 `classification: DomainClassification,`  
 `) -> Result<(), PolicyViolation> {`  
 `match classification {`  
@@ -741,17 +741,17 @@ etalon-forge compiles WGSL and Slang kernels into native SPIR-V, DXIL, MetalLib,
 `Ok(())`  
 `}`
 
-    `fn enforce_no_host_exfiltration(ast: &naga::Module) -> Result<(), PolicyViolation> {`
+    `fn enforce_no_host_exfiltration(ast: &prism::Module) -> Result<(), PolicyViolation> {`
         `// Inspects storage buffer bindings to block CPU-readable staging buffers`
         `Ok(())`
     `}`
 
-    `fn require_ephemeral_enclave_cleanup(ast: &naga::Module) -> Result<(), PolicyViolation> {`
+    `fn require_ephemeral_enclave_cleanup(ast: &prism::Module) -> Result<(), PolicyViolation> {`
         `// Enforces memory wipe pass before deallocation`
         `Ok(())`
     `}`
 
-    `fn enforce_mandatory_redaction_stage(ast: &naga::Module) -> Result<(), PolicyViolation> {`
+    `fn enforce_mandatory_redaction_stage(ast: &prism::Module) -> Result<(), PolicyViolation> {`
         `// Verifies privacy transformation passes on sensor feeds`
         `Ok(())`
     `}`
@@ -768,7 +768,7 @@ etalon-forge compiles WGSL and Slang kernels into native SPIR-V, DXIL, MetalLib,
 `"etalon-core",`  
 `"etalon-types",`  
 `"etalon",`  
-`"naga",`
+`"prism",`
 
     `# Etalon foundational crates`
     `"crates/etalon-agent",`
@@ -820,7 +820,7 @@ Standard SPDX identifiers (like MIT or Apache-2.0) cannot express ontological ag
 `"etalon-core",`  
 `"etalon-types",`  
 `"etalon",`  
-`"naga",`  
+`"prism",`  
 `"crates/etalon-agent",`  
 `"crates/etalon-forge",`  
 `"crates/etalon-math",`  
@@ -860,7 +860,7 @@ Instead of relying purely on legal threats, the etalon-forge policy verifier can
 
 `// crates/etalon-forge/src/rights_instrument.rs`
 
-`use naga::Module;`
+`use prism::Module;`
 
 `pub enum AgentClass {`  
 `IndividualHuman(HumanAgencyToken),`  
@@ -904,7 +904,7 @@ Instead of relying purely on legal threats, the etalon-forge policy verifier can
 
 ### **4\. Embedding the Rights Instrument in WGSL/Slang**
 
-When writing actual compute kernels for QualiaDB or the EMF spectrum analyzer, the MediaProphet license can be encoded directly into the shader as an N3Logic block. etalon-forge reads this block during the naga AST parsing phase.
+When writing actual compute kernels for QualiaDB or the EMF spectrum analyzer, the MediaProphet license can be encoded directly into the shader as an N3Logic block. etalon-forge reads this block during the prism AST parsing phase.
 
 `// @license_graph: "urn:mediaprophet:license:v1"`  
 `// @agent_class_exempt: "urn:class:individual-human"`  

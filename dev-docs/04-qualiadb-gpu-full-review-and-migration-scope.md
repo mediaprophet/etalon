@@ -32,7 +32,7 @@ The table below catalogs every GPU-related subsystem identified across QualiaDB'
 
 | Subsystem                                            | Location in `qualiaDB`                                                     | Lines of Code / Modules            | Core Capabilities & Technologies                                                                                                                                                                                                                                                                                                                                           |
 | :--------------------------------------------------- | :------------------------------------------------------------------------- | :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1. WGSL Forge & Multi-Backend JIT**                | `crates/qualia-core-db/src/wgsl_forge/`                                    | 13 files + 8 subdirs (~28,000 LOC) | • Multi-backend emitters: CUDA-C, PTX, HLSL (DXC), MSL, SPIR-V, WGSL.<br>• Cooperative matrix / WMMA tensor-core tiled GEMM.<br>• Naga validation, CPU oracle verification, GPU hardware profiling.<br>• Adapter-keyed persistent shader cache.                                                                                                                            |
+| **1. WGSL Forge & Multi-Backend JIT**                | `crates/qualia-core-db/src/wgsl_forge/`                                    | 13 files + 8 subdirs (~28,000 LOC) | • Multi-backend emitters: CUDA-C, PTX, HLSL (DXC), MSL, SPIR-V, WGSL.<br>• Cooperative matrix / WMMA tensor-core tiled GEMM.<br>• Prism validation, CPU oracle verification, GPU hardware profiling.<br>• Adapter-keyed persistent shader cache.                                                                                                                            |
 | **2. CUDA Native Execution Lane**                    | `crates/qualia-core-db/src/inference/cuda_lane/`                           | 5 files + 4 subdirs (~8,500 LOC)   | • Direct CUDA driver API via NVRTC & PTX streams.<br>• `mega_pass.rs`: all-28-layer fused transformer decode without CPU D2H stalls.<br>• Slab allocation, PagedAttention, and Q8_0/Q4_K weight caching.                                                                                                                                                                   |
 | **3. Vulkan & Hardware Adapter Routing**             | `crates/qualia-core-db/src/gpu_context.rs` & `wgsl_forge/execute/wgpu.rs`  | ~6,500 LOC                         | • `create_instance_for_coopmat()`: un-gates `VK_KHR_cooperative_matrix` on NVIDIA on Windows by routing around DX12 limitations.<br>• Multi-circuit device registry for heterogeneous iGPU/dGPU roles.<br>• VRAM reservation ledger (`OperationalMode::Full`, `Eco`, `Reserve`).                                                                                           |
 | **4. DirectML & Metal Acceleration Bridges**         | `crates/qualia-core-db/src/inference/directml_bridge.rs` & `metal_lane.rs` | ~4,200 LOC                         | • Windows DirectML COM pipeline for AMD, Intel, and Qualcomm Snapdragon NPUs.<br>• Apple Silicon Metal Performance Shaders (MPS) unified memory zero-copy lane.                                                                                                                                                                                                            |
@@ -55,7 +55,7 @@ During the development and testing of QualiaDB across real hardware (NVIDIA RTX 
    - _Etalon Action:_ Build this detection directly into `etalon::Queue` staging pools.
 2. **Browser Adapter Probe Black-Hole (Commit `014a5298`):**
    - _Issue:_ Chrome can leave `navigator.gpu.requestAdapter()` pending indefinitely if hardware acceleration is blocked or drivers are blacklisted.
-   - _Fix in QualiaDB:_ Implemented an explicit 3000ms timeout with automatic fallback to WebGL2/Naga ES 300.
+   - _Fix in QualiaDB:_ Implemented an explicit 3000ms timeout with automatic fallback to WebGL2/Prism ES 300.
    - _Etalon Action:_ Include watchdog timer and graceful fallback in `etalon::Instance::request_adapter`.
 3. **Pop Error Scope Null Pointer Panic (Etalon Commit `bcfb954fb`):**
    - _Issue:_ Newer `wasm-bindgen` (>= 0.2.123) treats JS `null` as present in `Option<GpuError>`, causing unwrap panics when popping empty error scopes.
@@ -102,8 +102,8 @@ etalon/ (Workspace Root, v0.0.1)
 ├── etalon-hal/                    # Hardware Abstraction Layer (Vulkan, DX12, Metal, WebGPU)
 ├── etalon-types/                  # Fixed Layout POD Structures & Enums
 ├── etalon-sync/                   # Lock-Free Sync Primitives & SPSC Rings
-├── etalon-naga-bridge/            # Shader Translation Pipeline
-├── naga/                          # Naga Shader IR & Translators
+├── etalon-prism-bridge/            # Shader Translation Pipeline
+├── prism/                          # Prism Shader IR & Translators
 │
 │   === NEW CRATES MIGRATED FROM QUALIADB ===
 │

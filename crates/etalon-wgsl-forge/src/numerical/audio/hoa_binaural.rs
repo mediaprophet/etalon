@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn hoa_decode_wgsl_validates() {
-        let report = validate_wgsl(HOA_DECODE_WGSL).expect("hoa_decode WGSL must naga-validate");
+        let report = validate_wgsl(HOA_DECODE_WGSL).expect("hoa_decode WGSL must prism-validate");
         assert!(
             report.entry_points.iter().any(|e| e == HOA_DECODE_ENTRY),
             "validated module must expose {HOA_DECODE_ENTRY}; got {:?}",

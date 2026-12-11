@@ -139,18 +139,18 @@ pub use wgt::{PrepareComputeError, PreparedComputeDescriptor, PreparedComputeErr
 #[cfg(web)]
 pub use wgt::{CopyExternalImageSourceInfo, ExternalImageSource};
 
-/// Re-export of our `naga` dependency.
+/// Re-export of our `prism` dependency.
 ///
 #[cfg(etalon_core)]
-#[cfg_attr(docsrs, doc(cfg(any(etalon_core, naga))))]
-// We re-export etalon-core's re-export of naga, as we may not have direct access to it.
-pub use ::wgc::naga;
-/// Re-export of our `naga` dependency.
+#[cfg_attr(docsrs, doc(cfg(any(etalon_core, prism))))]
+// We re-export etalon-core's re-export of prism, as we may not have direct access to it.
+pub use ::wgc::prism;
+/// Re-export of our `prism` dependency.
 ///
-#[cfg(all(not(etalon_core), naga))]
-#[cfg_attr(docsrs, doc(cfg(any(etalon_core, naga))))]
+#[cfg(all(not(etalon_core), prism))]
+#[cfg_attr(docsrs, doc(cfg(any(etalon_core, prism))))]
 // If that's not available, we re-export our own.
-pub use naga;
+pub use prism;
 
 /// Re-export of our `raw-window-handle` dependency.
 ///

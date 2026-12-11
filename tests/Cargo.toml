@@ -54,7 +54,7 @@ etalon-core = { workspace = true, default-features = true, features = ["trace"] 
 etalon-hal = { workspace = true, default-features = true, features = ["validation_canary"] }
 etalon-sync.workspace = true
 etalon-types.workspace = true
-naga = { workspace = true, features = [
+prism = { workspace = true, features = [
     "spv-out",
     "wgsl-out",
     "hlsl-out",

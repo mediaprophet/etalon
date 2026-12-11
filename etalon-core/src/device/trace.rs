@@ -42,7 +42,7 @@ pub enum DataKind {
     Bin,
     Wgsl,
 
-    /// IR of Naga module, serialized in RON format
+    /// IR of Prism module, serialized in RON format
     Ron,
     Spv,
     Dxil,

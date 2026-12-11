@@ -660,11 +660,11 @@ mod tests {
     }
 
     #[test]
-    fn vbd_wgsl_shader_validates_with_naga() {
-        let module = naga::front::wgsl::parse_str(VBD_SOFT_TISSUE_WGSL).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+    fn vbd_wgsl_shader_validates_with_prism() {
+        let module = prism::front::wgsl::parse_str(VBD_SOFT_TISSUE_WGSL).unwrap();
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         )
         .validate(&module)
         .unwrap();

@@ -9,7 +9,7 @@ use crate::cache::{
 use crate::certify::{ComparisonReport, ValidationReport};
 use crate::emit::GeneratedShader;
 use crate::ir::ForgeError;
-use crate::{CUDARC_API_VERSION, FORGE_SCHEMA_VERSION_NUM, NAGA_API_VERSION, WGPU_API_VERSION};
+use crate::{CUDARC_API_VERSION, FORGE_SCHEMA_VERSION_NUM, PRISM_API_VERSION, WGPU_API_VERSION};
 
 use super::contract::{ArithmeticModel, ProductionContract};
 use super::rewrites::RewriteTrace;
@@ -22,7 +22,7 @@ pub const EVIDENCE_SCHEMA_VERSION: u32 = 1;
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceStage {
     Generated,
-    NagaValidated,
+    PrismValidated,
     PipelineCreated,
     OracleVerified,
     Profiled,
@@ -33,7 +33,7 @@ impl EvidenceStage {
     pub fn validation_level(self) -> ValidationLevel {
         match self {
             Self::Generated => ValidationLevel::Generated,
-            Self::NagaValidated => ValidationLevel::NagaValidated,
+            Self::PrismValidated => ValidationLevel::PrismValidated,
             Self::PipelineCreated => ValidationLevel::PipelineCreated,
             Self::OracleVerified => ValidationLevel::OracleVerified,
             Self::Profiled => ValidationLevel::Profiled,
@@ -43,8 +43,8 @@ impl EvidenceStage {
 
     pub fn successor(self) -> Option<Self> {
         match self {
-            Self::Generated => Some(Self::NagaValidated),
-            Self::NagaValidated => Some(Self::PipelineCreated),
+            Self::Generated => Some(Self::PrismValidated),
+            Self::PrismValidated => Some(Self::PipelineCreated),
             Self::PipelineCreated => Some(Self::OracleVerified),
             Self::OracleVerified => Some(Self::Profiled),
             Self::Profiled => Some(Self::Certified),
@@ -290,16 +290,16 @@ impl StageReceipt {
         promoted.measurement = evidence.measurement;
         promoted.timing = evidence.timing.cloned();
         match next {
-            EvidenceStage::NagaValidated => {
+            EvidenceStage::PrismValidated => {
                 let report = evidence.validation.ok_or_else(|| {
                     ForgeError::Validation(
-                        "Naga promotion requires a validation report".to_string(),
+                        "Prism promotion requires a validation report".to_string(),
                     )
                 })?;
-                let manifest = CertificationManifest::naga_only(evidence.shader, report.clone());
-                if manifest.validation_level != ValidationLevel::NagaValidated {
+                let manifest = CertificationManifest::prism_only(evidence.shader, report.clone());
+                if manifest.validation_level != ValidationLevel::PrismValidated {
                     return Err(ForgeError::Validation(
-                        "refusing to promote stale or mismatched Naga evidence".to_string(),
+                        "refusing to promote stale or mismatched Prism evidence".to_string(),
                     ));
                 }
                 promoted.certification = Some(manifest);
@@ -355,7 +355,7 @@ impl StageReceipt {
                 let adapter = require_same_adapter(self, evidence.adapter)?;
                 if self.certification.is_none() || self.adapter.is_none() || self.timing.is_none() {
                     return Err(ForgeError::Validation(
-                        "certified evidence requires Naga, adapter, oracle, and timing parents"
+                        "certified evidence requires Prism, adapter, oracle, and timing parents"
                             .to_string(),
                     ));
                 }
@@ -422,7 +422,7 @@ impl StageReceipt {
                 rewrite.as_bytes(),
                 crate_version.as_bytes(),
                 WGPU_API_VERSION.as_bytes(),
-                NAGA_API_VERSION.as_bytes(),
+                PRISM_API_VERSION.as_bytes(),
                 CUDARC_API_VERSION.as_bytes(),
             ],
         ))
@@ -471,11 +471,11 @@ impl StageReceipt {
                     "replay rejected stale certification source hash".to_string(),
                 ));
             }
-            if self.stage >= EvidenceStage::NagaValidated
-                && manifest.validation_level < ValidationLevel::NagaValidated
+            if self.stage >= EvidenceStage::PrismValidated
+                && manifest.validation_level < ValidationLevel::PrismValidated
             {
                 return Err(ForgeError::Validation(
-                    "replay rejected certification that was never Naga-validated".to_string(),
+                    "replay rejected certification that was never Prism-validated".to_string(),
                 ));
             }
         }
@@ -645,7 +645,7 @@ fn reject_synthetic_as_gpu(
 fn stage_bytes(stage: EvidenceStage) -> &'static [u8] {
     match stage {
         EvidenceStage::Generated => b"generated",
-        EvidenceStage::NagaValidated => b"naga_validated",
+        EvidenceStage::PrismValidated => b"prism_validated",
         EvidenceStage::PipelineCreated => b"pipeline_created",
         EvidenceStage::OracleVerified => b"oracle_verified",
         EvidenceStage::Profiled => b"profiled",

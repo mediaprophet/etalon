@@ -773,11 +773,11 @@ mod tests {
     }
 
     #[test]
-    fn cosserat_wgsl_shader_validates_with_naga() {
-        let module = naga::front::wgsl::parse_str(COSSERAT_ROD_WGSL).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+    fn cosserat_wgsl_shader_validates_with_prism() {
+        let module = prism::front::wgsl::parse_str(COSSERAT_ROD_WGSL).unwrap();
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         )
         .validate(&module)
         .unwrap();
@@ -789,14 +789,14 @@ mod tests {
             if let Some(binding) = gv.binding {
                 match (binding.group, binding.binding) {
                     (0, 0) => {
-                        assert_eq!(gv.space, naga::AddressSpace::Uniform);
+                        assert_eq!(gv.space, prism::AddressSpace::Uniform);
                         saw_params = true;
                     }
                     (0, 1) => {
                         assert_eq!(
                             gv.space,
-                            naga::AddressSpace::Storage {
-                                access: naga::StorageAccess::LOAD
+                            prism::AddressSpace::Storage {
+                                access: prism::StorageAccess::LOAD
                             }
                         );
                         saw_src_ro = true;
@@ -804,8 +804,8 @@ mod tests {
                     (0, 2) => {
                         assert_eq!(
                             gv.space,
-                            naga::AddressSpace::Storage {
-                                access: naga::StorageAccess::LOAD | naga::StorageAccess::STORE
+                            prism::AddressSpace::Storage {
+                                access: prism::StorageAccess::LOAD | prism::StorageAccess::STORE
                             }
                         );
                         saw_dst_rw = true;

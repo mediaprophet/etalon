@@ -152,13 +152,13 @@ mod tests {
                 include_str!("shaders/graph_radix_scatter.wgsl"),
             ),
         ] {
-            let module = naga::front::wgsl::parse_str(src)
+            let module = prism::front::wgsl::parse_str(src)
                 .unwrap_or_else(|e| panic!("{name} failed WGSL parse: {e}"));
             assert_eq!(module.entry_points[0].workgroup_size, [64, 1, 1]);
             let storage_count = module
                 .global_variables
                 .iter()
-                .filter(|(_, var)| matches!(var.space, naga::AddressSpace::Storage { .. }))
+                .filter(|(_, var)| matches!(var.space, prism::AddressSpace::Storage { .. }))
                 .count();
             assert_eq!(
                 storage_count,
@@ -172,16 +172,16 @@ mod tests {
                 assert!(module
                     .types
                     .iter()
-                    .any(|(_, ty)| matches!(&ty.inner, naga::TypeInner::Array { stride: 12, .. })));
+                    .any(|(_, ty)| matches!(&ty.inner, prism::TypeInner::Array { stride: 12, .. })));
             }
 
-            let mut validator = naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::empty(),
+            let mut validator = prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::empty(),
             );
             validator
                 .validate(&module)
-                .unwrap_or_else(|e| panic!("{name} failed Naga validation: {e}"));
+                .unwrap_or_else(|e| panic!("{name} failed Prism validation: {e}"));
         }
     }
 }

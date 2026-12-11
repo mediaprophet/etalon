@@ -154,7 +154,7 @@ In [`c:\github\qualiaDB\crates\qualia-core-db\src\inference\metal_lane.rs:110-11
 
 1. Edit [`c:\github\qualiaDB\crates\qualia-core-db\src\inference\metal_lane.rs`](file:///c:/github/qualiaDB/crates/qualia-core-db/src/inference/metal_lane.rs#L108-L120):
    - Change `metal_mega_pass_available()` to return `false` until native `metal-rs` command-buffer execution is actually wired and passes parity tests.
-   - Note that Apple Silicon GPU execution via `Etalon`'s Metal backend (`wgpu` WGSL $\rightarrow$ `naga::back::msl` with `simdgroup_matrix`) **is** implemented and active via `ResidentFullToken`; only the standalone `metal-rs` bypass in `metal_lane.rs` is a stub.
+   - Note that Apple Silicon GPU execution via `Etalon`'s Metal backend (`wgpu` WGSL $\rightarrow$ `prism::back::msl` with `simdgroup_matrix`) **is** implemented and active via `ResidentFullToken`; only the standalone `metal-rs` bypass in `metal_lane.rs` is a stub.
 
 ```rust
 // Target: c:\github\qualiaDB\crates\qualia-core-db\src\inference\metal_lane.rs:110
@@ -232,7 +232,7 @@ fn cache_key(hlsl_source: &str, entry_point: &str, target_profile: &str, flags: 
 ```
 
 2. **Fix `dxc.rs:34-78`:**
-   - Primary path: Use `naga` in-memory compilation (`naga::front::wgsl` $\rightarrow$ `naga::back::spv` / `naga::back::hlsl`).
+   - Primary path: Use `prism` in-memory compilation (`prism::front::wgsl` $\rightarrow$ `prism::back::spv` / `prism::back::hlsl`).
    - If the external DXC fallback is invoked in cold tooling, allocate a thread-unique `tempfile::TempDir::with_prefix("etalon-dxc-")` that automatically cleans up on drop/panic (`Rule 0-B`).
 
 ---

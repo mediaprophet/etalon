@@ -58,7 +58,7 @@ use bytemuck::{Pod, Zeroable};
 use etalon_sync::{Mutex, RwLock};
 use hashbrown::HashSet;
 
-use naga::FastHashMap;
+use prism::FastHashMap;
 use wgt::InternalCounter;
 
 use semaphore_list::SemaphoreList;
@@ -460,7 +460,7 @@ struct PrivateCapabilities {
     ///
     /// This is sufficient to implement `etalon_hal`'s [required bounds-checking][ar] of
     /// shader accesses to buffer contents. If this feature is not available,
-    /// this backend must have Naga inject bounds checks in the generated
+    /// this backend must have Prism inject bounds checks in the generated
     /// SPIR-V.
     ///
     /// [`VK_EXT_robustness2`]: https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/VK_EXT_robustness2.html
@@ -669,7 +669,7 @@ pub struct Device {
     mem_allocator: MemoryAllocators,
     desc_allocator: Mutex<descriptor::DescriptorAllocator>,
     valid_ash_memory_types: u32,
-    naga_options: naga::back::spv::Options<'static>,
+    prism_options: prism::back::spv::Options<'static>,
     #[cfg(feature = "renderdoc")]
     render_doc: crate::auxil::renderdoc::RenderDoc,
     counters: Arc<wgt::HalCounters>,
@@ -1030,7 +1030,7 @@ pub struct Sampler {
 impl crate::DynSampler for Sampler {}
 
 /// Information about a binding within a specific BindGroupLayout / BindGroup.
-/// This will be used to construct a [`naga::back::spv::BindingInfo`], where
+/// This will be used to construct a [`prism::back::spv::BindingInfo`], where
 /// the descriptor set value will be taken from the index of the group.
 #[derive(Copy, Clone, Debug)]
 struct BindingInfo {
@@ -1056,7 +1056,7 @@ impl crate::DynBindGroupLayout for BindGroupLayout {}
 #[derive(Debug)]
 pub struct PipelineLayout {
     raw: vk::PipelineLayout,
-    binding_map: naga::back::spv::BindingMap,
+    binding_map: prism::back::spv::BindingMap,
 }
 
 impl crate::DynPipelineLayout for PipelineLayout {}
@@ -1294,7 +1294,7 @@ impl crate::DynCommandBuffer for CommandBuffer {}
 pub enum ShaderModule {
     Raw(vk::ShaderModule),
     Intermediate {
-        naga_shader: crate::NagaShader,
+        prism_shader: crate::PrismShader,
         runtime_checks: wgt::ShaderRuntimeChecks,
     },
 }

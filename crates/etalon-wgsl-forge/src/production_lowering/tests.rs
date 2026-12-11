@@ -67,8 +67,8 @@ fn happy_path_emits_geometry_wgsl_with_explicit_decls() {
     assert!(!admission.occupancy.assumed);
     assert_eq!(admission.occupancy.note, OCCUPANCY_NOTE);
     assert_eq!(admission.shared_memory.declared_bytes, 0);
-    match lowered.naga {
-        NagaStep::ParsedAndValidated {
+    match lowered.prism {
+        PrismStep::ParsedAndValidated {
             ref entry_points, ..
         } => {
             assert!(
@@ -78,10 +78,10 @@ fn happy_path_emits_geometry_wgsl_with_explicit_decls() {
                 "{entry_points:?}"
             );
         }
-        NagaStep::Unsupported => {
+        PrismStep::Unsupported => {
             assert!(
-                !cfg!(feature = "naga-validate"),
-                "naga-validate feature must record parse/validate, not unsupported"
+                !cfg!(feature = "prism-validate"),
+                "prism-validate feature must record parse/validate, not unsupported"
             );
         }
     }

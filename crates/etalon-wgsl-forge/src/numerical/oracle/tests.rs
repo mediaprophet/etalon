@@ -540,8 +540,8 @@ fn coopmat_loadstore_roundtrips_on_real_gpu() {
 
 // NOTE: there is intentionally no GPU test asserting the *WGSL* coopmat
 // `coopMultiplyAdd` (`evaluate_matmul_tc`) computes C = A * B. The emitter
-// produces the correct, naga-validated all-f32 8x8x8 kernel
-// (`cooperative_matrix_tile_validates`, above), but wgpu/naga 29.0.3's
+// produces the correct, prism-validated all-f32 8x8x8 kernel
+// (`cooperative_matrix_tile_validates`, above), but wgpu/prism 29.0.3's
 // experimental cooperative-matrix *execution* path returns all-zeros from the
 // multiply (the load/store round-trip works — see below), and no published
 // wgpu release fixes it (29.0.3 is the newest on crates.io; the fix is on

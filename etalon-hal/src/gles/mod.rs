@@ -75,7 +75,7 @@ we don't bother with that combination.
 
 ### GLES & GL 4.1
 
-- `@builtin(instance_index)` translates to `gl_InstanceID + naga_vs_first_instance`
+- `@builtin(instance_index)` translates to `gl_InstanceID + prism_vs_first_instance`
 - We bind instance buffers with offset emulation.
 - We _do not_ advertise support for `INDIRECT_FIRST_INSTANCE` and cpu-side pretend the `first_instance` is 0 on indirect calls.
 
@@ -118,7 +118,7 @@ use etalon_sync::{
 
 use arrayvec::ArrayVec;
 use glow::HasContext;
-use naga::FastHashMap;
+use prism::FastHashMap;
 
 use crate::{CopyExtent, TextureDescriptor};
 
@@ -307,7 +307,7 @@ struct AdapterShared {
     limits: wgt::Limits,
     workarounds: Workarounds,
     options: wgt::GlBackendOptions,
-    shading_language_version: naga::back::glsl::Version,
+    shading_language_version: prism::back::glsl::Version,
     next_shader_id: AtomicU32,
     program_cache: Mutex<ProgramCache>,
     es: bool,
@@ -662,7 +662,7 @@ struct BindGroupLayoutInfo {
 #[derive(Debug)]
 pub struct PipelineLayout {
     group_infos: Box<[Option<BindGroupLayoutInfo>]>,
-    naga_options: naga::back::glsl::Options,
+    prism_options: prism::back::glsl::Options,
 }
 
 impl crate::DynPipelineLayout for PipelineLayout {}
@@ -671,7 +671,7 @@ impl PipelineLayout {
     /// # Panics
     /// If the pipeline layout does not contain a bind group layout used by
     /// the resource binding.
-    fn get_slot(&self, br: &naga::ResourceBinding) -> u8 {
+    fn get_slot(&self, br: &prism::ResourceBinding) -> u8 {
         let group_info = self.group_infos[br.group as usize].as_ref().unwrap();
         group_info.binding_to_slot[br.binding as usize]
     }
@@ -744,7 +744,7 @@ type ShaderId = u32;
 
 #[derive(Debug)]
 pub enum ShaderModuleSource {
-    Naga(crate::NagaShader),
+    Prism(crate::PrismShader),
     Passthrough { source: String },
 }
 
@@ -874,7 +874,7 @@ struct ColorTargetDesc {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ProgramStage {
-    naga_stage: naga::ShaderStage,
+    prism_stage: prism::ShaderStage,
     shader_id: ShaderId,
     entry_point: String,
     zero_initialize_workgroup_memory: bool,

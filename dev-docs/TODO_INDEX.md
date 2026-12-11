@@ -11,43 +11,43 @@
 | Subsystem / Component                 | Item Count | Architectural Focus & Technical Themes                                                    |
 | :------------------------------------ | :--------: | :---------------------------------------------------------------------------------------- |
 | **deno_webgpu**                       |    `24`    | implement when wgpu has architecture detection; no-op, needs wpgu to implement cha...     |
-| **naga (front/glsl)**                 |    `21`    | Encode precision hints in the IR; glsl supports using bias with depth samplers but...     |
+| **prism (front/glsl)**                 |    `21`    | Encode precision hints in the IR; glsl supports using bias with depth samplers but...     |
 | **etalon-hal (gles)**                 |    `21`    | make this even more lenient so that we can also accept; handle Intel Iris XE as di...     |
 | **etalon-hal (dx12)**                 |    `18`    | in order to expose this, we need to run a compute shader; Determine if IPresentati...     |
 | **etalon-hal (vulkan)**               |    `18`    | programmatically determine this, if possible. It's unclear whether we can; Use `vk...     |
-| **naga**                              |    `16`    | may also fuzz the flags and capabilities; Eliminate this re-export and migrate use...     |
-| **naga (front/spv)**                  |    `16`    | handle arrays and cubes; the SPIR-V frontend does not read `NonSemantic.DebugPrint...     |
+| **prism**                              |    `16`    | may also fuzz the flags and capabilities; Eliminate this re-export and migrate use...     |
+| **prism (front/spv)**                  |    `16`    | handle arrays and cubes; the SPIR-V frontend does not read `NonSemantic.DebugPrint...     |
 | **etalon-hal (metal)**                |    `14`    | separate the mutable comparisons from immutable ones; add another flag for `first_...     |
 | **etalon (Public API)**               |    `12`    | Remove this when an alternative Mutex implementation is available for `no_std`.; m...     |
 | **examples & benchmarks**             |    `11`    | The extra whitespace between the angle brackets is needed to workaround a parsing ...     |
-| **naga (back/spv)**                   |    `11`    | why not just rely on `Fadd` for matrices?; consider using integer dot product if V...     |
+| **prism (back/spv)**                   |    `11`    | why not just rely on `Fadd` for matrices?; consider using integer dot product if V...     |
 | **tests & CTS runner**                |    `11`    | ;                                                                                         |
 | **etalon-types**                      |    `11`    | convert `vendor` and `device` to `u32`; #[cfg(features=)]                                 |
-| **naga (back/hlsl)**                  |    `10`    | we could merge this with iteration in write_wrapped_expression_functions...; asint...     |
-| **naga (back/msl)**                   |    `9`     | figure out how to make this written as a function call; check for misuse.                 |
+| **prism (back/hlsl)**                  |    `10`    | we could merge this with iteration in write_wrapped_expression_functions...; asint...     |
+| **prism (back/msl)**                   |    `9`     | figure out how to make this written as a function call; check for misuse.                 |
 | **etalon-hal**                        |    `9`     | On WGL this should only be called after the context was; this should have a cfg           |
 | **etalon-core**                       |    `8`     | "std" is a default feature for; there should be a hal feature                             |
-| **naga (back/glsl)**                  |    `7`     | figure out how to map these to glsl things as glsl treats them as arrays;                 |
+| **prism (back/glsl)**                  |    `7`     | figure out how to map these to glsl things as glsl treats them as arrays;                 |
 | **etalon-core (command)**             |    `7`     | Currently COPY_DST for NV12 and P010 textures is unsupported.; Only doing one laye...     |
-| **naga (back/wgsl)**                  |    `6`     | Error used only during development; copy-paste from glsl-out                              |
+| **prism (back/wgsl)**                  |    `6`     | Error used only during development; copy-paste from glsl-out                              |
 | **etalon-core (device)**              |    `6`     | move out common parts of write_xxx.; Tracing                                              |
-| **naga (valid/mod.rs)**               |    `4`     | analyze the model at the same time as we validate it,; Consider removing this             |
-| **naga (front/wgsl)**                 |    `3`     | replace with try_map once stabilized; We shouldn't ignore the                             |
-| **naga (ir/mod.rs)**                  |    `3`     | should this be unaligned?; consider moving `multisampled: bool` out                       |
-| **naga (proc/constant_evaluator.rs)** |    `3`     | should a vector of i32 be constructible from abstract int?; just re-use the expression... |
-| **naga (valid/function.rs)**          |    `2`     | ; the format string itself is not validated, so a mismatch between the                    |
-| **naga (valid/handles.rs)**           |    `2`     | what errors should this be?; internal error ? We should never get here.                   |
+| **prism (valid/mod.rs)**               |    `4`     | analyze the model at the same time as we validate it,; Consider removing this             |
+| **prism (front/wgsl)**                 |    `3`     | replace with try_map once stabilized; We shouldn't ignore the                             |
+| **prism (ir/mod.rs)**                  |    `3`     | should this be unaligned?; consider moving `multisampled: bool` out                       |
+| **prism (proc/constant_evaluator.rs)** |    `3`     | should a vector of i32 be constructible from abstract int?; just re-use the expression... |
+| **prism (valid/function.rs)**          |    `2`     | ; the format string itself is not validated, so a mismatch between the                    |
+| **prism (valid/handles.rs)**           |    `2`     | what errors should this be?; internal error ? We should never get here.                   |
 | **other (player)**                    |    `2`     | setting for the backend bits; setting for the target frame, or controls                   |
 | **etalon-core (track)**               |    `2`     | consider getting rid of it.; randomized/fuzzy testing                                     |
 | **etalon-hal (auxil)**                |    `2`     | Remove this when compat mode is implemented, see; replace with libloading API once...     |
 | **other (clippy.toml)**               |    `1`     | Consider reducing this further                                                            |
-| **naga (back/mod.rs)**                |    `1`     | We need a better fix for named `Load` expressions                                         |
-| **naga (back/dot)**                   |    `1`     | link to the beginning                                                                     |
-| **naga (valid/analyzer.rs)**          |    `1`     | Yes, this isn't contextualized with source, because                                       |
-| **naga (valid/expression.rs)**        |    `1`     | only allow one of these                                                                   |
-| **naga (valid/interface.rs)**         |    `1`     | add span info to function arguments                                                       |
-| **naga (valid/type.rs)**              |    `1`     | this could be nicer. We want to allow some structures                                     |
-| **other (naga-cli)**                  |    `1`     | read the parameters from RON?                                                             |
+| **prism (back/mod.rs)**                |    `1`     | We need a better fix for named `Load` expressions                                         |
+| **prism (back/dot)**                   |    `1`     | link to the beginning                                                                     |
+| **prism (valid/analyzer.rs)**          |    `1`     | Yes, this isn't contextualized with source, because                                       |
+| **prism (valid/expression.rs)**        |    `1`     | only allow one of these                                                                   |
+| **prism (valid/interface.rs)**         |    `1`     | add span info to function arguments                                                       |
+| **prism (valid/type.rs)**              |    `1`     | this could be nicer. We want to allow some structures                                     |
+| **other (prism-cli)**                  |    `1`     | read the parameters from RON?                                                             |
 | **etalon-core (lock)**                |    `1`     | Resolve invalid                                                                           |
 | **etalon-sync**                       |    `1`     |                                                                                           |
 | **TOTAL**                             |   `299`    | **Complete codebase coverage**                                                            |
@@ -99,51 +99,51 @@ _Total linked upstream issues:_ `3`
 | `RESOLVED` | [`deno_webgpu/texture.rs:257`](deno_webgpu/texture.rs#L257)                   | [`deno_webgpu/texture.rs:257`](deno_webgpu/texture.rs#L257)                   | **[Wave 6 Complete]** weakref in texture for view _(@crowlKats)_                                                    |
 | `RESOLVED` | [`deno_webgpu/texture.rs:275`](deno_webgpu/texture.rs#L275)                   | [`deno_webgpu/texture.rs:275`](deno_webgpu/texture.rs#L275)                   | **[Wave 6 Complete]** no-op, needs wpgu to implement changing the label _(@crowlKats)_                              |
 
-### naga (front/glsl) (21 items)
+### prism (front/glsl) (21 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                            |
 | :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :----------------------------------------------------- |
-| `RESOLVED` | [`naga/src/front/glsl/ast.rs:343`](naga/src/front/glsl/ast.rs#L343) | [`naga/src/front/glsl/ast.rs:343`](naga/src/front/glsl/ast.rs#L343) | **[Wave 2 Complete]** Encode precision hints in the IR |
+| `RESOLVED` | [`prism/src/front/glsl/ast.rs:343`](prism/src/front/glsl/ast.rs#L343) | [`prism/src/front/glsl/ast.rs:343`](prism/src/front/glsl/ast.rs#L343) | **[Wave 2 Complete]** Encode precision hints in the IR |
 
-| `RESOLVED` | [`naga/src/front/glsl/builtins.rs:183`](naga/src/front/glsl/builtins.rs#L183) | [`naga/src/front/glsl/builtins.rs:183`](naga/src/front/glsl/builtins.rs#L183) | **[Wave 2 Complete]** glsl supports using bias with depth samplers but naga doesn't |
+| `RESOLVED` | [`prism/src/front/glsl/builtins.rs:183`](prism/src/front/glsl/builtins.rs#L183) | [`prism/src/front/glsl/builtins.rs:183`](prism/src/front/glsl/builtins.rs#L183) | **[Wave 2 Complete]** glsl supports using bias with depth samplers but prism doesn't |
 
-| `RESOLVED` | [`naga/src/front/glsl/builtins.rs:1395`](naga/src/front/glsl/builtins.rs#L1395) | [`naga/src/front/glsl/builtins.rs:1395`](naga/src/front/glsl/builtins.rs#L1395) | **[Wave 2 Complete]** https://github.com/gfx-rs/naga/issues/2526 |
+| `RESOLVED` | [`prism/src/front/glsl/builtins.rs:1395`](prism/src/front/glsl/builtins.rs#L1395) | [`prism/src/front/glsl/builtins.rs:1395`](prism/src/front/glsl/builtins.rs#L1395) | **[Wave 2 Complete]** https://github.com/gfx-rs/prism/issues/2526 |
 
-| `RESOLVED` | [`naga/src/front/glsl/builtins.rs:2082`](naga/src/front/glsl/builtins.rs#L2082) | [`naga/src/front/glsl/builtins.rs:2082`](naga/src/front/glsl/builtins.rs#L2082) | **[Wave 2 Complete]** |
+| `RESOLVED` | [`prism/src/front/glsl/builtins.rs:2082`](prism/src/front/glsl/builtins.rs#L2082) | [`prism/src/front/glsl/builtins.rs:2082`](prism/src/front/glsl/builtins.rs#L2082) | **[Wave 2 Complete]** |
 
-| `RESOLVED` | [`naga/src/front/glsl/context.rs:543`](naga/src/front/glsl/context.rs#L543) | [`naga/src/front/glsl/context.rs:543`](naga/src/front/glsl/context.rs#L543) | **[Wave 2 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
+| `RESOLVED` | [`prism/src/front/glsl/context.rs:543`](prism/src/front/glsl/context.rs#L543) | [`prism/src/front/glsl/context.rs:543`](prism/src/front/glsl/context.rs#L543) | **[Wave 2 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
 
-| `RESOLVED` | [`naga/src/front/glsl/functions.rs:222`](naga/src/front/glsl/functions.rs#L222) | [`naga/src/front/glsl/functions.rs:222`](naga/src/front/glsl/functions.rs#L222) | **[Wave 2 Complete]** casts |
+| `RESOLVED` | [`prism/src/front/glsl/functions.rs:222`](prism/src/front/glsl/functions.rs#L222) | [`prism/src/front/glsl/functions.rs:222`](prism/src/front/glsl/functions.rs#L222) | **[Wave 2 Complete]** casts |
 
-| `RESOLVED` | [`naga/src/front/glsl/functions.rs:1416`](naga/src/front/glsl/functions.rs#L1416) | [`naga/src/front/glsl/functions.rs:1416`](naga/src/front/glsl/functions.rs#L1416) | **[Wave 2 Complete]** Better error reporting |
+| `RESOLVED` | [`prism/src/front/glsl/functions.rs:1416`](prism/src/front/glsl/functions.rs#L1416) | [`prism/src/front/glsl/functions.rs:1416`](prism/src/front/glsl/functions.rs#L1416) | **[Wave 2 Complete]** Better error reporting |
 
-| `RESOLVED` | [`naga/src/front/glsl/lex.rs:38`](naga/src/front/glsl/lex.rs#L38) | [`naga/src/front/glsl/lex.rs:38`](naga/src/front/glsl/lex.rs#L38) | **[Wave 2 Complete]** handle error |
+| `RESOLVED` | [`prism/src/front/glsl/lex.rs:38`](prism/src/front/glsl/lex.rs#L38) | [`prism/src/front/glsl/lex.rs:38`](prism/src/front/glsl/lex.rs#L38) | **[Wave 2 Complete]** handle error |
 
-| `RESOLVED` | [`naga/src/front/glsl/offset.rs:73`](naga/src/front/glsl/offset.rs#L73) | [`naga/src/front/glsl/offset.rs:73`](naga/src/front/glsl/offset.rs#L73) | **[Wave 2 Complete]** Matrices array |
+| `RESOLVED` | [`prism/src/front/glsl/offset.rs:73`](prism/src/front/glsl/offset.rs#L73) | [`prism/src/front/glsl/offset.rs:73`](prism/src/front/glsl/offset.rs#L73) | **[Wave 2 Complete]** Matrices array |
 
-| `RESOLVED` | [`naga/src/front/glsl/offset.rs:111`](naga/src/front/glsl/offset.rs#L111) | [`naga/src/front/glsl/offset.rs:111`](naga/src/front/glsl/offset.rs#L111) | **[Wave 2 Complete]** Row major matrices |
+| `RESOLVED` | [`prism/src/front/glsl/offset.rs:111`](prism/src/front/glsl/offset.rs#L111) | [`prism/src/front/glsl/offset.rs:111`](prism/src/front/glsl/offset.rs#L111) | **[Wave 2 Complete]** Row major matrices |
 
-| `RESOLVED` | [`naga/src/front/glsl/parser.rs:315`](naga/src/front/glsl/parser.rs#L315) | [`naga/src/front/glsl/parser.rs:315`](naga/src/front/glsl/parser.rs#L315) | **[Wave 2 Complete]** Proper extension handling |
+| `RESOLVED` | [`prism/src/front/glsl/parser.rs:315`](prism/src/front/glsl/parser.rs#L315) | [`prism/src/front/glsl/parser.rs:315`](prism/src/front/glsl/parser.rs#L315) | **[Wave 2 Complete]** Proper extension handling |
 
-| `RESOLVED` | [`naga/src/front/glsl/parser.rs:402`](naga/src/front/glsl/parser.rs#L402) | [`naga/src/front/glsl/parser.rs:402`](naga/src/front/glsl/parser.rs#L402) | **[Wave 2 Complete]** handle some common pragmas? |
+| `RESOLVED` | [`prism/src/front/glsl/parser.rs:402`](prism/src/front/glsl/parser.rs#L402) | [`prism/src/front/glsl/parser.rs:402`](prism/src/front/glsl/parser.rs#L402) | **[Wave 2 Complete]** handle some common pragmas? |
 
-| `RESOLVED` | [`naga/src/front/glsl/types.rs:159`](naga/src/front/glsl/types.rs#L159) | [`naga/src/front/glsl/types.rs:159`](naga/src/front/glsl/types.rs#L159) | **[Wave 2 Complete]** Check that the texture format and the kind match |
+| `RESOLVED` | [`prism/src/front/glsl/types.rs:159`](prism/src/front/glsl/types.rs#L159) | [`prism/src/front/glsl/types.rs:159`](prism/src/front/glsl/types.rs#L159) | **[Wave 2 Complete]** Check that the texture format and the kind match |
 
-| `RESOLVED` | [`naga/src/front/glsl/types.rs:167`](naga/src/front/glsl/types.rs#L167) | [`naga/src/front/glsl/types.rs:167`](naga/src/front/glsl/types.rs#L167) | **[Wave 2 Complete]** glsl support multisampled storage images, naga doesn't |
+| `RESOLVED` | [`prism/src/front/glsl/types.rs:167`](prism/src/front/glsl/types.rs#L167) | [`prism/src/front/glsl/types.rs:167`](prism/src/front/glsl/types.rs#L167) | **[Wave 2 Complete]** glsl support multisampled storage images, prism doesn't |
 
-| `RESOLVED` | [`naga/src/front/glsl/variables.rs:430`](naga/src/front/glsl/variables.rs#L430) | [`naga/src/front/glsl/variables.rs:430`](naga/src/front/glsl/variables.rs#L430) | **[Wave 2 Complete]** glslang seems to use a counter for variables without |
+| `RESOLVED` | [`prism/src/front/glsl/variables.rs:430`](prism/src/front/glsl/variables.rs#L430) | [`prism/src/front/glsl/variables.rs:430`](prism/src/front/glsl/variables.rs#L430) | **[Wave 2 Complete]** glslang seems to use a counter for variables without |
 
-| `RESOLVED` | [`naga/src/front/glsl/variables.rs:575`](naga/src/front/glsl/variables.rs#L575) | [`naga/src/front/glsl/variables.rs:575`](naga/src/front/glsl/variables.rs#L575) | **[Wave 2 Complete]** glsl supports images without format qualifier |
+| `RESOLVED` | [`prism/src/front/glsl/variables.rs:575`](prism/src/front/glsl/variables.rs#L575) | [`prism/src/front/glsl/variables.rs:575`](prism/src/front/glsl/variables.rs#L575) | **[Wave 2 Complete]** glsl supports images without format qualifier |
 
-| `RESOLVED` | [`naga/src/front/glsl/parser/declarations.rs:444`](naga/src/front/glsl/parser/declarations.rs#L444) | [`naga/src/front/glsl/parser/declarations.rs:444`](naga/src/front/glsl/parser/declarations.rs#L444) | **[Wave 2 Complete]** declaration |
+| `RESOLVED` | [`prism/src/front/glsl/parser/declarations.rs:444`](prism/src/front/glsl/parser/declarations.rs#L444) | [`prism/src/front/glsl/parser/declarations.rs:444`](prism/src/front/glsl/parser/declarations.rs#L444) | **[Wave 2 Complete]** declaration |
 
-| `RESOLVED` | [`naga/src/front/glsl/parser/declarations.rs:624`](naga/src/front/glsl/parser/declarations.rs#L624) | [`naga/src/front/glsl/parser/declarations.rs:624`](naga/src/front/glsl/parser/declarations.rs#L624) | **[Wave 2 Complete]** Accept layout arguments |
+| `RESOLVED` | [`prism/src/front/glsl/parser/declarations.rs:624`](prism/src/front/glsl/parser/declarations.rs#L624) | [`prism/src/front/glsl/parser/declarations.rs:624`](prism/src/front/glsl/parser/declarations.rs#L624) | **[Wave 2 Complete]** Accept layout arguments |
 
-| `RESOLVED` | [`naga/src/front/glsl/parser/declarations.rs:636`](naga/src/front/glsl/parser/declarations.rs#L636) | [`naga/src/front/glsl/parser/declarations.rs:636`](naga/src/front/glsl/parser/declarations.rs#L636) | **[Wave 2 Complete]** type_qualifier |
+| `RESOLVED` | [`prism/src/front/glsl/parser/declarations.rs:636`](prism/src/front/glsl/parser/declarations.rs#L636) | [`prism/src/front/glsl/parser/declarations.rs:636`](prism/src/front/glsl/parser/declarations.rs#L636) | **[Wave 2 Complete]** type_qualifier |
 
-| `RESOLVED` | [`naga/src/front/glsl/parser/functions.rs:99`](naga/src/front/glsl/parser/functions.rs#L99) | [`naga/src/front/glsl/parser/functions.rs:99`](naga/src/front/glsl/parser/functions.rs#L99) | **[Wave 2 Complete]** Implicit conversions |
+| `RESOLVED` | [`prism/src/front/glsl/parser/functions.rs:99`](prism/src/front/glsl/parser/functions.rs#L99) | [`prism/src/front/glsl/parser/functions.rs:99`](prism/src/front/glsl/parser/functions.rs#L99) | **[Wave 2 Complete]** Implicit conversions |
 
-| `RESOLVED` | [`naga/src/front/glsl/parser/types.rs:448`](naga/src/front/glsl/parser/types.rs#L448) | [`naga/src/front/glsl/parser/types.rs:448`](naga/src/front/glsl/parser/types.rs#L448) | **[Wave 2 Complete]** These next ones seem incorrect to me |
+| `RESOLVED` | [`prism/src/front/glsl/parser/types.rs:448`](prism/src/front/glsl/parser/types.rs#L448) | [`prism/src/front/glsl/parser/types.rs:448`](prism/src/front/glsl/parser/types.rs#L448) | **[Wave 2 Complete]** These next ones seem incorrect to me |
 
 ### etalon-hal (gles) (21 items)
 
@@ -217,63 +217,63 @@ _Total linked upstream issues:_ `3`
 | `RESOLVED` | [`wgpu-hal/src/vulkan/swapchain/native.rs:228`](wgpu-hal/src/vulkan/swapchain/native.rs#L228) | [`etalon-hal/src/vulkan/swapchain/native.rs:228`](etalon-hal/src/vulkan/swapchain/native.rs#L228) | **[Wave 5 Complete]** [https://github.com/gfx-rs/wgpu/issues/2869](https://github.com/gfx-rs/wgpu/issues/2869)                                             |
 | `RESOLVED` | [`wgpu-hal/src/vulkan/swapchain/native.rs:600`](wgpu-hal/src/vulkan/swapchain/native.rs#L600) | [`etalon-hal/src/vulkan/swapchain/native.rs:600`](etalon-hal/src/vulkan/swapchain/native.rs#L600) | **[Wave 5 Complete]** Current implementation no-ops                                                                                                        |
 
-### naga (16 items)
+### prism (16 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                                                                  |
 | :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/fuzz/fuzz_targets/ir.rs:10`](naga/fuzz/fuzz_targets/ir.rs#L10) | [`naga/fuzz/fuzz_targets/ir.rs:10`](naga/fuzz/fuzz_targets/ir.rs#L10) | **[Wave 6 Complete]** may also fuzz the flags and capabilities                                               |
-| `RESOLVED` | [`naga/src/lib.rs:134`](naga/src/lib.rs#L134)                         | [`naga/src/lib.rs:134`](naga/src/lib.rs#L134)                         | **[Wave 2 Complete]** Eliminate this re-export and migrate uses of `crate::Foo` to `use crate::ir; ir::Foo`. |
+| `RESOLVED` | [`prism/fuzz/fuzz_targets/ir.rs:10`](prism/fuzz/fuzz_targets/ir.rs#L10) | [`prism/fuzz/fuzz_targets/ir.rs:10`](prism/fuzz/fuzz_targets/ir.rs#L10) | **[Wave 6 Complete]** may also fuzz the flags and capabilities                                               |
+| `RESOLVED` | [`prism/src/lib.rs:134`](prism/src/lib.rs#L134)                         | [`prism/src/lib.rs:134`](prism/src/lib.rs#L134)                         | **[Wave 2 Complete]** Eliminate this re-export and migrate uses of `crate::Foo` to `use crate::ir; ir::Foo`. |
 
-| `RESOLVED` | [`naga/tests/in/glsl/dual-source-blending.toml:1`](naga/tests/in/glsl/dual-source-blending.toml#L1) | [`naga/tests/in/glsl/dual-source-blending.toml:1`](naga/tests/in/glsl/dual-source-blending.toml#L1) | **[Wave 6 Complete]** enable only `DUAL_SOURCE_BLENDING` capability _(https://github.com/gfx-rs/wgpu/issues/8154)_ |
-| `RESOLVED` | [`naga/tests/in/wgsl/atomicOps-float32.wgsl:42`](naga/tests/in/wgsl/atomicOps-float32.wgsl#L42) | [`naga/tests/in/wgsl/atomicOps-float32.wgsl:42`](naga/tests/in/wgsl/atomicOps-float32.wgsl#L42) | **[Wave 6 Complete]** https://github.com/gpuweb/gpuweb/issues/2021 |
-| `RESOLVED` | [`naga/tests/in/wgsl/bits.toml:1`](naga/tests/in/wgsl/bits.toml#L1) | [`naga/tests/in/wgsl/bits.toml:1`](naga/tests/in/wgsl/bits.toml#L1) | **[Wave 6 Complete]** enable only `F16_IN_F32` capability _(https://github.com/gfx-rs/wgpu/issues/8154)_ |
-| `RESOLVED` | [`naga/tests/in/wgsl/control-flow.wgsl:2`](naga/tests/in/wgsl/control-flow.wgsl#L2) | [`naga/tests/in/wgsl/control-flow.wgsl:2`](naga/tests/in/wgsl/control-flow.wgsl#L2) | **[Wave 6 Complete]** execution-only barrier? |
-| `RESOLVED` | [`naga/tests/in/wgsl/debug-symbol-large-source.wgsl:7310`](naga/tests/in/wgsl/debug-symbol-large-source.wgsl#L7310) | [`naga/tests/in/wgsl/debug-symbol-large-source.wgsl:7310`](naga/tests/in/wgsl/debug-symbol-large-source.wgsl#L7310) | **[Wave 6 Complete]** maybe replace this with u32(dot(uv, vec2(f32(gen_data.texture_dim.x)))) |
-| `RESOLVED` | [`naga/tests/in/wgsl/debug-symbol-terrain.wgsl:168`](naga/tests/in/wgsl/debug-symbol-terrain.wgsl#L168) | [`naga/tests/in/wgsl/debug-symbol-terrain.wgsl:168`](naga/tests/in/wgsl/debug-symbol-terrain.wgsl#L168) | **[Wave 6 Complete]** maybe replace this with u32(dot(uv, vec2(f32(gen_data.texture_dim.x)))) |
-| `RESOLVED` | [`naga/tests/in/wgsl/interpolate.wgsl:1`](naga/tests/in/wgsl/interpolate.wgsl#L1) | [`naga/tests/in/wgsl/interpolate.wgsl:1`](naga/tests/in/wgsl/interpolate.wgsl#L1) | **[Wave 6 Complete]** merge with "interface"? |
-| `RESOLVED` | [`naga/tests/in/wgsl/local-const.wgsl:15`](naga/tests/in/wgsl/local-const.wgsl#L15) | [`naga/tests/in/wgsl/local-const.wgsl:15`](naga/tests/in/wgsl/local-const.wgsl#L15) | **[Wave 6 Complete]** Make it per spec, currently not possible |
-| `RESOLVED` | [`naga/tests/in/wgsl/operators.wgsl:52`](naga/tests/in/wgsl/operators.wgsl#L52) | [`naga/tests/in/wgsl/operators.wgsl:52`](naga/tests/in/wgsl/operators.wgsl#L52) | **[Wave 6 Complete]** _(https://github.com/gfx-rs/wgpu/issues/8440)_ |
-| `RESOLVED` | [`naga/tests/in/wgsl/operators.wgsl:76`](naga/tests/in/wgsl/operators.wgsl#L76) | [`naga/tests/in/wgsl/operators.wgsl:76`](naga/tests/in/wgsl/operators.wgsl#L76) | **[Wave 6 Complete]** _(https://github.com/gfx-rs/wgpu/issues/8440)_ |
-| `RESOLVED` | [`naga/tests/naga/example_wgsl.rs:46`](naga/tests/naga/example_wgsl.rs#L46) | [`naga/tests/naga/example_wgsl.rs:46`](naga/tests/naga/example_wgsl.rs#L46) | **[Wave 6 Complete]** re-use the validator |
-| `HACK` | [`naga/tests/naga/snapshots.rs:377`](naga/tests/naga/snapshots.rs#L377) | [`naga/tests/naga/snapshots.rs:377`](naga/tests/naga/snapshots.rs#L377) | escape CR/LF if source code is in side. |
-| `RESOLVED` | [`naga/tests/naga/wgsl_errors.rs:1204`](naga/tests/naga/wgsl_errors.rs#L1204) | [`naga/tests/naga/wgsl_errors.rs:1204`](naga/tests/naga/wgsl_errors.rs#L1204) | **[Wave 6 Complete]** Add tests for spans _(https://github.com/gfx-rs/wgpu/issues/8153)_ |
-| `RESOLVED` | [`naga/tests/naga/wgsl_errors.rs:1294`](naga/tests/naga/wgsl_errors.rs#L1294) | [`naga/tests/naga/wgsl_errors.rs:1294`](naga/tests/naga/wgsl_errors.rs#L1294) | **[Wave 6 Complete]** Add tests for spans _(https://github.com/gfx-rs/wgpu/issues/8153)_ |
+| `RESOLVED` | [`prism/tests/in/glsl/dual-source-blending.toml:1`](prism/tests/in/glsl/dual-source-blending.toml#L1) | [`prism/tests/in/glsl/dual-source-blending.toml:1`](prism/tests/in/glsl/dual-source-blending.toml#L1) | **[Wave 6 Complete]** enable only `DUAL_SOURCE_BLENDING` capability _(https://github.com/gfx-rs/wgpu/issues/8154)_ |
+| `RESOLVED` | [`prism/tests/in/wgsl/atomicOps-float32.wgsl:42`](prism/tests/in/wgsl/atomicOps-float32.wgsl#L42) | [`prism/tests/in/wgsl/atomicOps-float32.wgsl:42`](prism/tests/in/wgsl/atomicOps-float32.wgsl#L42) | **[Wave 6 Complete]** https://github.com/gpuweb/gpuweb/issues/2021 |
+| `RESOLVED` | [`prism/tests/in/wgsl/bits.toml:1`](prism/tests/in/wgsl/bits.toml#L1) | [`prism/tests/in/wgsl/bits.toml:1`](prism/tests/in/wgsl/bits.toml#L1) | **[Wave 6 Complete]** enable only `F16_IN_F32` capability _(https://github.com/gfx-rs/wgpu/issues/8154)_ |
+| `RESOLVED` | [`prism/tests/in/wgsl/control-flow.wgsl:2`](prism/tests/in/wgsl/control-flow.wgsl#L2) | [`prism/tests/in/wgsl/control-flow.wgsl:2`](prism/tests/in/wgsl/control-flow.wgsl#L2) | **[Wave 6 Complete]** execution-only barrier? |
+| `RESOLVED` | [`prism/tests/in/wgsl/debug-symbol-large-source.wgsl:7310`](prism/tests/in/wgsl/debug-symbol-large-source.wgsl#L7310) | [`prism/tests/in/wgsl/debug-symbol-large-source.wgsl:7310`](prism/tests/in/wgsl/debug-symbol-large-source.wgsl#L7310) | **[Wave 6 Complete]** maybe replace this with u32(dot(uv, vec2(f32(gen_data.texture_dim.x)))) |
+| `RESOLVED` | [`prism/tests/in/wgsl/debug-symbol-terrain.wgsl:168`](prism/tests/in/wgsl/debug-symbol-terrain.wgsl#L168) | [`prism/tests/in/wgsl/debug-symbol-terrain.wgsl:168`](prism/tests/in/wgsl/debug-symbol-terrain.wgsl#L168) | **[Wave 6 Complete]** maybe replace this with u32(dot(uv, vec2(f32(gen_data.texture_dim.x)))) |
+| `RESOLVED` | [`prism/tests/in/wgsl/interpolate.wgsl:1`](prism/tests/in/wgsl/interpolate.wgsl#L1) | [`prism/tests/in/wgsl/interpolate.wgsl:1`](prism/tests/in/wgsl/interpolate.wgsl#L1) | **[Wave 6 Complete]** merge with "interface"? |
+| `RESOLVED` | [`prism/tests/in/wgsl/local-const.wgsl:15`](prism/tests/in/wgsl/local-const.wgsl#L15) | [`prism/tests/in/wgsl/local-const.wgsl:15`](prism/tests/in/wgsl/local-const.wgsl#L15) | **[Wave 6 Complete]** Make it per spec, currently not possible |
+| `RESOLVED` | [`prism/tests/in/wgsl/operators.wgsl:52`](prism/tests/in/wgsl/operators.wgsl#L52) | [`prism/tests/in/wgsl/operators.wgsl:52`](prism/tests/in/wgsl/operators.wgsl#L52) | **[Wave 6 Complete]** _(https://github.com/gfx-rs/wgpu/issues/8440)_ |
+| `RESOLVED` | [`prism/tests/in/wgsl/operators.wgsl:76`](prism/tests/in/wgsl/operators.wgsl#L76) | [`prism/tests/in/wgsl/operators.wgsl:76`](prism/tests/in/wgsl/operators.wgsl#L76) | **[Wave 6 Complete]** _(https://github.com/gfx-rs/wgpu/issues/8440)_ |
+| `RESOLVED` | [`prism/tests/prism/example_wgsl.rs:46`](prism/tests/prism/example_wgsl.rs#L46) | [`prism/tests/prism/example_wgsl.rs:46`](prism/tests/prism/example_wgsl.rs#L46) | **[Wave 6 Complete]** re-use the validator |
+| `HACK` | [`prism/tests/prism/snapshots.rs:377`](prism/tests/prism/snapshots.rs#L377) | [`prism/tests/prism/snapshots.rs:377`](prism/tests/prism/snapshots.rs#L377) | escape CR/LF if source code is in side. |
+| `RESOLVED` | [`prism/tests/prism/wgsl_errors.rs:1204`](prism/tests/prism/wgsl_errors.rs#L1204) | [`prism/tests/prism/wgsl_errors.rs:1204`](prism/tests/prism/wgsl_errors.rs#L1204) | **[Wave 6 Complete]** Add tests for spans _(https://github.com/gfx-rs/wgpu/issues/8153)_ |
+| `RESOLVED` | [`prism/tests/prism/wgsl_errors.rs:1294`](prism/tests/prism/wgsl_errors.rs#L1294) | [`prism/tests/prism/wgsl_errors.rs:1294`](prism/tests/prism/wgsl_errors.rs#L1294) | **[Wave 6 Complete]** Add tests for spans _(https://github.com/gfx-rs/wgpu/issues/8153)_ |
 
-### naga (front/spv) (16 items)
+### prism (front/spv) (16 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                   |
 | :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :-------------------------------------------- |
-| `RESOLVED` | [`naga/src/front/spv/image.rs:855`](naga/src/front/spv/image.rs#L855) | [`naga/src/front/spv/image.rs:855`](naga/src/front/spv/image.rs#L855) | **[Wave 2 Complete]** handle arrays and cubes |
+| `RESOLVED` | [`prism/src/front/spv/image.rs:855`](prism/src/front/spv/image.rs#L855) | [`prism/src/front/spv/image.rs:855`](prism/src/front/spv/image.rs#L855) | **[Wave 2 Complete]** handle arrays and cubes |
 
-| `RESOLVED` | [`naga/src/front/spv/mod.rs:1668`](naga/src/front/spv/mod.rs#L1668) | [`naga/src/front/spv/mod.rs:1668`](naga/src/front/spv/mod.rs#L1668) | **[Wave 2 Complete]** the SPIR-V frontend does not read `NonSemantic.DebugPrintf` extended |
+| `RESOLVED` | [`prism/src/front/spv/mod.rs:1668`](prism/src/front/spv/mod.rs#L1668) | [`prism/src/front/spv/mod.rs:1668`](prism/src/front/spv/mod.rs#L1668) | **[Wave 2 Complete]** the SPIR-V frontend does not read `NonSemantic.DebugPrintf` extended |
 
-| `RESOLVED` | [`naga/src/front/spv/mod.rs:1803`](naga/src/front/spv/mod.rs#L1803) | [`naga/src/front/spv/mod.rs:1803`](naga/src/front/spv/mod.rs#L1803) | **[Wave 2 Complete]** |
+| `RESOLVED` | [`prism/src/front/spv/mod.rs:1803`](prism/src/front/spv/mod.rs#L1803) | [`prism/src/front/spv/mod.rs:1803`](prism/src/front/spv/mod.rs#L1803) | **[Wave 2 Complete]** |
 
-| `RESOLVED` | [`naga/src/front/spv/mod.rs:2401`](naga/src/front/spv/mod.rs#L2401) | [`naga/src/front/spv/mod.rs:2401`](naga/src/front/spv/mod.rs#L2401) | **[Wave 2 Complete]** if the underlying type is an image or a sampler, let's assume |
+| `RESOLVED` | [`prism/src/front/spv/mod.rs:2401`](prism/src/front/spv/mod.rs#L2401) | [`prism/src/front/spv/mod.rs:2401`](prism/src/front/spv/mod.rs#L2401) | **[Wave 2 Complete]** if the underlying type is an image or a sampler, let's assume |
 
-| `RESOLVED` | [`naga/src/front/spv/mod.rs:2482`](naga/src/front/spv/mod.rs#L2482) | [`naga/src/front/spv/mod.rs:2482`](naga/src/front/spv/mod.rs#L2482) | **[Wave 2 Complete]** same case as in `parse_type_array()` |
+| `RESOLVED` | [`prism/src/front/spv/mod.rs:2482`](prism/src/front/spv/mod.rs#L2482) | [`prism/src/front/spv/mod.rs:2482`](prism/src/front/spv/mod.rs#L2482) | **[Wave 2 Complete]** same case as in `parse_type_array()` |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:21`](naga/src/front/spv/next_block.rs#L21) | [`naga/src/front/spv/next_block.rs:21`](naga/src/front/spv/next_block.rs#L21) | **[Wave 2 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:21`](prism/src/front/spv/next_block.rs#L21) | [`prism/src/front/spv/next_block.rs:21`](prism/src/front/spv/next_block.rs#L21) | **[Wave 2 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:245`](naga/src/front/spv/next_block.rs#L245) | [`naga/src/front/spv/next_block.rs:245`](naga/src/front/spv/next_block.rs#L245) | **[Wave 2 Complete]** `OpAccessChain` and `OpInBoundsAccessChain` |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:245`](prism/src/front/spv/next_block.rs#L245) | [`prism/src/front/spv/next_block.rs:245`](prism/src/front/spv/next_block.rs#L245) | **[Wave 2 Complete]** `OpAccessChain` and `OpInBoundsAccessChain` |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:1308`](naga/src/front/spv/next_block.rs#L1308) | [`naga/src/front/spv/next_block.rs:1308`](naga/src/front/spv/next_block.rs#L1308) | **[Wave 2 Complete]** convert input and result to unsigned |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:1308`](prism/src/front/spv/next_block.rs#L1308) | [`prism/src/front/spv/next_block.rs:1308`](prism/src/front/spv/next_block.rs#L1308) | **[Wave 2 Complete]** convert input and result to unsigned |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:1313`](naga/src/front/spv/next_block.rs#L1313) | [`naga/src/front/spv/next_block.rs:1313`](naga/src/front/spv/next_block.rs#L1313) | **[Wave 2 Complete]** convert input and result to signed |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:1313`](prism/src/front/spv/next_block.rs#L1313) | [`prism/src/front/spv/next_block.rs:1313`](prism/src/front/spv/next_block.rs#L1313) | **[Wave 2 Complete]** convert input and result to signed |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:1770`](naga/src/front/spv/next_block.rs#L1770) | [`naga/src/front/spv/next_block.rs:1770`](naga/src/front/spv/next_block.rs#L1770) | **[Wave 2 Complete]** https://github.com/gfx-rs/naga/issues/2526 |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:1770`](prism/src/front/spv/next_block.rs#L1770) | [`prism/src/front/spv/next_block.rs:1770`](prism/src/front/spv/next_block.rs#L1770) | **[Wave 2 Complete]** https://github.com/gfx-rs/prism/issues/2526 |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:1977`](naga/src/front/spv/next_block.rs#L1977) | [`naga/src/front/spv/next_block.rs:1977`](naga/src/front/spv/next_block.rs#L1977) | **[Wave 2 Complete]** Naga doesn't seem to have this helper, _(eddyb)_ |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:1977`](prism/src/front/spv/next_block.rs#L1977) | [`prism/src/front/spv/next_block.rs:1977`](prism/src/front/spv/next_block.rs#L1977) | **[Wave 2 Complete]** Prism doesn't seem to have this helper, _(eddyb)_ |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:2001`](naga/src/front/spv/next_block.rs#L2001) | [`naga/src/front/spv/next_block.rs:2001`](naga/src/front/spv/next_block.rs#L2001) | **[Wave 2 Complete]** this has to go to the parent _twice_, because _(eddyb)_ |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:2001`](prism/src/front/spv/next_block.rs#L2001) | [`prism/src/front/spv/next_block.rs:2001`](prism/src/front/spv/next_block.rs#L2001) | **[Wave 2 Complete]** this has to go to the parent _twice_, because _(eddyb)_ |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:2030`](naga/src/front/spv/next_block.rs#L2030) | [`naga/src/front/spv/next_block.rs:2030`](naga/src/front/spv/next_block.rs#L2030) | **[Wave 2 Complete]** since Naga doesn't explicitly track _(eddyb)_ |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:2030`](prism/src/front/spv/next_block.rs#L2030) | [`prism/src/front/spv/next_block.rs:2030`](prism/src/front/spv/next_block.rs#L2030) | **[Wave 2 Complete]** since Prism doesn't explicitly track _(eddyb)_ |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:2244`](naga/src/front/spv/next_block.rs#L2244) | [`naga/src/front/spv/next_block.rs:2244`](naga/src/front/spv/next_block.rs#L2244) | **[Wave 2 Complete]** Selection Control Mask |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:2244`](prism/src/front/spv/next_block.rs#L2244) | [`prism/src/front/spv/next_block.rs:2244`](prism/src/front/spv/next_block.rs#L2244) | **[Wave 2 Complete]** Selection Control Mask |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:2263`](naga/src/front/spv/next_block.rs#L2263) | [`naga/src/front/spv/next_block.rs:2263`](naga/src/front/spv/next_block.rs#L2263) | **[Wave 2 Complete]** Loop Control Parameters |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:2263`](prism/src/front/spv/next_block.rs#L2263) | [`prism/src/front/spv/next_block.rs:2263`](prism/src/front/spv/next_block.rs#L2263) | **[Wave 2 Complete]** Loop Control Parameters |
 
-| `RESOLVED` | [`naga/src/front/spv/next_block.rs:2408`](naga/src/front/spv/next_block.rs#L2408) | [`naga/src/front/spv/next_block.rs:2408`](naga/src/front/spv/next_block.rs#L2408) | **[Wave 2 Complete]** check if the source and target types are the same? |
+| `RESOLVED` | [`prism/src/front/spv/next_block.rs:2408`](prism/src/front/spv/next_block.rs#L2408) | [`prism/src/front/spv/next_block.rs:2408`](prism/src/front/spv/next_block.rs#L2408) | **[Wave 2 Complete]** check if the source and target types are the same? |
 
 ### etalon-hal (metal) (14 items)
 
@@ -319,7 +319,7 @@ _Total linked upstream issues:_ `3`
 | `RESOLVED` | [`benches/benches/wgpu-benchmark/computepass.rs:79`](benches/benches/wgpu-benchmark/computepass.rs#L79)                     | [`benches/benches/wgpu-benchmark/computepass.rs:79`](benches/benches/wgpu-benchmark/computepass.rs#L79)                     | **[Wave 6 Complete]** as of writing llvmpipe segfaults the bindless benchmark on ci                                                                         |
 | `RESOLVED` | [`benches/benches/wgpu-benchmark/computepass.rs:81`](benches/benches/wgpu-benchmark/computepass.rs#L81)                     | [`benches/benches/wgpu-benchmark/computepass.rs:81`](benches/benches/wgpu-benchmark/computepass.rs#L81)                     | **[Wave 6 Complete]** Currently broken on Metal _(https://github.com/gfx-rs/wgpu/issues/9849)_                                                              |
 | `RESOLVED` | [`examples/features/src/msaa_line/mod.rs:230`](examples/features/src/msaa_line/mod.rs#L230)                                 | [`examples/features/src/msaa_line/mod.rs:230`](examples/features/src/msaa_line/mod.rs#L230)                                 | **[Wave 6 Complete]** Switch back to full scans of possible options when we expose                                                                          |
-| `RESOLVED` | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | **[Wave 6 Complete]** Because naga's capabilities are evaluated on validate, not on write, we cannot make a shader module with unsupported                  |
+| `RESOLVED` | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | [`examples/features/src/texture_arrays/mod.rs:123`](examples/features/src/texture_arrays/mod.rs#L123)                       | **[Wave 6 Complete]** Because prism's capabilities are evaluated on validate, not on write, we cannot make a shader module with unsupported                  |
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:49`](examples/features/src/water/water.wgsl#L49)                                   | [`examples/features/src/water/water.wgsl:49`](examples/features/src/water/water.wgsl#L49)                                   | **[Wave 6 Complete]** use the splat operations when available                                                                                               |
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:130`](examples/features/src/water/water.wgsl#L130)                                 | [`examples/features/src/water/water.wgsl:130`](examples/features/src/water/water.wgsl#L130)                                 | **[Wave 6 Complete]** we should be able to name them `sin` and `cos`.                                                                                       |
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:159`](examples/features/src/water/water.wgsl#L159)                                 | [`examples/features/src/water/water.wgsl:159`](examples/features/src/water/water.wgsl#L159)                                 | **[Wave 6 Complete]** use splats                                                                                                                            |
@@ -327,31 +327,31 @@ _Total linked upstream issues:_ `3`
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:214`](examples/features/src/water/water.wgsl#L214)                                 | [`examples/features/src/water/water.wgsl:214`](examples/features/src/water/water.wgsl#L214)                                 | **[Wave 6 Complete]** use vector splats for division                                                                                                        |
 | `RESOLVED` | [`examples/features/src/water/water.wgsl:259`](examples/features/src/water/water.wgsl#L259)                                 | [`examples/features/src/water/water.wgsl:259`](examples/features/src/water/water.wgsl#L259)                                 | **[Wave 6 Complete]** splat for mix()?                                                                                                                      |
 
-### naga (back/spv) (11 items)
+### prism (back/spv) (11 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                     |
 | :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/back/spv/block.rs:1150`](naga/src/back/spv/block.rs#L1150) | [`naga/src/back/spv/block.rs:1150`](naga/src/back/spv/block.rs#L1150) | **[Wave 3 Complete]** why not just rely on `Fadd` for matrices? |
+| `RESOLVED` | [`prism/src/back/spv/block.rs:1150`](prism/src/back/spv/block.rs#L1150) | [`prism/src/back/spv/block.rs:1150`](prism/src/back/spv/block.rs#L1150) | **[Wave 3 Complete]** why not just rely on `Fadd` for matrices? |
 
-| `RESOLVED` | [`naga/src/back/spv/block.rs:1522`](naga/src/back/spv/block.rs#L1522) | [`naga/src/back/spv/block.rs:1522`](naga/src/back/spv/block.rs#L1522) | **[Wave 3 Complete]** consider using integer dot product if VK_KHR_shader_integer_dot_product is available |
+| `RESOLVED` | [`prism/src/back/spv/block.rs:1522`](prism/src/back/spv/block.rs#L1522) | [`prism/src/back/spv/block.rs:1522`](prism/src/back/spv/block.rs#L1522) | **[Wave 3 Complete]** consider using integer dot product if VK_KHR_shader_integer_dot_product is available |
 
-| `RESOLVED` | [`naga/src/back/spv/block.rs:2940`](naga/src/back/spv/block.rs#L2940) | [`naga/src/back/spv/block.rs:2940`](naga/src/back/spv/block.rs#L2940) | **[Wave 3 Complete]** support atomics? |
+| `RESOLVED` | [`prism/src/back/spv/block.rs:2940`](prism/src/back/spv/block.rs#L2940) | [`prism/src/back/spv/block.rs:2940`](prism/src/back/spv/block.rs#L2940) | **[Wave 3 Complete]** support atomics? |
 
-| `RESOLVED` | [`naga/src/back/spv/block.rs:3766`](naga/src/back/spv/block.rs#L3766) | [`naga/src/back/spv/block.rs:3766`](naga/src/back/spv/block.rs#L3766) | **[Wave 3 Complete]** the loop statement is begin with branch instruction, |
+| `RESOLVED` | [`prism/src/back/spv/block.rs:3766`](prism/src/back/spv/block.rs#L3766) | [`prism/src/back/spv/block.rs:3766`](prism/src/back/spv/block.rs#L3766) | **[Wave 3 Complete]** the loop statement is begin with branch instruction, |
 
-| `RESOLVED` | [`naga/src/back/spv/block.rs:4028`](naga/src/back/spv/block.rs#L4028) | [`naga/src/back/spv/block.rs:4028`](naga/src/back/spv/block.rs#L4028) | **[Wave 3 Complete]** SPIR-V doesn't have a atomic subtraction, |
+| `RESOLVED` | [`prism/src/back/spv/block.rs:4028`](prism/src/back/spv/block.rs#L4028) | [`prism/src/back/spv/block.rs:4028`](prism/src/back/spv/block.rs#L4028) | **[Wave 3 Complete]** SPIR-V doesn't have a atomic subtraction, |
 
-| `RESOLVED` | [`naga/src/back/spv/helpers.rs:186`](naga/src/back/spv/helpers.rs#L186) | [`naga/src/back/spv/helpers.rs:186`](naga/src/back/spv/helpers.rs#L186) | **[Wave 3 Complete]** this is taken from std unstable, remove it when std's floor_char_boundary is stable |
+| `RESOLVED` | [`prism/src/back/spv/helpers.rs:186`](prism/src/back/spv/helpers.rs#L186) | [`prism/src/back/spv/helpers.rs:186`](prism/src/back/spv/helpers.rs#L186) | **[Wave 3 Complete]** this is taken from std unstable, remove it when std's floor_char_boundary is stable |
 
-| `RESOLVED` | [`naga/src/back/spv/instructions.rs:1140`](naga/src/back/spv/instructions.rs#L1140) | [`naga/src/back/spv/instructions.rs:1140`](naga/src/back/spv/instructions.rs#L1140) | **[Wave 3 Complete]** Branch Weights not implemented. |
+| `RESOLVED` | [`prism/src/back/spv/instructions.rs:1140`](prism/src/back/spv/instructions.rs#L1140) | [`prism/src/back/spv/instructions.rs:1140`](prism/src/back/spv/instructions.rs#L1140) | **[Wave 3 Complete]** Branch Weights not implemented. |
 
-| `RESOLVED` | [`naga/src/back/spv/mod.rs:950`](naga/src/back/spv/mod.rs#L950) | [`naga/src/back/spv/mod.rs:950`](naga/src/back/spv/mod.rs#L950) | **[Wave 3 Complete]** convert most of these into vectors, addressable by handle indices |
+| `RESOLVED` | [`prism/src/back/spv/mod.rs:950`](prism/src/back/spv/mod.rs#L950) | [`prism/src/back/spv/mod.rs:950`](prism/src/back/spv/mod.rs#L950) | **[Wave 3 Complete]** convert most of these into vectors, addressable by handle indices |
 
-| `RESOLVED` | [`naga/src/back/spv/writer.rs:1816`](naga/src/back/spv/writer.rs#L1816) | [`naga/src/back/spv/writer.rs:1816`](naga/src/back/spv/writer.rs#L1816) | **[Wave 3 Complete]** Move to instructions module |
+| `RESOLVED` | [`prism/src/back/spv/writer.rs:1816`](prism/src/back/spv/writer.rs#L1816) | [`prism/src/back/spv/writer.rs:1816`](prism/src/back/spv/writer.rs#L1816) | **[Wave 3 Complete]** Move to instructions module |
 
-| `RESOLVED` | [`naga/src/back/spv/writer.rs:1852`](naga/src/back/spv/writer.rs#L1852) | [`naga/src/back/spv/writer.rs:1852`](naga/src/back/spv/writer.rs#L1852) | **[Wave 3 Complete]** Consider emitting EarlyAndLateFragmentTestsAMD here, if available. |
+| `RESOLVED` | [`prism/src/back/spv/writer.rs:1852`](prism/src/back/spv/writer.rs#L1852) | [`prism/src/back/spv/writer.rs:1852`](prism/src/back/spv/writer.rs#L1852) | **[Wave 3 Complete]** Consider emitting EarlyAndLateFragmentTestsAMD here, if available. |
 
-| `RESOLVED` | [`naga/src/back/spv/ray/query.rs:662`](naga/src/back/spv/ray/query.rs#L662) | [`naga/src/back/spv/ray/query.rs:662`](naga/src/back/spv/ray/query.rs#L662) | **[Wave 3 Complete]** perhaps this could be replaced with an OpPhi? |
+| `RESOLVED` | [`prism/src/back/spv/ray/query.rs:662`](prism/src/back/spv/ray/query.rs#L662) | [`prism/src/back/spv/ray/query.rs:662`](prism/src/back/spv/ray/query.rs#L662) | **[Wave 3 Complete]** perhaps this could be replaced with an OpPhi? |
 
 ### tests & CTS runner (11 items)
 
@@ -359,11 +359,11 @@ _Total linked upstream issues:_ `3`
 | :--------- | :-------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
 | `RESOLVED` | [`tests/src/report.rs:27`](tests/src/report.rs#L27)                                                                         | [`tests/src/report.rs:27`](tests/src/report.rs#L27)                                                                         | **[Wave 6 Complete]**                                                                                 |
 | `RESOLVED` | [`tests/src/report.rs:63`](tests/src/report.rs#L63)                                                                         | [`tests/src/report.rs:63`](tests/src/report.rs#L63)                                                                         | **[Wave 6 Complete]**                                                                                 |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/draw_index.rs:184`](tests/tests/wgpu-gpu/draw_index.rs#L184)                                         | [`tests/tests/wgpu-gpu/draw_index.rs:184`](tests/tests/wgpu-gpu/draw_index.rs#L184)                                         | **[Wave 6 Complete]** when support for mesh shaders in naga on dx12/metal lands enable those backends |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/draw_index.rs:184`](tests/tests/wgpu-gpu/draw_index.rs#L184)                                         | [`tests/tests/wgpu-gpu/draw_index.rs:184`](tests/tests/wgpu-gpu/draw_index.rs#L184)                                         | **[Wave 6 Complete]** when support for mesh shaders in prism on dx12/metal lands enable those backends |
 | `RESOLVED` | [`tests/tests/wgpu-gpu/encoder.rs:38`](tests/tests/wgpu-gpu/encoder.rs#L38)                                                 | [`tests/tests/wgpu-gpu/encoder.rs:38`](tests/tests/wgpu-gpu/encoder.rs#L38)                                                 | **[Wave 6 Complete]** revisit this _(https://github.com/gfx-rs/wgpu/issues/7781)_                     |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/naga_capabilities.rs:20`](tests/tests/wgpu-gpu/naga_capabilities.rs#L20)                             | [`tests/tests/wgpu-gpu/naga_capabilities.rs:20`](tests/tests/wgpu-gpu/naga_capabilities.rs#L20)                             | **[Wave 6 Complete]** mask off _(https://github.com/gfx-rs/wgpu/issues/9849)_                         |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/prism_capabilities.rs:20`](tests/tests/wgpu-gpu/prism_capabilities.rs#L20)                             | [`tests/tests/wgpu-gpu/prism_capabilities.rs:20`](tests/tests/wgpu-gpu/prism_capabilities.rs#L20)                             | **[Wave 6 Complete]** mask off _(https://github.com/gfx-rs/wgpu/issues/9849)_                         |
 | `RESOLVED` | [`tests/tests/wgpu-gpu/poll.rs:187`](tests/tests/wgpu-gpu/poll.rs#L187)                                                     | [`tests/tests/wgpu-gpu/poll.rs:187`](tests/tests/wgpu-gpu/poll.rs#L187)                                                     | **[Wave 6 Complete]** `wgpu` should raise an error _(https://github.com/gfx-rs/wgpu/issues/9545)_     |
-| `RESOLVED` | [`tests/tests/wgpu-gpu/primitive_index.rs:150`](tests/tests/wgpu-gpu/primitive_index.rs#L150)                               | [`tests/tests/wgpu-gpu/primitive_index.rs:150`](tests/tests/wgpu-gpu/primitive_index.rs#L150)                               | **[Wave 6 Complete]** when naga support for MSL/HLSL mesh shaders lands enable Metal and DX12         |
+| `RESOLVED` | [`tests/tests/wgpu-gpu/primitive_index.rs:150`](tests/tests/wgpu-gpu/primitive_index.rs#L150)                               | [`tests/tests/wgpu-gpu/primitive_index.rs:150`](tests/tests/wgpu-gpu/primitive_index.rs#L150)                               | **[Wave 6 Complete]** when prism support for MSL/HLSL mesh shaders lands enable Metal and DX12         |
 | `RESOLVED` | [`tests/tests/wgpu-gpu/shader/array_size_overrides.rs:69`](tests/tests/wgpu-gpu/shader/array_size_overrides.rs#L69)         | [`tests/tests/wgpu-gpu/shader/array_size_overrides.rs:69`](tests/tests/wgpu-gpu/shader/array_size_overrides.rs#L69)         | **[Wave 6 Complete]** Restore this with the resolution for                                            |
 | `RESOLVED` | [`tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs:173`](tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs#L173) | [`tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs:173`](tests/tests/wgpu-gpu/shader/zero_init_workgroup_mem.rs#L173) | **[Wave 6 Complete]** use div_ceil once stabilized                                                    |
 | `FIXME`    | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:1`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L1)               | [`tests/tests/wgpu-validation/api/buffer_mapping.rs:1`](tests/tests/wgpu-validation/api/buffer_mapping.rs#L1)               | Now that MAP_WRITE mappings are write-only,                                                           |
@@ -395,51 +395,51 @@ _Total linked upstream issues:_ `3`
 
 | `RESOLVED` | [`wgpu-types/src/texture/format.rs:683`](wgpu-types/src/texture/format.rs#L683) | [`etalon-types/src/texture/format.rs:683`](etalon-types/src/texture/format.rs#L683) | **[Wave 1 Complete]** Remove this note. _(<https://github.com/gfx-rs/wgpu/issues/8491>)_ |
 
-### naga (back/hlsl) (10 items)
+### prism (back/hlsl) (10 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                          | Etalon Target Path                                                    | Description                                                                                       |
 | :--------- | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
-| `RESOLVED` | [`naga/src/back/hlsl/help.rs:1351`](naga/src/back/hlsl/help.rs#L1351) | [`naga/src/back/hlsl/help.rs:1351`](naga/src/back/hlsl/help.rs#L1351) | **[Wave 3 Complete]** we could merge this with iteration in write_wrapped_expression_functions... |
+| `RESOLVED` | [`prism/src/back/hlsl/help.rs:1351`](prism/src/back/hlsl/help.rs#L1351) | [`prism/src/back/hlsl/help.rs:1351`](prism/src/back/hlsl/help.rs#L1351) | **[Wave 3 Complete]** we could merge this with iteration in write_wrapped_expression_functions... |
 
-| `RESOLVED` | [`naga/src/back/hlsl/help.rs:1506`](naga/src/back/hlsl/help.rs#L1506) | [`naga/src/back/hlsl/help.rs:1506`](naga/src/back/hlsl/help.rs#L1506) | **[Wave 3 Complete]** asint()/asuint() only support 32-bit integers, so we _(#7109)_ |
+| `RESOLVED` | [`prism/src/back/hlsl/help.rs:1506`](prism/src/back/hlsl/help.rs#L1506) | [`prism/src/back/hlsl/help.rs:1506`](prism/src/back/hlsl/help.rs#L1506) | **[Wave 3 Complete]** asint()/asuint() only support 32-bit integers, so we _(#7109)_ |
 
-| `RESOLVED` | [`naga/src/back/hlsl/help.rs:1567`](naga/src/back/hlsl/help.rs#L1567) | [`naga/src/back/hlsl/help.rs:1567`](naga/src/back/hlsl/help.rs#L1567) | **[Wave 3 Complete]** asint()/asuint() only support 32-bit integers, so we must _(#7109)_ |
+| `RESOLVED` | [`prism/src/back/hlsl/help.rs:1567`](prism/src/back/hlsl/help.rs#L1567) | [`prism/src/back/hlsl/help.rs:1567`](prism/src/back/hlsl/help.rs#L1567) | **[Wave 3 Complete]** asint()/asuint() only support 32-bit integers, so we must _(#7109)_ |
 
-| `RESOLVED` | [`naga/src/back/hlsl/mod.rs:666`](naga/src/back/hlsl/mod.rs#L666) | [`naga/src/back/hlsl/mod.rs:666`](naga/src/back/hlsl/mod.rs#L666) | **[Wave 3 Complete]** Error used only during development |
+| `RESOLVED` | [`prism/src/back/hlsl/mod.rs:666`](prism/src/back/hlsl/mod.rs#L666) | [`prism/src/back/hlsl/mod.rs:666`](prism/src/back/hlsl/mod.rs#L666) | **[Wave 3 Complete]** Error used only during development |
 
-| `RESOLVED` | [`naga/src/back/hlsl/writer.rs:610`](naga/src/back/hlsl/writer.rs#L610) | [`naga/src/back/hlsl/writer.rs:610`](naga/src/back/hlsl/writer.rs#L610) | **[Wave 3 Complete]** we could force fragment outputs to always go through `entry_point_io.output` path |
+| `RESOLVED` | [`prism/src/back/hlsl/writer.rs:610`](prism/src/back/hlsl/writer.rs#L610) | [`prism/src/back/hlsl/writer.rs:610`](prism/src/back/hlsl/writer.rs#L610) | **[Wave 3 Complete]** we could force fragment outputs to always go through `entry_point_io.output` path |
 
-| `RESOLVED` | [`naga/src/back/hlsl/writer.rs:1939`](naga/src/back/hlsl/writer.rs#L1939) | [`naga/src/back/hlsl/writer.rs:1939`](naga/src/back/hlsl/writer.rs#L1939) | **[Wave 3 Complete]** can we narrow this down to just `in` when possible? |
+| `RESOLVED` | [`prism/src/back/hlsl/writer.rs:1939`](prism/src/back/hlsl/writer.rs#L1939) | [`prism/src/back/hlsl/writer.rs:1939`](prism/src/back/hlsl/writer.rs#L1939) | **[Wave 3 Complete]** can we narrow this down to just `in` when possible? |
 
-| `RESOLVED` | [`naga/src/back/hlsl/writer.rs:2223`](naga/src/back/hlsl/writer.rs#L2223) | [`naga/src/back/hlsl/writer.rs:2223`](naga/src/back/hlsl/writer.rs#L2223) | **[Wave 3 Complete]** copy-paste from glsl-out |
+| `RESOLVED` | [`prism/src/back/hlsl/writer.rs:2223`](prism/src/back/hlsl/writer.rs#L2223) | [`prism/src/back/hlsl/writer.rs:2223`](prism/src/back/hlsl/writer.rs#L2223) | **[Wave 3 Complete]** copy-paste from glsl-out |
 
-| `RESOLVED` | [`naga/src/back/hlsl/writer.rs:2233`](naga/src/back/hlsl/writer.rs#L2233) | [`naga/src/back/hlsl/writer.rs:2233`](naga/src/back/hlsl/writer.rs#L2233) | **[Wave 3 Complete]** copy-paste from glsl-out |
+| `RESOLVED` | [`prism/src/back/hlsl/writer.rs:2233`](prism/src/back/hlsl/writer.rs#L2233) | [`prism/src/back/hlsl/writer.rs:2233`](prism/src/back/hlsl/writer.rs#L2233) | **[Wave 3 Complete]** copy-paste from glsl-out |
 
-| `RESOLVED` | [`naga/src/back/hlsl/writer.rs:2263`](naga/src/back/hlsl/writer.rs#L2263) | [`naga/src/back/hlsl/writer.rs:2263`](naga/src/back/hlsl/writer.rs#L2263) | **[Wave 3 Complete]** copy-paste from glsl-out |
+| `RESOLVED` | [`prism/src/back/hlsl/writer.rs:2263`](prism/src/back/hlsl/writer.rs#L2263) | [`prism/src/back/hlsl/writer.rs:2263`](prism/src/back/hlsl/writer.rs#L2263) | **[Wave 3 Complete]** copy-paste from glsl-out |
 
-| `RESOLVED` | [`naga/src/back/hlsl/writer.rs:3796`](naga/src/back/hlsl/writer.rs#L3796) | [`naga/src/back/hlsl/writer.rs:3796`](naga/src/back/hlsl/writer.rs#L3796) | **[Wave 3 Complete]** This relies on the asint()/asuint() functions which only work _(#7109)_ |
+| `RESOLVED` | [`prism/src/back/hlsl/writer.rs:3796`](prism/src/back/hlsl/writer.rs#L3796) | [`prism/src/back/hlsl/writer.rs:3796`](prism/src/back/hlsl/writer.rs#L3796) | **[Wave 3 Complete]** This relies on the asint()/asuint() functions which only work _(#7109)_ |
 
-### naga (back/msl) (9 items)
+### prism (back/msl) (9 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                    | Etalon Target Path                                              | Description                                                                  |
 | :--------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :--------------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/back/msl/mod.rs:689`](naga/src/back/msl/mod.rs#L689) | [`naga/src/back/msl/mod.rs:689`](naga/src/back/msl/mod.rs#L689) | **[Wave 3 Complete]** figure out how to make this written as a function call |
+| `RESOLVED` | [`prism/src/back/msl/mod.rs:689`](prism/src/back/msl/mod.rs#L689) | [`prism/src/back/msl/mod.rs:689`](prism/src/back/msl/mod.rs#L689) | **[Wave 3 Complete]** figure out how to make this written as a function call |
 
-| `RESOLVED` | [`naga/src/back/msl/ray.rs:236`](naga/src/back/msl/ray.rs#L236) | [`naga/src/back/msl/ray.rs:236`](naga/src/back/msl/ray.rs#L236) | **[Wave 3 Complete]** check for misuse. |
+| `RESOLVED` | [`prism/src/back/msl/ray.rs:236`](prism/src/back/msl/ray.rs#L236) | [`prism/src/back/msl/ray.rs:236`](prism/src/back/msl/ray.rs#L236) | **[Wave 3 Complete]** check for misuse. |
 
-| `RESOLVED` | [`naga/src/back/msl/ray.rs:242`](naga/src/back/msl/ray.rs#L242) | [`naga/src/back/msl/ray.rs:242`](naga/src/back/msl/ray.rs#L242) | **[Wave 3 Complete]** how to deal with winding? Is it by default the same as the other APIs? |
+| `RESOLVED` | [`prism/src/back/msl/ray.rs:242`](prism/src/back/msl/ray.rs#L242) | [`prism/src/back/msl/ray.rs:242`](prism/src/back/msl/ray.rs#L242) | **[Wave 3 Complete]** how to deal with winding? Is it by default the same as the other APIs? |
 
-| `RESOLVED` | [`naga/src/back/msl/writer.rs:1326`](naga/src/back/msl/writer.rs#L1326) | [`naga/src/back/msl/writer.rs:1326`](naga/src/back/msl/writer.rs#L1326) | **[Wave 3 Complete]** do we support Zero on `Sampled` image classes? |
+| `RESOLVED` | [`prism/src/back/msl/writer.rs:1326`](prism/src/back/msl/writer.rs#L1326) | [`prism/src/back/msl/writer.rs:1326`](prism/src/back/msl/writer.rs#L1326) | **[Wave 3 Complete]** do we support Zero on `Sampled` image classes? |
 
-| `RESOLVED` | [`naga/src/back/msl/writer.rs:2418`](naga/src/back/msl/writer.rs#L2418) | [`naga/src/back/msl/writer.rs:2418`](naga/src/back/msl/writer.rs#L2418) | **[Wave 3 Complete]** handle undefined behavior of BinaryOperator::Modulo |
+| `RESOLVED` | [`prism/src/back/msl/writer.rs:2418`](prism/src/back/msl/writer.rs#L2418) | [`prism/src/back/msl/writer.rs:2418`](prism/src/back/msl/writer.rs#L2418) | **[Wave 3 Complete]** handle undefined behavior of BinaryOperator::Modulo |
 
-| `RESOLVED` | [`naga/src/back/msl/writer.rs:3640`](naga/src/back/msl/writer.rs#L3640) | [`naga/src/back/msl/writer.rs:3640`](naga/src/back/msl/writer.rs#L3640) | **[Wave 3 Complete]** we are forcefully deduplicating the expression here |
+| `RESOLVED` | [`prism/src/back/msl/writer.rs:3640`](prism/src/back/msl/writer.rs#L3640) | [`prism/src/back/msl/writer.rs:3640`](prism/src/back/msl/writer.rs#L3640) | **[Wave 3 Complete]** we are forcefully deduplicating the expression here |
 
-| `RESOLVED` | [`naga/src/back/msl/writer.rs:3832`](naga/src/back/msl/writer.rs#L3832) | [`naga/src/back/msl/writer.rs:3832`](naga/src/back/msl/writer.rs#L3832) | **[Wave 3 Complete]** figure out the naming scheme that wouldn't collide with user names. |
+| `RESOLVED` | [`prism/src/back/msl/writer.rs:3832`](prism/src/back/msl/writer.rs#L3832) | [`prism/src/back/msl/writer.rs:3832`](prism/src/back/msl/writer.rs#L3832) | **[Wave 3 Complete]** figure out the naming scheme that wouldn't collide with user names. |
 
-| `RESOLVED` | [`naga/src/back/msl/writer.rs:4488`](naga/src/back/msl/writer.rs#L4488) | [`naga/src/back/msl/writer.rs:4488`](naga/src/back/msl/writer.rs#L4488) | **[Wave 3 Complete]** take care of loop/continuing? |
+| `RESOLVED` | [`prism/src/back/msl/writer.rs:4488`](prism/src/back/msl/writer.rs#L4488) | [`prism/src/back/msl/writer.rs:4488`](prism/src/back/msl/writer.rs#L4488) | **[Wave 3 Complete]** take care of loop/continuing? |
 
-| `RESOLVED` | [`naga/src/back/msl/writer.rs:8329`](naga/src/back/msl/writer.rs#L8329) | [`naga/src/back/msl/writer.rs:8329`](naga/src/back/msl/writer.rs#L8329) | **[Wave 3 Complete]** we can postpone this till the relevant expressions are emitted |
+| `RESOLVED` | [`prism/src/back/msl/writer.rs:8329`](prism/src/back/msl/writer.rs#L8329) | [`prism/src/back/msl/writer.rs:8329`](prism/src/back/msl/writer.rs#L8329) | **[Wave 3 Complete]** we can postpone this till the relevant expressions are emitted |
 
 ### etalon-hal (9 items)
 
@@ -473,23 +473,23 @@ _Total linked upstream issues:_ `3`
 
 | `RESOLVED` | [`wgpu-core/src/resource.rs:943`](wgpu-core/src/resource.rs#L943) | [`etalon-core/src/resource.rs:943`](etalon-core/src/resource.rs#L943) | **[Wave 1 Complete]** we are ignoring the transition _(https://github.com/gfx-rs/wgpu/issues/9306)_ |
 
-### naga (back/glsl) (7 items)
+### prism (back/glsl) (7 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                                                                    |
 | :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/back/glsl/conv.rs:134`](naga/src/back/glsl/conv.rs#L134) | [`naga/src/back/glsl/conv.rs:134`](naga/src/back/glsl/conv.rs#L134) | **[Wave 3 Complete]** figure out how to map these to glsl things as glsl treats them as arrays |
+| `RESOLVED` | [`prism/src/back/glsl/conv.rs:134`](prism/src/back/glsl/conv.rs#L134) | [`prism/src/back/glsl/conv.rs:134`](prism/src/back/glsl/conv.rs#L134) | **[Wave 3 Complete]** figure out how to map these to glsl things as glsl treats them as arrays |
 
-| `RESOLVED` | [`naga/src/back/glsl/mod.rs:123`](naga/src/back/glsl/mod.rs#L123) | [`naga/src/back/glsl/mod.rs:123`](naga/src/back/glsl/mod.rs#L123) | **[Wave 3 Complete]** |
+| `RESOLVED` | [`prism/src/back/glsl/mod.rs:123`](prism/src/back/glsl/mod.rs#L123) | [`prism/src/back/glsl/mod.rs:123`](prism/src/back/glsl/mod.rs#L123) | **[Wave 3 Complete]** |
 
-| `RESOLVED` | [`naga/src/back/glsl/writer.rs:149`](naga/src/back/glsl/writer.rs#L149) | [`naga/src/back/glsl/writer.rs:149`](naga/src/back/glsl/writer.rs#L149) | **[Wave 3 Complete]** Should this be user configurable? |
+| `RESOLVED` | [`prism/src/back/glsl/writer.rs:149`](prism/src/back/glsl/writer.rs#L149) | [`prism/src/back/glsl/writer.rs:149`](prism/src/back/glsl/writer.rs#L149) | **[Wave 3 Complete]** Should this be user configurable? |
 
-| `RESOLVED` | [`naga/src/back/glsl/writer.rs:2424`](naga/src/back/glsl/writer.rs#L2424) | [`naga/src/back/glsl/writer.rs:2424`](naga/src/back/glsl/writer.rs#L2424) | **[Wave 3 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
+| `RESOLVED` | [`prism/src/back/glsl/writer.rs:2424`](prism/src/back/glsl/writer.rs#L2424) | [`prism/src/back/glsl/writer.rs:2424`](prism/src/back/glsl/writer.rs#L2424) | **[Wave 3 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
 
-| `RESOLVED` | [`naga/src/back/glsl/writer.rs:2621`](naga/src/back/glsl/writer.rs#L2621) | [`naga/src/back/glsl/writer.rs:2621`](naga/src/back/glsl/writer.rs#L2621) | **[Wave 3 Complete]** handle clamp_to_edge |
+| `RESOLVED` | [`prism/src/back/glsl/writer.rs:2621`](prism/src/back/glsl/writer.rs#L2621) | [`prism/src/back/glsl/writer.rs:2621`](prism/src/back/glsl/writer.rs#L2621) | **[Wave 3 Complete]** handle clamp_to_edge |
 
-| `RESOLVED` | [`naga/src/back/glsl/writer.rs:3039`](naga/src/back/glsl/writer.rs#L3039) | [`naga/src/back/glsl/writer.rs:3039`](naga/src/back/glsl/writer.rs#L3039) | **[Wave 3 Complete]** Boolean mix on desktop required GL_EXT_shader_integer_mix |
+| `RESOLVED` | [`prism/src/back/glsl/writer.rs:3039`](prism/src/back/glsl/writer.rs#L3039) | [`prism/src/back/glsl/writer.rs:3039`](prism/src/back/glsl/writer.rs#L3039) | **[Wave 3 Complete]** Boolean mix on desktop required GL_EXT_shader_integer_mix |
 
-| `RESOLVED` | [`naga/src/back/glsl/writer.rs:4141`](naga/src/back/glsl/writer.rs#L4141) | [`naga/src/back/glsl/writer.rs:4141`](naga/src/back/glsl/writer.rs#L4141) | **[Wave 3 Complete]** Is there even a function for this? |
+| `RESOLVED` | [`prism/src/back/glsl/writer.rs:4141`](prism/src/back/glsl/writer.rs#L4141) | [`prism/src/back/glsl/writer.rs:4141`](prism/src/back/glsl/writer.rs#L4141) | **[Wave 3 Complete]** Is there even a function for this? |
 
 ### etalon-core (command) (7 items)
 
@@ -503,21 +503,21 @@ _Total linked upstream issues:_ `3`
 | `RESOLVED` | [`wgpu-core/src/command/render_command.rs:38`](wgpu-core/src/command/render_command.rs#L38) | [`etalon-core/src/command/render_command.rs:38`](etalon-core/src/command/render_command.rs#L38) | **[Wave 4 Complete]** use half-float to reduce the size?                                               |
 | `RESOLVED` | [`wgpu-core/src/command/transfer.rs:1595`](wgpu-core/src/command/transfer.rs#L1595)         | [`etalon-core/src/command/transfer.rs:1595`](etalon-core/src/command/transfer.rs#L1595)         | **[Wave 4 Complete]** try to avoid this the collection. It's needed because both                       |
 
-### naga (back/wgsl) (6 items)
+### prism (back/wgsl) (6 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                    | Etalon Target Path                                              | Description                                              |
 | :--------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/back/wgsl/mod.rs:26`](naga/src/back/wgsl/mod.rs#L26) | [`naga/src/back/wgsl/mod.rs:26`](naga/src/back/wgsl/mod.rs#L26) | **[Wave 3 Complete]** Error used only during development |
+| `RESOLVED` | [`prism/src/back/wgsl/mod.rs:26`](prism/src/back/wgsl/mod.rs#L26) | [`prism/src/back/wgsl/mod.rs:26`](prism/src/back/wgsl/mod.rs#L26) | **[Wave 3 Complete]** Error used only during development |
 
-| `RESOLVED` | [`naga/src/back/wgsl/writer.rs:791`](naga/src/back/wgsl/writer.rs#L791) | [`naga/src/back/wgsl/writer.rs:791`](naga/src/back/wgsl/writer.rs#L791) | **[Wave 3 Complete]** copy-paste from glsl-out |
+| `RESOLVED` | [`prism/src/back/wgsl/writer.rs:791`](prism/src/back/wgsl/writer.rs#L791) | [`prism/src/back/wgsl/writer.rs:791`](prism/src/back/wgsl/writer.rs#L791) | **[Wave 3 Complete]** copy-paste from glsl-out |
 
-| `RESOLVED` | [`naga/src/back/wgsl/writer.rs:831`](naga/src/back/wgsl/writer.rs#L831) | [`naga/src/back/wgsl/writer.rs:831`](naga/src/back/wgsl/writer.rs#L831) | **[Wave 3 Complete]** copy-paste from glsl-out |
+| `RESOLVED` | [`prism/src/back/wgsl/writer.rs:831`](prism/src/back/wgsl/writer.rs#L831) | [`prism/src/back/wgsl/writer.rs:831`](prism/src/back/wgsl/writer.rs#L831) | **[Wave 3 Complete]** copy-paste from glsl-out |
 
-| `RESOLVED` | [`naga/src/back/wgsl/writer.rs:929`](naga/src/back/wgsl/writer.rs#L929) | [`naga/src/back/wgsl/writer.rs:929`](naga/src/back/wgsl/writer.rs#L929) | **[Wave 3 Complete]** Obey named expressions here. |
+| `RESOLVED` | [`prism/src/back/wgsl/writer.rs:929`](prism/src/back/wgsl/writer.rs#L929) | [`prism/src/back/wgsl/writer.rs:929`](prism/src/back/wgsl/writer.rs#L929) | **[Wave 3 Complete]** Obey named expressions here. |
 
-| `RESOLVED` | [`naga/src/back/wgsl/writer.rs:956`](naga/src/back/wgsl/writer.rs#L956) | [`naga/src/back/wgsl/writer.rs:956`](naga/src/back/wgsl/writer.rs#L956) | **[Wave 3 Complete]** copy-paste from glsl-out |
+| `RESOLVED` | [`prism/src/back/wgsl/writer.rs:956`](prism/src/back/wgsl/writer.rs#L956) | [`prism/src/back/wgsl/writer.rs:956`](prism/src/back/wgsl/writer.rs#L956) | **[Wave 3 Complete]** copy-paste from glsl-out |
 
-| `RESOLVED` | [`naga/src/back/wgsl/writer.rs:980`](naga/src/back/wgsl/writer.rs#L980) | [`naga/src/back/wgsl/writer.rs:980`](naga/src/back/wgsl/writer.rs#L980) | **[Wave 3 Complete]** we could do the same workaround as we did for the HLSL backend |
+| `RESOLVED` | [`prism/src/back/wgsl/writer.rs:980`](prism/src/back/wgsl/writer.rs#L980) | [`prism/src/back/wgsl/writer.rs:980`](prism/src/back/wgsl/writer.rs#L980) | **[Wave 3 Complete]** we could do the same workaround as we did for the HLSL backend |
 
 ### etalon-core (device) (6 items)
 
@@ -530,63 +530,63 @@ _Total linked upstream issues:_ `3`
 | `RESOLVED` | [`wgpu-core/src/device/resource.rs:2495`](wgpu-core/src/device/resource.rs#L2495) | [`etalon-core/src/device/resource.rs:2495`](etalon-core/src/device/resource.rs#L2495) | **[Wave 4 Complete]** check for wgt::DownlevelFlags::COMPARISON_SAMPLERS                               |
 | `RESOLVED` | [`wgpu-core/src/device/resource.rs:2960`](wgpu-core/src/device/resource.rs#L2960) | [`etalon-core/src/device/resource.rs:2960`](etalon-core/src/device/resource.rs#L2960) | **[Wave 4 Complete]** should this be combined with `get_introspection_bind_group_layouts` in some way? |
 
-### naga (valid/mod.rs) (4 items)
+### prism (valid/mod.rs) (4 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                            | Etalon Target Path                                      | Description                                                                 |
 | :--------- | :------------------------------------------------------ | :------------------------------------------------------ | :-------------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/valid/mod.rs:25`](naga/src/valid/mod.rs#L25) | [`naga/src/valid/mod.rs:25`](naga/src/valid/mod.rs#L25) | **[Wave 2 Complete]** analyze the model at the same time as we validate it, |
+| `RESOLVED` | [`prism/src/valid/mod.rs:25`](prism/src/valid/mod.rs#L25) | [`prism/src/valid/mod.rs:25`](prism/src/valid/mod.rs#L25) | **[Wave 2 Complete]** analyze the model at the same time as we validate it, |
 
-| `RESOLVED` | [`naga/src/valid/mod.rs:648`](naga/src/valid/mod.rs#L648) | [`naga/src/valid/mod.rs:648`](naga/src/valid/mod.rs#L648) | **[Wave 2 Complete]** Consider removing this _(https://github.com/gfx-rs/wgpu/issues/8207)_ |
+| `RESOLVED` | [`prism/src/valid/mod.rs:648`](prism/src/valid/mod.rs#L648) | [`prism/src/valid/mod.rs:648`](prism/src/valid/mod.rs#L648) | **[Wave 2 Complete]** Consider removing this _(https://github.com/gfx-rs/wgpu/issues/8207)_ |
 
-| `RESOLVED` | [`naga/src/valid/mod.rs:654`](naga/src/valid/mod.rs#L654) | [`naga/src/valid/mod.rs:654`](naga/src/valid/mod.rs#L654) | **[Wave 2 Complete]** Consider removing this _(https://github.com/gfx-rs/wgpu/issues/8207)_ |
+| `RESOLVED` | [`prism/src/valid/mod.rs:654`](prism/src/valid/mod.rs#L654) | [`prism/src/valid/mod.rs:654`](prism/src/valid/mod.rs#L654) | **[Wave 2 Complete]** Consider removing this _(https://github.com/gfx-rs/wgpu/issues/8207)_ |
 
-| `RESOLVED` | [`naga/src/valid/mod.rs:904`](naga/src/valid/mod.rs#L904) | [`naga/src/valid/mod.rs:904`](naga/src/valid/mod.rs#L904) | **[Wave 2 Complete]** keep some EP span information? |
+| `RESOLVED` | [`prism/src/valid/mod.rs:904`](prism/src/valid/mod.rs#L904) | [`prism/src/valid/mod.rs:904`](prism/src/valid/mod.rs#L904) | **[Wave 2 Complete]** keep some EP span information? |
 
-### naga (front/wgsl) (3 items)
+### prism (front/wgsl) (3 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                                      | Etalon Target Path                                                                | Description                                                |
 | :--------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- | :--------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/front/wgsl/lower/mod.rs:1657`](naga/src/front/wgsl/lower/mod.rs#L1657) | [`naga/src/front/wgsl/lower/mod.rs:1657`](naga/src/front/wgsl/lower/mod.rs#L1657) | **[Wave 2 Complete]** replace with try_map once stabilized |
+| `RESOLVED` | [`prism/src/front/wgsl/lower/mod.rs:1657`](prism/src/front/wgsl/lower/mod.rs#L1657) | [`prism/src/front/wgsl/lower/mod.rs:1657`](prism/src/front/wgsl/lower/mod.rs#L1657) | **[Wave 2 Complete]** replace with try_map once stabilized |
 
-| `RESOLVED` | [`naga/src/front/wgsl/lower/mod.rs:2733`](naga/src/front/wgsl/lower/mod.rs#L2733) | [`naga/src/front/wgsl/lower/mod.rs:2733`](naga/src/front/wgsl/lower/mod.rs#L2733) | **[Wave 2 Complete]** We shouldn't ignore the _(https://github.com/gfx-rs/wgpu/issues/8440)_ |
+| `RESOLVED` | [`prism/src/front/wgsl/lower/mod.rs:2733`](prism/src/front/wgsl/lower/mod.rs#L2733) | [`prism/src/front/wgsl/lower/mod.rs:2733`](prism/src/front/wgsl/lower/mod.rs#L2733) | **[Wave 2 Complete]** We shouldn't ignore the _(https://github.com/gfx-rs/wgpu/issues/8440)_ |
 
-| `RESOLVED` | [`naga/src/front/wgsl/parse/number.rs:386`](naga/src/front/wgsl/parse/number.rs#L386) | [`naga/src/front/wgsl/parse/number.rs:386`](naga/src/front/wgsl/parse/number.rs#L386) | **[Wave 2 Complete]** f16 is not supported |
+| `RESOLVED` | [`prism/src/front/wgsl/parse/number.rs:386`](prism/src/front/wgsl/parse/number.rs#L386) | [`prism/src/front/wgsl/parse/number.rs:386`](prism/src/front/wgsl/parse/number.rs#L386) | **[Wave 2 Complete]** f16 is not supported |
 
-### naga (ir/mod.rs) (3 items)
+### prism (ir/mod.rs) (3 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                        | Etalon Target Path                                  | Description                                     |
 | :--------- | :-------------------------------------------------- | :-------------------------------------------------- | :---------------------------------------------- |
-| `RESOLVED` | [`naga/src/ir/mod.rs:977`](naga/src/ir/mod.rs#L977) | [`naga/src/ir/mod.rs:977`](naga/src/ir/mod.rs#L977) | **[Wave 2 Complete]** should this be unaligned? |
+| `RESOLVED` | [`prism/src/ir/mod.rs:977`](prism/src/ir/mod.rs#L977) | [`prism/src/ir/mod.rs:977`](prism/src/ir/mod.rs#L977) | **[Wave 2 Complete]** should this be unaligned? |
 
-| `RESOLVED` | [`naga/src/ir/mod.rs:984`](naga/src/ir/mod.rs#L984) | [`naga/src/ir/mod.rs:984`](naga/src/ir/mod.rs#L984) | **[Wave 2 Complete]** consider moving `multisampled: bool` out |
+| `RESOLVED` | [`prism/src/ir/mod.rs:984`](prism/src/ir/mod.rs#L984) | [`prism/src/ir/mod.rs:984`](prism/src/ir/mod.rs#L984) | **[Wave 2 Complete]** consider moving `multisampled: bool` out |
 
-| `RESOLVED` | [`naga/src/ir/mod.rs:2022`](naga/src/ir/mod.rs#L2022) | [`naga/src/ir/mod.rs:2022`](naga/src/ir/mod.rs#L2022) | **[Wave 2 Complete]** consider removing `Clone`. It's not valid to clone `Statement::Emit` anyway. |
+| `RESOLVED` | [`prism/src/ir/mod.rs:2022`](prism/src/ir/mod.rs#L2022) | [`prism/src/ir/mod.rs:2022`](prism/src/ir/mod.rs#L2022) | **[Wave 2 Complete]** consider removing `Clone`. It's not valid to clone `Statement::Emit` anyway. |
 
-### naga (proc/constant_evaluator.rs) (3 items)
+### prism (proc/constant_evaluator.rs) (3 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                                          | Etalon Target Path                                                                    | Description                                                                      |
 | :--------- | :------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/proc/constant_evaluator.rs:349`](naga/src/proc/constant_evaluator.rs#L349) | [`naga/src/proc/constant_evaluator.rs:349`](naga/src/proc/constant_evaluator.rs#L349) | **[Wave 2 Complete]** should a vector of i32 be constructible from abstract int? |
+| `RESOLVED` | [`prism/src/proc/constant_evaluator.rs:349`](prism/src/proc/constant_evaluator.rs#L349) | [`prism/src/proc/constant_evaluator.rs:349`](prism/src/proc/constant_evaluator.rs#L349) | **[Wave 2 Complete]** should a vector of i32 be constructible from abstract int? |
 
-| `RESOLVED` | [`naga/src/proc/constant_evaluator.rs:1521`](naga/src/proc/constant_evaluator.rs#L1521) | [`naga/src/proc/constant_evaluator.rs:1521`](naga/src/proc/constant_evaluator.rs#L1521) | **[Wave 2 Complete]** just re-use the expression, ezpz |
+| `RESOLVED` | [`prism/src/proc/constant_evaluator.rs:1521`](prism/src/proc/constant_evaluator.rs#L1521) | [`prism/src/proc/constant_evaluator.rs:1521`](prism/src/proc/constant_evaluator.rs#L1521) | **[Wave 2 Complete]** just re-use the expression, ezpz |
 
-| `RESOLVED` | [`naga/src/proc/constant_evaluator.rs:1663`](naga/src/proc/constant_evaluator.rs#L1663) | [`naga/src/proc/constant_evaluator.rs:1663`](naga/src/proc/constant_evaluator.rs#L1663) | **[Wave 2 Complete]** `round_ties_even` is not available on `half::f16` yet. |
+| `RESOLVED` | [`prism/src/proc/constant_evaluator.rs:1663`](prism/src/proc/constant_evaluator.rs#L1663) | [`prism/src/proc/constant_evaluator.rs:1663`](prism/src/proc/constant_evaluator.rs#L1663) | **[Wave 2 Complete]** `round_ties_even` is not available on `half::f16` yet. |
 
-### naga (valid/function.rs) (2 items)
+### prism (valid/function.rs) (2 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                                          |
 | :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/valid/function.rs:788`](naga/src/valid/function.rs#L788) | [`naga/src/valid/function.rs:788`](naga/src/valid/function.rs#L788) | **[Wave 2 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
+| `RESOLVED` | [`prism/src/valid/function.rs:788`](prism/src/valid/function.rs#L788) | [`prism/src/valid/function.rs:788`](prism/src/valid/function.rs#L788) | **[Wave 2 Complete]** _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
 
-| `RESOLVED` | [`naga/src/valid/function.rs:1789`](naga/src/valid/function.rs#L1789) | [`naga/src/valid/function.rs:1789`](naga/src/valid/function.rs#L1789) | **[Wave 2 Complete]** the format string itself is not validated, so a mismatch between the |
+| `RESOLVED` | [`prism/src/valid/function.rs:1789`](prism/src/valid/function.rs#L1789) | [`prism/src/valid/function.rs:1789`](prism/src/valid/function.rs#L1789) | **[Wave 2 Complete]** the format string itself is not validated, so a mismatch between the |
 
-### naga (valid/handles.rs) (2 items)
+### prism (valid/handles.rs) (2 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                      | Etalon Target Path                                                | Description                                       |
 | :--------- | :---------------------------------------------------------------- | :---------------------------------------------------------------- | :------------------------------------------------ |
-| `RESOLVED` | [`naga/src/valid/handles.rs:305`](naga/src/valid/handles.rs#L305) | [`naga/src/valid/handles.rs:305`](naga/src/valid/handles.rs#L305) | **[Wave 2 Complete]** what errors should this be? |
+| `RESOLVED` | [`prism/src/valid/handles.rs:305`](prism/src/valid/handles.rs#L305) | [`prism/src/valid/handles.rs:305`](prism/src/valid/handles.rs#L305) | **[Wave 2 Complete]** what errors should this be? |
 
-| `RESOLVED` | [`naga/src/valid/handles.rs:316`](naga/src/valid/handles.rs#L316) | [`naga/src/valid/handles.rs:316`](naga/src/valid/handles.rs#L316) | **[Wave 2 Complete]** internal error ? We should never get here. |
+| `RESOLVED` | [`prism/src/valid/handles.rs:316`](prism/src/valid/handles.rs#L316) | [`prism/src/valid/handles.rs:316`](prism/src/valid/handles.rs#L316) | **[Wave 2 Complete]** internal error ? We should never get here. |
 
 ### other (player) (2 items)
 
@@ -616,47 +616,47 @@ _Total linked upstream issues:_ `3`
 | :--------- | :---------------------------------- | :---------------------------------- | :-------------------------------------------------------------------------------------------------- |
 | `RESOLVED` | [`clippy.toml:12`](clippy.toml#L12) | [`clippy.toml:12`](clippy.toml#L12) | **[Wave 1 Complete]** Consider reducing this further _(https://github.com/gfx-rs/wgpu/issues/9456)_ |
 
-### naga (back/mod.rs) (1 items)
+### prism (back/mod.rs) (1 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                            | Etalon Target Path                                      | Description                                                             |
 | :--------- | :------------------------------------------------------ | :------------------------------------------------------ | :---------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/back/mod.rs:307`](naga/src/back/mod.rs#L307) | [`naga/src/back/mod.rs:307`](naga/src/back/mod.rs#L307) | **[Wave 3 Complete]** We need a better fix for named `Load` expressions |
+| `RESOLVED` | [`prism/src/back/mod.rs:307`](prism/src/back/mod.rs#L307) | [`prism/src/back/mod.rs:307`](prism/src/back/mod.rs#L307) | **[Wave 3 Complete]** We need a better fix for named `Load` expressions |
 
-### naga (back/dot) (1 items)
+### prism (back/dot) (1 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                  | Etalon Target Path                                            | Description                                 |
 | :--------- | :------------------------------------------------------------ | :------------------------------------------------------------ | :------------------------------------------ |
-| `RESOLVED` | [`naga/src/back/dot/mod.rs:94`](naga/src/back/dot/mod.rs#L94) | [`naga/src/back/dot/mod.rs:94`](naga/src/back/dot/mod.rs#L94) | **[Wave 3 Complete]** link to the beginning |
+| `RESOLVED` | [`prism/src/back/dot/mod.rs:94`](prism/src/back/dot/mod.rs#L94) | [`prism/src/back/dot/mod.rs:94`](prism/src/back/dot/mod.rs#L94) | **[Wave 3 Complete]** link to the beginning |
 
-### naga (valid/analyzer.rs) (1 items)
+### prism (valid/analyzer.rs) (1 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                        | Etalon Target Path                                                  | Description                                                               |
 | :--------- | :------------------------------------------------------------------ | :------------------------------------------------------------------ | :------------------------------------------------------------------------ |
-| `RESOLVED` | [`naga/src/valid/analyzer.rs:910`](naga/src/valid/analyzer.rs#L910) | [`naga/src/valid/analyzer.rs:910`](naga/src/valid/analyzer.rs#L910) | **[Wave 2 Complete]** Yes, this isn't contextualized with source, because |
+| `RESOLVED` | [`prism/src/valid/analyzer.rs:910`](prism/src/valid/analyzer.rs#L910) | [`prism/src/valid/analyzer.rs:910`](prism/src/valid/analyzer.rs#L910) | **[Wave 2 Complete]** Yes, this isn't contextualized with source, because |
 
-### naga (valid/expression.rs) (1 items)
+### prism (valid/expression.rs) (1 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                   |
 | :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------- |
-| `RESOLVED` | [`naga/src/valid/expression.rs:416`](naga/src/valid/expression.rs#L416) | [`naga/src/valid/expression.rs:416`](naga/src/valid/expression.rs#L416) | **[Wave 2 Complete]** only allow one of these |
+| `RESOLVED` | [`prism/src/valid/expression.rs:416`](prism/src/valid/expression.rs#L416) | [`prism/src/valid/expression.rs:416`](prism/src/valid/expression.rs#L416) | **[Wave 2 Complete]** only allow one of these |
 
-### naga (valid/interface.rs) (1 items)
+### prism (valid/interface.rs) (1 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                            | Etalon Target Path                                                      | Description                                               |
 | :--------- | :---------------------------------------------------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/valid/interface.rs:1386`](naga/src/valid/interface.rs#L1386) | [`naga/src/valid/interface.rs:1386`](naga/src/valid/interface.rs#L1386) | **[Wave 2 Complete]** add span info to function arguments |
+| `RESOLVED` | [`prism/src/valid/interface.rs:1386`](prism/src/valid/interface.rs#L1386) | [`prism/src/valid/interface.rs:1386`](prism/src/valid/interface.rs#L1386) | **[Wave 2 Complete]** add span info to function arguments |
 
-### naga (valid/type.rs) (1 items)
+### prism (valid/type.rs) (1 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                | Etalon Target Path                                          | Description                                                                 |
 | :--------- | :---------------------------------------------------------- | :---------------------------------------------------------- | :-------------------------------------------------------------------------- |
-| `RESOLVED` | [`naga/src/valid/type.rs:753`](naga/src/valid/type.rs#L753) | [`naga/src/valid/type.rs:753`](naga/src/valid/type.rs#L753) | **[Wave 2 Complete]** this could be nicer. We want to allow some structures |
+| `RESOLVED` | [`prism/src/valid/type.rs:753`](prism/src/valid/type.rs#L753) | [`prism/src/valid/type.rs:753`](prism/src/valid/type.rs#L753) | **[Wave 2 Complete]** this could be nicer. We want to allow some structures |
 
-### other (naga-cli) (1 items)
+### other (prism-cli) (1 items)
 
 | Kind       | Upstream Path (`wgpu-trunk`)                                    | Etalon Target Path                                              | Description                                         |
 | :--------- | :-------------------------------------------------------------- | :-------------------------------------------------------------- | :-------------------------------------------------- |
-| `RESOLVED` | [`naga-cli/src/bin/naga.rs:507`](naga-cli/src/bin/naga.rs#L507) | [`naga-cli/src/bin/naga.rs:507`](naga-cli/src/bin/naga.rs#L507) | **[Wave 6 Complete]** read the parameters from RON? |
+| `RESOLVED` | [`prism-cli/src/bin/prism.rs:507`](prism-cli/src/bin/prism.rs#L507) | [`prism-cli/src/bin/prism.rs:507`](prism-cli/src/bin/prism.rs#L507) | **[Wave 6 Complete]** read the parameters from RON? |
 
 ### etalon-core (lock) (1 items)
 

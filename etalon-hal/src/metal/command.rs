@@ -50,7 +50,7 @@ impl Default for super::CommandState {
 
 /// Helper for passing encoders to `update_bind_group_state`.
 ///
-/// Combines [`naga::ShaderStage`] and an encoder of the appropriate type for
+/// Combines [`prism::ShaderStage`] and an encoder of the appropriate type for
 /// that stage.
 enum Encoder<'e> {
     Vertex(&'e ProtocolObject<dyn MTLRenderCommandEncoder>),
@@ -61,13 +61,13 @@ enum Encoder<'e> {
 }
 
 impl Encoder<'_> {
-    fn stage(&self) -> naga::ShaderStage {
+    fn stage(&self) -> prism::ShaderStage {
         match self {
-            Self::Vertex(_) => naga::ShaderStage::Vertex,
-            Self::Fragment(_) => naga::ShaderStage::Fragment,
-            Self::Task(_) => naga::ShaderStage::Task,
-            Self::Mesh(_) => naga::ShaderStage::Mesh,
-            Self::Compute(_) => naga::ShaderStage::Compute,
+            Self::Vertex(_) => prism::ShaderStage::Vertex,
+            Self::Fragment(_) => prism::ShaderStage::Fragment,
+            Self::Task(_) => prism::ShaderStage::Task,
+            Self::Mesh(_) => prism::ShaderStage::Mesh,
+            Self::Compute(_) => prism::ShaderStage::Compute,
         }
     }
 
@@ -317,7 +317,7 @@ impl super::CommandEncoder {
         group_index: u32,
         group: &super::BindGroup,
     ) {
-        use naga::ShaderStage as S;
+        use prism::ShaderStage as S;
         let resource_indices = match encoder.stage() {
             S::Vertex => &bg_info.base_resource_indices.vs,
             S::Fragment => &bg_info.base_resource_indices.fs,
@@ -351,7 +351,7 @@ impl super::CommandEncoder {
                     }
                     let index = (resource_indices.buffers + index) as usize;
                     encoder.set_buffer(buffer, offset as usize, index);
-                    let br = naga::ResourceBinding {
+                    let br = prism::ResourceBinding {
                         group: group_index,
                         binding: *binding_location,
                     };
@@ -368,7 +368,7 @@ impl super::CommandEncoder {
                     let buffer = Some(unsafe { ptr.as_ref() });
                     let index = (resource_indices.buffers + index) as usize;
                     encoder.set_buffer(buffer, 0, index);
-                    let br = naga::ResourceBinding {
+                    let br = prism::ResourceBinding {
                         group: group_index,
                         binding: *binding_location,
                     };
@@ -443,7 +443,7 @@ impl super::CommandState {
 
     fn make_sizes_buffer_update<'a>(
         &self,
-        stage: naga::ShaderStage,
+        stage: prism::ShaderStage,
         result_sizes: &'a mut Vec<u32>,
     ) -> Option<(u32, &'a [u32])> {
         let stage_info = &self.stage_infos[stage];
@@ -1326,7 +1326,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         if pipeline.vs_info.is_some() {
             if let Some((index, sizes)) = self
                 .state
-                .make_sizes_buffer_update(naga::ShaderStage::Vertex, &mut self.temp.binding_sizes)
+                .make_sizes_buffer_update(prism::ShaderStage::Vertex, &mut self.temp.binding_sizes)
             {
                 unsafe {
                     encoder.setVertexBytes_length_atIndex(
@@ -1340,7 +1340,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         if pipeline.fs_info.is_some() {
             if let Some((index, sizes)) = self
                 .state
-                .make_sizes_buffer_update(naga::ShaderStage::Fragment, &mut self.temp.binding_sizes)
+                .make_sizes_buffer_update(prism::ShaderStage::Fragment, &mut self.temp.binding_sizes)
             {
                 unsafe {
                     encoder.setFragmentBytes_length_atIndex(
@@ -1375,7 +1375,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             }
             if let Some((index, sizes)) = self
                 .state
-                .make_sizes_buffer_update(naga::ShaderStage::Task, &mut self.temp.binding_sizes)
+                .make_sizes_buffer_update(prism::ShaderStage::Task, &mut self.temp.binding_sizes)
             {
                 unsafe {
                     encoder.setObjectBytes_length_atIndex(
@@ -1394,7 +1394,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             // behave this way.
             if let Some((index, sizes)) = self
                 .state
-                .make_sizes_buffer_update(naga::ShaderStage::Mesh, &mut self.temp.binding_sizes)
+                .make_sizes_buffer_update(prism::ShaderStage::Mesh, &mut self.temp.binding_sizes)
             {
                 unsafe {
                     encoder.setMeshBytes_length_atIndex(
@@ -1442,7 +1442,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         if let Some((index, sizes)) = self
             .state
-            .make_sizes_buffer_update(naga::ShaderStage::Vertex, &mut self.temp.binding_sizes)
+            .make_sizes_buffer_update(prism::ShaderStage::Vertex, &mut self.temp.binding_sizes)
         {
             unsafe {
                 encoder.setVertexBytes_length_atIndex(
@@ -1780,7 +1780,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         if let Some((index, sizes)) = self
             .state
-            .make_sizes_buffer_update(naga::ShaderStage::Compute, &mut self.temp.binding_sizes)
+            .make_sizes_buffer_update(prism::ShaderStage::Compute, &mut self.temp.binding_sizes)
         {
             unsafe {
                 encoder.setBytes_length_atIndex(

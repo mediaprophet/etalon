@@ -357,27 +357,27 @@ mod tests {
     }
 
     #[test]
-    fn naga_parses_deferred_resolve_wgsl() {
+    fn prism_parses_deferred_resolve_wgsl() {
         let source = DEFERRED_RESOLVE_WGSL;
         assert!(
             source.contains("@compute @workgroup_size(8, 8, 1)")
                 && source.contains("fn cs_deferred_resolve"),
             "DEFERRED_RESOLVE_WGSL must contain compute entry point"
         );
-        let module = naga::front::wgsl::parse_str(source)
-            .expect("DEFERRED_RESOLVE_WGSL must parse with Naga");
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::default(),
+        let module = prism::front::wgsl::parse_str(source)
+            .expect("DEFERRED_RESOLVE_WGSL must parse with Prism");
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::default(),
         )
         .validate(&module)
-        .expect("DEFERRED_RESOLVE_WGSL must validate with Naga");
+        .expect("DEFERRED_RESOLVE_WGSL must validate with Prism");
     }
 
     #[test]
     fn deferred_resolve_cmf_cpu_wgsl_parity_under_1e6() {
         use super::super::basis::{
-            test_naga_eval::{parse_validate_and_eval, Val},
+            test_prism_eval::{parse_validate_and_eval, Val},
             CIE1931_WYMAN_WGSL,
         };
 

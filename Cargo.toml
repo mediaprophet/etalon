@@ -7,13 +7,13 @@ members = [
     "examples/standalone/*",
     "examples/bug-repro/*",
     "lock-analyzer",
-    "naga-cli",
-    "naga-test",
-    "naga-types",
-    "naga",
-    "naga/fuzz",
-    "naga/hlsl-snapshots",
-    "naga/xtask",
+    "prism-cli",
+    "prism-test",
+    "prism-types",
+    "prism",
+    "prism/fuzz",
+    "prism/hlsl-snapshots",
+    "prism/xtask",
     "player",
     "tests",
     "etalon-core",
@@ -22,7 +22,7 @@ members = [
     "etalon-core-remote-types",
     "etalon-hal",
     "etalon-info",
-    "etalon-naga-bridge",
+    "etalon-prism-bridge",
     "etalon-sync",
     "etalon-types",
     "etalon",
@@ -37,13 +37,13 @@ default-members = [
     "examples/standalone/*",
     "examples/bug-repro/*",
     "lock-analyzer",
-    "naga-cli",
-    "naga-test",
-    "naga-types",
-    "naga",
-    "naga/fuzz",
-    "naga/hlsl-snapshots",
-    "naga/xtask",
+    "prism-cli",
+    "prism-test",
+    "prism-types",
+    "prism",
+    "prism/fuzz",
+    "prism/hlsl-snapshots",
+    "prism/xtask",
     "player",
     "tests",
     "etalon-core",
@@ -52,7 +52,7 @@ default-members = [
     "etalon-core-remote-types",
     "etalon-hal",
     "etalon-info",
-    "etalon-naga-bridge",
+    "etalon-prism-bridge",
     "etalon-sync",
     "etalon-types",
     "etalon",
@@ -163,9 +163,9 @@ version = "0.0.3"
 publish = false
 
 [workspace.dependencies]
-naga = { version = "0.0.3", path = "./naga" }
-naga-test = { path = "./naga-test" }
-naga-types = { version = "0.0.3", path = "./naga-types" }
+prism = { version = "0.0.3", path = "./prism" }
+prism-test = { path = "./prism-test" }
+prism-types = { version = "0.0.3", path = "./prism-types" }
 etalon = { version = "0.0.3", path = "./etalon", default-features = false, features = [
     "std",
     "serde",
@@ -182,7 +182,7 @@ etalon-core = { version = "0.0.3", path = "./etalon-core", default-features = fa
 etalon-core-remote = { version = "0.0.3", path = "./etalon-core-remote" }
 etalon-core-remote-types = { version = "0.0.3", path = "./etalon-core-remote-types" }
 etalon-hal = { version = "0.0.3", path = "./etalon-hal", default-features = false }
-etalon-naga-bridge = { version = "0.0.3", path = "./etalon-naga-bridge" }
+etalon-prism-bridge = { version = "0.0.3", path = "./etalon-prism-bridge" }
 etalon-sync = { version = "0.0.3", path = "./etalon-sync", default-features = false }
 etalon-test = { version = "0.0.3", path = "./tests" }
 etalon-types = { version = "0.0.3", path = "./etalon-types", default-features = false }
@@ -214,9 +214,9 @@ anvil-gpu = { git = "https://github.com/mediaprophet/anvil.git", rev = "10a0d68b
 vibescript-abi = { version = "0.0.41", git = "https://github.com/mediaprophet/vibe-script.git", rev = "a46fece984f9ffc06dc07773d2c9e7c3e9a736ce", default-features = false }
 
 # These _cannot_ have a version specified. If it does, crates.io will look
-# for a version of the package on crates when we publish naga. Path dependencies
+# for a version of the package on crates when we publish prism. Path dependencies
 # are allowed through though.
-hlsl-snapshots = { path = "naga/hlsl-snapshots" }
+hlsl-snapshots = { path = "prism/hlsl-snapshots" }
 
 etalon-core-deps-linux-android-bsd = { version = "0.0.3", path = "./etalon-core/platform-deps/linux-android-bsd" }
 etalon-core-deps-windows = { version = "0.0.3", path = "./etalon-core/platform-deps/windows" }

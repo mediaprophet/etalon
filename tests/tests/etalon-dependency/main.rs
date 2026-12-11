@@ -133,23 +133,23 @@ fn wasm32_without_webgl_or_noop_does_not_depend_on_etalon_core() {
 }
 
 #[test]
-fn wasm32_with_webgpu_and_wgsl_does_not_depend_on_naga() {
+fn wasm32_with_webgpu_and_wgsl_does_not_depend_on_prism() {
     check_feature_dependency(Requirement {
-        human_readable_name: "wasm32 with `webgpu` and `wgsl` feature does not depend on `naga`",
+        human_readable_name: "wasm32 with `webgpu` and `wgsl` feature does not depend on `prism`",
         target: "wasm32-unknown-unknown",
         packages: &["etalon"],
         features: &["webgpu", "wgsl"],
         default_features: false,
-        search_terms: &[Search::Negative("naga")],
+        search_terms: &[Search::Negative("prism")],
     });
 
     check_feature_dependency(Requirement {
-        human_readable_name: "wasm32 with only `webgpu` feature does not depend on `naga`",
+        human_readable_name: "wasm32 with only `webgpu` feature does not depend on `prism`",
         target: "wasm32-unknown-unknown",
         packages: &["etalon-examples"],
         features: &["webgpu"],
         default_features: false,
-        search_terms: &[Search::Negative("naga")],
+        search_terms: &[Search::Negative("prism")],
     });
 }
 

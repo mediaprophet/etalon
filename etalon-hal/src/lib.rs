@@ -245,7 +245,7 @@
 extern crate alloc;
 extern crate etalon_types as wgt;
 #[allow(unused_extern_crates)]
-extern crate naga_types as nt;
+extern crate prism_types as nt;
 // Each of these backends needs `std` in some fashion; usually `std::thread` functions.
 #[cfg(any(dx12, gles_with_std, metal, vulkan, test))]
 #[macro_use]
@@ -552,7 +552,7 @@ pub enum PipelineError {
     #[error("Linkage failed for stage {0:?}: {1}")]
     Linkage(wgt::ShaderStages, String),
     #[error("Entry point for stage {0:?} is invalid")]
-    EntryPoint(naga::ShaderStage),
+    EntryPoint(prism::ShaderStage),
     #[error(transparent)]
     Device(#[from] DeviceError),
     #[error("Pipeline constant error for stage {0:?}: {1}")]
@@ -2582,28 +2582,28 @@ pub struct CommandEncoderDescriptor<'a, Q: DynQueue + ?Sized> {
     pub queue: &'a Q,
 }
 
-/// Naga shader module.
+/// Prism shader module.
 #[derive(Default)]
-pub struct NagaShader {
+pub struct PrismShader {
     /// Shader module IR.
-    pub module: Cow<'static, naga::Module>,
+    pub module: Cow<'static, prism::Module>,
     /// Analysis information of the module.
-    pub info: naga::valid::ModuleInfo,
+    pub info: prism::valid::ModuleInfo,
     /// Source codes for debug
     pub debug_source: Option<DebugSource>,
 }
 
 // Custom implementation avoids the need to generate Debug impl code
-// for the whole Naga module and info.
-impl fmt::Debug for NagaShader {
+// for the whole Prism module and info.
+impl fmt::Debug for PrismShader {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "Naga shader")
+        write!(formatter, "Prism shader")
     }
 }
 
 /// Shader input.
 pub enum ShaderInput<'a> {
-    Naga(NagaShader),
+    Prism(PrismShader),
     MetalLib {
         file: &'a [u8],
         num_workgroups: hashbrown::HashMap<String, (u32, u32, u32)>,
@@ -2629,7 +2629,7 @@ impl fmt::Debug for ShaderInput<'_> {
         match self {
             // Don't include the entire shader source, especially for binary formats, because it
             // would be spammy.
-            Self::Naga { .. } => f.debug_tuple("Naga").finish_non_exhaustive(),
+            Self::Prism { .. } => f.debug_tuple("Prism").finish_non_exhaustive(),
             Self::MetalLib { .. } => f.debug_tuple("MetalLib").finish_non_exhaustive(),
             Self::Msl { .. } => f.debug_tuple("Msl").finish_non_exhaustive(),
             Self::SpirV { .. } => f.debug_tuple("SpirV").finish_non_exhaustive(),
@@ -2667,7 +2667,7 @@ pub struct ProgrammableStage<'a, M: DynShaderModule + ?Sized> {
     ///  in the shader.
     pub entry_point: &'a str,
     /// Pipeline constants
-    pub constants: &'a naga::back::PipelineConstants,
+    pub constants: &'a prism::back::PipelineConstants,
     /// Whether workgroup scoped memory will be initialized with zero values for this stage.
     ///
     /// This is required by the WebGPU spec, but may have overhead which can be avoided

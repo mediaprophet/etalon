@@ -52,7 +52,7 @@ pub use ir::{
     TensorViewDesc,
 };
 pub use ir_builtins::BuiltinKernel;
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 pub use layout_verifier::verify_wgsl_struct_layout;
 pub use layout_verifier::{LayoutMismatchError, VerifiedFieldLayout, VerifiedStructLayout};
 pub use routing::{
@@ -60,7 +60,7 @@ pub use routing::{
     RoutePreference, RouteReason, RoutedShader,
 };
 pub use schedule::{AdapterConstraints, Schedule, ScheduleSpace, TileConfig, WorkgroupSize};
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 pub use wesl_linker::{
     validate_linked_multi_backend, GlslEntryPointOutput, MultiBackendValidationConfig,
     MultiBackendValidationReport,
@@ -70,7 +70,7 @@ pub use wesl_linker::{LinkedWeslShader, WeslError, WeslModuleRegistry, WeslPacka
 pub const FORGE_SCHEMA_VERSION: &str = "0.0.1-etalon";
 pub const FORGE_SCHEMA_VERSION_NUM: u32 = 1;
 pub const WGPU_API_VERSION: &str = "30.0.0-etalon";
-pub const NAGA_API_VERSION: &str = "30.0.0-etalon";
+pub const PRISM_API_VERSION: &str = "30.0.0-etalon";
 pub const CUDARC_API_VERSION: &str = "0.12";
 pub const FORGE_CACHE_MAGIC: [u8; 8] = *b"ETALFORG";
 

@@ -19,7 +19,7 @@ extern crate std;
 
 extern crate alloc;
 
-extern crate naga_types as nt;
+extern crate prism_types as nt;
 
 use core::{fmt, hash::Hash, time::Duration};
 

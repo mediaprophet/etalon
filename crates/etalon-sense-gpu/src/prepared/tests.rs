@@ -41,12 +41,12 @@ fn malformed_requests_are_rejected_without_device_access() {
 fn prepared_shader_matches_uniform_contract_and_validates() {
     let shader = setup::shader().unwrap();
     assert_eq!(shader.kernel_id, "iq-power-i16");
-    let module = naga::front::wgsl::parse_str(&shader.source).unwrap();
+    let module = prism::front::wgsl::parse_str(&shader.source).unwrap();
     assert_eq!(module.entry_points[0].name, "iq_power_i16");
     assert_eq!(module.entry_points[0].workgroup_size, [64, 1, 1]);
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::empty(),
+    prism::valid::Validator::new(
+        prism::valid::ValidationFlags::all(),
+        prism::valid::Capabilities::empty(),
     )
     .validate(&module)
     .unwrap();
@@ -60,8 +60,8 @@ fn prepared_shader_matches_uniform_contract_and_validates() {
         })
         .unwrap()
         .1;
-    assert_eq!(uniform.space, naga::AddressSpace::Uniform);
-    let naga::TypeInner::Struct { members, span } = &module.types[uniform.ty].inner else {
+    assert_eq!(uniform.space, prism::AddressSpace::Uniform);
+    let prism::TypeInner::Struct { members, span } = &module.types[uniform.ty].inner else {
         panic!("IQ parameters must be a uniform struct");
     };
     assert_eq!(*span, 16);

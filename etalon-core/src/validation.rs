@@ -29,9 +29,9 @@ enum ResourceType {
         minimum_binding_size: wgt::BufferSize,
     },
     Texture {
-        dim: naga::ImageDimension,
+        dim: prism::ImageDimension,
         arrayed: bool,
-        class: naga::ImageClass,
+        class: prism::ImageClass,
     },
     Sampler {
         comparison: bool,
@@ -55,7 +55,7 @@ impl From<&ResourceType> for BindingTypeName {
         match ty {
             ResourceType::Buffer { .. } => BindingTypeName::Buffer,
             ResourceType::Texture {
-                class: naga::ImageClass::External,
+                class: prism::ImageClass::External,
                 ..
             } => BindingTypeName::ExternalTexture,
             ResourceType::Texture { .. } => BindingTypeName::Texture,
@@ -82,16 +82,16 @@ impl From<&BindingType> for BindingTypeName {
 struct Resource {
     #[allow(unused)]
     name: Option<String>,
-    bind: naga::ResourceBinding,
+    bind: prism::ResourceBinding,
     ty: ResourceType,
-    class: naga::AddressSpace,
+    class: prism::AddressSpace,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NumericDimension {
     Scalar,
-    Vector(naga::VectorSize),
-    Matrix(naga::VectorSize, naga::VectorSize),
+    Vector(prism::VectorSize),
+    Matrix(prism::VectorSize, prism::VectorSize),
 }
 
 impl fmt::Display for NumericDimension {
@@ -107,7 +107,7 @@ impl fmt::Display for NumericDimension {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NumericType {
     dim: NumericDimension,
-    scalar: naga::Scalar,
+    scalar: prism::Scalar,
 }
 
 impl fmt::Display for NumericType {
@@ -125,8 +125,8 @@ impl fmt::Display for NumericType {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InterfaceVar {
     pub ty: NumericType,
-    interpolation: Option<naga::Interpolation>,
-    sampling: Option<naga::Sampling>,
+    interpolation: Option<prism::Interpolation>,
+    sampling: Option<prism::Sampling>,
     per_primitive: bool,
 }
 
@@ -161,8 +161,8 @@ impl fmt::Display for InterfaceVar {
 enum Varying {
     /// A [user-defined input or output][uio].
     ///
-    /// In WGSL, this is a value with a `@location` attribute. In Naga terms,
-    /// these are the entry point's [`naga::Binding::Location`] inputs/outputs.
+    /// In WGSL, this is a value with a `@location` attribute. In Prism terms,
+    /// these are the entry point's [`prism::Binding::Location`] inputs/outputs.
     ///
     /// [uio]: https://www.w3.org/TR/WGSL/#user-defined-inputs-outputs
     UserDefined { location: u32, iv: InterfaceVar },
@@ -230,60 +230,60 @@ enum BuiltIn {
 }
 
 impl BuiltIn {
-    pub fn to_naga(&self) -> naga::BuiltIn {
+    pub fn to_prism(&self) -> prism::BuiltIn {
         match self {
-            &Self::Position { invariant } => naga::BuiltIn::Position { invariant },
-            Self::ViewIndex => naga::BuiltIn::ViewIndex,
-            Self::BaseInstance => naga::BuiltIn::BaseInstance,
-            Self::BaseVertex => naga::BuiltIn::BaseVertex,
-            Self::ClipDistances { .. } => naga::BuiltIn::ClipDistances,
-            Self::CullDistance => naga::BuiltIn::CullDistance,
-            Self::InstanceIndex => naga::BuiltIn::InstanceIndex,
-            Self::PointSize => naga::BuiltIn::PointSize,
-            Self::VertexIndex => naga::BuiltIn::VertexIndex,
-            Self::DrawIndex => naga::BuiltIn::DrawIndex,
-            Self::FragDepth => naga::BuiltIn::FragDepth,
-            Self::PointCoord => naga::BuiltIn::PointCoord,
-            Self::FrontFacing => naga::BuiltIn::FrontFacing,
-            Self::PrimitiveIndex => naga::BuiltIn::PrimitiveIndex,
-            Self::Barycentric { perspective } => naga::BuiltIn::Barycentric {
+            &Self::Position { invariant } => prism::BuiltIn::Position { invariant },
+            Self::ViewIndex => prism::BuiltIn::ViewIndex,
+            Self::BaseInstance => prism::BuiltIn::BaseInstance,
+            Self::BaseVertex => prism::BuiltIn::BaseVertex,
+            Self::ClipDistances { .. } => prism::BuiltIn::ClipDistances,
+            Self::CullDistance => prism::BuiltIn::CullDistance,
+            Self::InstanceIndex => prism::BuiltIn::InstanceIndex,
+            Self::PointSize => prism::BuiltIn::PointSize,
+            Self::VertexIndex => prism::BuiltIn::VertexIndex,
+            Self::DrawIndex => prism::BuiltIn::DrawIndex,
+            Self::FragDepth => prism::BuiltIn::FragDepth,
+            Self::PointCoord => prism::BuiltIn::PointCoord,
+            Self::FrontFacing => prism::BuiltIn::FrontFacing,
+            Self::PrimitiveIndex => prism::BuiltIn::PrimitiveIndex,
+            Self::Barycentric { perspective } => prism::BuiltIn::Barycentric {
                 perspective: *perspective,
             },
-            Self::SampleIndex => naga::BuiltIn::SampleIndex,
-            Self::SampleMask => naga::BuiltIn::SampleMask,
-            Self::GlobalInvocationId => naga::BuiltIn::GlobalInvocationId,
-            Self::LocalInvocationId => naga::BuiltIn::LocalInvocationId,
-            Self::LocalInvocationIndex => naga::BuiltIn::LocalInvocationIndex,
-            Self::WorkGroupId => naga::BuiltIn::WorkGroupId,
-            Self::WorkGroupSize => naga::BuiltIn::WorkGroupSize,
-            Self::NumWorkGroups => naga::BuiltIn::NumWorkGroups,
-            Self::NumSubgroups => naga::BuiltIn::NumSubgroups,
-            Self::SubgroupId => naga::BuiltIn::SubgroupId,
-            Self::SubgroupSize => naga::BuiltIn::SubgroupSize,
-            Self::SubgroupInvocationId => naga::BuiltIn::SubgroupInvocationId,
-            Self::MeshTaskSize => naga::BuiltIn::MeshTaskSize,
-            Self::CullPrimitive => naga::BuiltIn::CullPrimitive,
-            Self::PointIndex => naga::BuiltIn::PointIndex,
-            Self::LineIndices => naga::BuiltIn::LineIndices,
-            Self::TriangleIndices => naga::BuiltIn::TriangleIndices,
-            Self::VertexCount => naga::BuiltIn::VertexCount,
-            Self::Vertices => naga::BuiltIn::Vertices,
-            Self::PrimitiveCount => naga::BuiltIn::PrimitiveCount,
-            Self::Primitives => naga::BuiltIn::Primitives,
-            Self::RayInvocationId => naga::BuiltIn::RayInvocationId,
-            Self::NumRayInvocations => naga::BuiltIn::NumRayInvocations,
-            Self::InstanceCustomData => naga::BuiltIn::InstanceCustomData,
-            Self::GeometryIndex => naga::BuiltIn::GeometryIndex,
-            Self::WorldRayOrigin => naga::BuiltIn::WorldRayOrigin,
-            Self::WorldRayDirection => naga::BuiltIn::WorldRayDirection,
-            Self::ObjectRayOrigin => naga::BuiltIn::ObjectRayOrigin,
-            Self::ObjectRayDirection => naga::BuiltIn::ObjectRayDirection,
-            Self::RayTmin => naga::BuiltIn::RayTmin,
-            Self::RayTCurrentMax => naga::BuiltIn::RayTCurrentMax,
-            Self::ObjectToWorld => naga::BuiltIn::ObjectToWorld,
-            Self::WorldToObject => naga::BuiltIn::WorldToObject,
-            Self::HitKind => naga::BuiltIn::HitKind,
-            Self::HitBarycentrics => naga::BuiltIn::HitBarycentrics,
+            Self::SampleIndex => prism::BuiltIn::SampleIndex,
+            Self::SampleMask => prism::BuiltIn::SampleMask,
+            Self::GlobalInvocationId => prism::BuiltIn::GlobalInvocationId,
+            Self::LocalInvocationId => prism::BuiltIn::LocalInvocationId,
+            Self::LocalInvocationIndex => prism::BuiltIn::LocalInvocationIndex,
+            Self::WorkGroupId => prism::BuiltIn::WorkGroupId,
+            Self::WorkGroupSize => prism::BuiltIn::WorkGroupSize,
+            Self::NumWorkGroups => prism::BuiltIn::NumWorkGroups,
+            Self::NumSubgroups => prism::BuiltIn::NumSubgroups,
+            Self::SubgroupId => prism::BuiltIn::SubgroupId,
+            Self::SubgroupSize => prism::BuiltIn::SubgroupSize,
+            Self::SubgroupInvocationId => prism::BuiltIn::SubgroupInvocationId,
+            Self::MeshTaskSize => prism::BuiltIn::MeshTaskSize,
+            Self::CullPrimitive => prism::BuiltIn::CullPrimitive,
+            Self::PointIndex => prism::BuiltIn::PointIndex,
+            Self::LineIndices => prism::BuiltIn::LineIndices,
+            Self::TriangleIndices => prism::BuiltIn::TriangleIndices,
+            Self::VertexCount => prism::BuiltIn::VertexCount,
+            Self::Vertices => prism::BuiltIn::Vertices,
+            Self::PrimitiveCount => prism::BuiltIn::PrimitiveCount,
+            Self::Primitives => prism::BuiltIn::Primitives,
+            Self::RayInvocationId => prism::BuiltIn::RayInvocationId,
+            Self::NumRayInvocations => prism::BuiltIn::NumRayInvocations,
+            Self::InstanceCustomData => prism::BuiltIn::InstanceCustomData,
+            Self::GeometryIndex => prism::BuiltIn::GeometryIndex,
+            Self::WorldRayOrigin => prism::BuiltIn::WorldRayOrigin,
+            Self::WorldRayDirection => prism::BuiltIn::WorldRayDirection,
+            Self::ObjectRayOrigin => prism::BuiltIn::ObjectRayOrigin,
+            Self::ObjectRayDirection => prism::BuiltIn::ObjectRayDirection,
+            Self::RayTmin => prism::BuiltIn::RayTmin,
+            Self::RayTCurrentMax => prism::BuiltIn::RayTCurrentMax,
+            Self::ObjectToWorld => prism::BuiltIn::ObjectToWorld,
+            Self::WorldToObject => prism::BuiltIn::WorldToObject,
+            Self::HitKind => prism::BuiltIn::HitKind,
+            Self::HitBarycentrics => prism::BuiltIn::HitBarycentrics,
         }
     }
 }
@@ -295,7 +295,7 @@ struct EntryPointMeshInfo {
     primitive_topology: wgt::PrimitiveTopology,
 }
 
-/// The [shader interface][si] of an entry point in a [`naga::Module`].
+/// The [shader interface][si] of an entry point in a [`prism::Module`].
 ///
 /// [si]: https://www.w3.org/TR/WGSL/#shader-interface
 #[derive(Debug, Default)]
@@ -325,22 +325,22 @@ struct EntryPoint {
     /// Handles here refer to elements of [`Interface::resources`].
     ///
     /// [ri]: https://www.w3.org/TR/WGSL/#resource-interface
-    resources: Vec<naga::Handle<Resource>>,
+    resources: Vec<prism::Handle<Resource>>,
 
     /// Pairs of (texture, sampler) handles that this entry point uses
     /// together.
     ///
-    /// This is the same information that Naga provides in
-    /// [`naga::valid::FunctionInfo::sampling_set`] (used for generating GLSL),
+    /// This is the same information that Prism provides in
+    /// [`prism::valid::FunctionInfo::sampling_set`] (used for generating GLSL),
     /// but adjusted to use handles referring to [`Interface::resources`].
-    sampling_pairs: FastHashSet<(naga::Handle<Resource>, naga::Handle<Resource>)>,
+    sampling_pairs: FastHashSet<(prism::Handle<Resource>, prism::Handle<Resource>)>,
 
     /// This entry point's workgroup size, if it is a [compute-like] shader
     /// (`compute`, `task`, or `mesh`).
     ///
     /// For non-compute-like entry points, this is `[0, 0, 0]`.
     ///
-    /// [compute-like]: naga::ShaderStage::compute_like
+    /// [compute-like]: prism::ShaderStage::compute_like
     workgroup_size: [u32; 3],
 
     /// Indicates that the entry point uses dual source blending.
@@ -354,14 +354,14 @@ struct EntryPoint {
     mesh_info: Option<EntryPointMeshInfo>,
 
     /// Size of the immediate data, and which slots this entry point uses.
-    immediate_usage: naga::valid::ImmediateUsage,
+    immediate_usage: prism::valid::ImmediateUsage,
 }
 
 #[derive(Debug, Hash, PartialEq, Eq)]
-struct EntryPointKey(naga::ShaderStage, String);
+struct EntryPointKey(prism::ShaderStage, String);
 
 #[derive(Debug, Hash, PartialEq, Eq)]
-struct EntryPointKeyRef<'a>(naga::ShaderStage, &'a str);
+struct EntryPointKeyRef<'a>(prism::ShaderStage, &'a str);
 
 impl hashbrown::Equivalent<EntryPointKey> for EntryPointKeyRef<'_> {
     fn equivalent(&self, key: &EntryPointKey) -> bool {
@@ -369,7 +369,7 @@ impl hashbrown::Equivalent<EntryPointKey> for EntryPointKeyRef<'_> {
     }
 }
 
-/// A summary of the [shader interfaces][si] of the entry points in a [`naga::Module`].
+/// A summary of the [shader interfaces][si] of the entry points in a [`prism::Module`].
 ///
 /// [si]: https://www.w3.org/TR/WGSL/#shader-interface
 #[derive(Debug)]
@@ -387,15 +387,15 @@ pub struct Interface {
     /// `@group` and `@binding` attributes.
     ///
     /// Fields of [`EntryPoint`] like [`resources`] and [`sampling_pairs`] refer to
-    /// elements in this arena by [`naga::Handle`].
+    /// elements in this arena by [`prism::Handle`].
     ///
     /// [`resources`]: EntryPoint::resources
     /// [`sampling_pairs`]: EntryPoint::sampling_pairs
-    resources: naga::Arena<Resource>,
+    resources: prism::Arena<Resource>,
 
-    /// The shader interface of each [`naga::EntryPoint`] in the module.
+    /// The shader interface of each [`prism::EntryPoint`] in the module.
     ///
-    /// This table is keyed by (stage, name) pairs: [`naga::Module`]s are
+    /// This table is keyed by (stage, name) pairs: [`prism::Module`]s are
     /// allowed to contain multiple entry points with the same name, as long as
     /// they are for different shader stages.
     entry_points: FastHashMap<EntryPointKey, EntryPoint>,
@@ -417,11 +417,11 @@ pub enum BindingError {
     },
     #[error("Storage class {binding:?} doesn't match the shader {shader:?}")]
     WrongAddressSpace {
-        binding: naga::AddressSpace,
-        shader: naga::AddressSpace,
+        binding: prism::AddressSpace,
+        shader: prism::AddressSpace,
     },
     #[error("Address space {space:?} is not a valid Buffer address space")]
-    WrongBufferAddressSpace { space: naga::AddressSpace },
+    WrongBufferAddressSpace { space: prism::AddressSpace },
     #[error("Buffer structure size {buffer_size}, added to one element of an unbound array, if it's the last field, ended up greater than the given `min_binding_size`, which is {min_binding_size}")]
     WrongBufferSize {
         buffer_size: wgt::BufferSize,
@@ -429,14 +429,14 @@ pub enum BindingError {
     },
     #[error("View dimension {dim:?} (is array: {is_array}) doesn't match the binding {binding:?}")]
     WrongTextureViewDimension {
-        dim: naga::ImageDimension,
+        dim: prism::ImageDimension,
         is_array: bool,
         binding: BindingType,
     },
     #[error("Texture class {binding:?} doesn't match the shader {shader:?}")]
     WrongTextureClass {
-        binding: naga::ImageClass,
-        shader: naga::ImageClass,
+        binding: prism::ImageClass,
+        shader: prism::ImageClass,
     },
     #[error("Comparison flag doesn't match the shader")]
     WrongSamplerComparison,
@@ -475,9 +475,9 @@ pub enum InputError {
     #[error("Input type is not compatible with the provided {0}")]
     WrongType(NumericType),
     #[error("Input interpolation doesn't match provided {0:?}")]
-    InterpolationMismatch(Option<naga::Interpolation>),
+    InterpolationMismatch(Option<prism::Interpolation>),
     #[error("Input sampling doesn't match provided {0:?}")]
-    SamplingMismatch(Option<naga::Sampling>),
+    SamplingMismatch(Option<prism::Sampling>),
     #[error("Pipeline input has per_primitive={pipeline_input}, but shader expects per_primitive={shader}")]
     WrongPerPrimitive { pipeline_input: bool, shader: bool },
 }
@@ -497,14 +497,14 @@ pub enum StageError {
     #[error("Unable to find entry point `{name}` for stage `{stage:?}`")]
     NoEntryPointWithNameForStage {
         name: String,
-        stage: naga::ShaderStage,
+        stage: prism::ShaderStage,
     },
     #[error(
         "Unable to select an entry point: no entry points found in the provided shader module"
     )]
     NoEntryPoints,
     #[error("No entry point found for stage `{0:?}`")]
-    NoEntryPointForStage(naga::ShaderStage),
+    NoEntryPointForStage(prism::ShaderStage),
     #[error(
         "Unable to select an entry point: \
         multiple entry points were found in the provided shader module, \
@@ -512,15 +512,15 @@ pub enum StageError {
     )]
     AmbiguousEntryPoint,
     #[error("More than one entry point present in module for stage `{0:?}`, entry point name must be provided")]
-    AmbiguousEntryPointForStage(naga::ShaderStage),
+    AmbiguousEntryPointForStage(prism::ShaderStage),
     #[error(transparent)]
     InvalidWorkgroupSize(#[from] InvalidWorkgroupSizeError),
     #[error("Shader global {0:?} is not available in the pipeline layout")]
-    Binding(naga::ResourceBinding, #[source] BindingError),
+    Binding(prism::ResourceBinding, #[source] BindingError),
     #[error("Unable to filter the texture ({texture:?}) by the sampler ({sampler:?})")]
     Filtering {
-        texture: naga::ResourceBinding,
-        sampler: naga::ResourceBinding,
+        texture: prism::ResourceBinding,
+        sampler: prism::ResourceBinding,
         #[source]
         error: FilteringError,
     },
@@ -662,8 +662,8 @@ impl WebGpuError for StageError {
     }
 }
 
-pub use etalon_naga_bridge::map_storage_format_from_naga;
-pub use etalon_naga_bridge::map_storage_format_to_naga;
+pub use etalon_prism_bridge::map_storage_format_from_prism;
+pub use etalon_prism_bridge::map_storage_format_to_prism;
 
 impl Resource {
     fn check_binding_use(&self, entry: &BindGroupLayoutEntry) -> Result<(), BindingError> {
@@ -678,12 +678,12 @@ impl Resource {
                         min_binding_size,
                     } => {
                         let class = match ty {
-                            wgt::BufferBindingType::Uniform => naga::AddressSpace::Uniform,
+                            wgt::BufferBindingType::Uniform => prism::AddressSpace::Uniform,
                             wgt::BufferBindingType::Storage { read_only } => {
-                                let mut naga_access = naga::StorageAccess::LOAD;
-                                naga_access.set(naga::StorageAccess::STORE, !read_only);
-                                naga::AddressSpace::Storage {
-                                    access: naga_access,
+                                let mut prism_access = prism::StorageAccess::LOAD;
+                                prism_access.set(prism::StorageAccess::STORE, !read_only);
+                                prism::AddressSpace::Storage {
+                                    access: prism_access,
                                 }
                             }
                         };
@@ -744,8 +744,8 @@ impl Resource {
                 };
                 if arrayed {
                     match (dim, view_dimension) {
-                        (naga::ImageDimension::D2, wgt::TextureViewDimension::D2Array) => (),
-                        (naga::ImageDimension::Cube, wgt::TextureViewDimension::CubeArray) => (),
+                        (prism::ImageDimension::D2, wgt::TextureViewDimension::D2Array) => (),
+                        (prism::ImageDimension::Cube, wgt::TextureViewDimension::CubeArray) => (),
                         _ => {
                             return Err(BindingError::WrongTextureViewDimension {
                                 dim,
@@ -756,10 +756,10 @@ impl Resource {
                     }
                 } else {
                     match (dim, view_dimension) {
-                        (naga::ImageDimension::D1, wgt::TextureViewDimension::D1) => (),
-                        (naga::ImageDimension::D2, wgt::TextureViewDimension::D2) => (),
-                        (naga::ImageDimension::D3, wgt::TextureViewDimension::D3) => (),
-                        (naga::ImageDimension::Cube, wgt::TextureViewDimension::Cube) => (),
+                        (prism::ImageDimension::D1, wgt::TextureViewDimension::D1) => (),
+                        (prism::ImageDimension::D2, wgt::TextureViewDimension::D2) => (),
+                        (prism::ImageDimension::D3, wgt::TextureViewDimension::D3) => (),
+                        (prism::ImageDimension::Cube, wgt::TextureViewDimension::Cube) => (),
                         _ => {
                             return Err(BindingError::WrongTextureViewDimension {
                                 dim,
@@ -776,19 +776,19 @@ impl Resource {
                         multisampled: multi,
                     } => {
                         let binding_class = match sample_type {
-                            wgt::TextureSampleType::Float { .. } => naga::ImageClass::Sampled {
-                                kind: naga::ScalarKind::Float,
+                            wgt::TextureSampleType::Float { .. } => prism::ImageClass::Sampled {
+                                kind: prism::ScalarKind::Float,
                                 multi,
                             },
-                            wgt::TextureSampleType::Sint => naga::ImageClass::Sampled {
-                                kind: naga::ScalarKind::Sint,
+                            wgt::TextureSampleType::Sint => prism::ImageClass::Sampled {
+                                kind: prism::ScalarKind::Sint,
                                 multi,
                             },
-                            wgt::TextureSampleType::Uint => naga::ImageClass::Sampled {
-                                kind: naga::ScalarKind::Uint,
+                            wgt::TextureSampleType::Uint => prism::ImageClass::Sampled {
+                                kind: prism::ScalarKind::Uint,
                                 multi,
                             },
-                            wgt::TextureSampleType::Depth => naga::ImageClass::Depth { multi },
+                            wgt::TextureSampleType::Depth => prism::ImageClass::Depth { multi },
                         };
                         if shader_class == binding_class {
                             Ok(())
@@ -801,39 +801,39 @@ impl Resource {
                         format: wgt_binding_format,
                         view_dimension: _,
                     } => {
-                        const LOAD_STORE: naga::StorageAccess =
-                            naga::StorageAccess::LOAD.union(naga::StorageAccess::STORE);
-                        let binding_format = map_storage_format_to_naga(wgt_binding_format)
+                        const LOAD_STORE: prism::StorageAccess =
+                            prism::StorageAccess::LOAD.union(prism::StorageAccess::STORE);
+                        let binding_format = map_storage_format_to_prism(wgt_binding_format)
                             .ok_or(BindingError::BadStorageFormat(wgt_binding_format))?;
                         let binding_access = match wgt_binding_access {
-                            wgt::StorageTextureAccess::ReadOnly => naga::StorageAccess::LOAD,
-                            wgt::StorageTextureAccess::WriteOnly => naga::StorageAccess::STORE,
+                            wgt::StorageTextureAccess::ReadOnly => prism::StorageAccess::LOAD,
+                            wgt::StorageTextureAccess::WriteOnly => prism::StorageAccess::STORE,
                             wgt::StorageTextureAccess::ReadWrite => LOAD_STORE,
                             wgt::StorageTextureAccess::Atomic => {
-                                naga::StorageAccess::ATOMIC | LOAD_STORE
+                                prism::StorageAccess::ATOMIC | LOAD_STORE
                             }
                         };
                         match shader_class {
                             // Formats must match exactly. A write-only shader (but not a
                             // read-only shader) is compatible with a read-write binding.
-                            naga::ImageClass::Storage {
+                            prism::ImageClass::Storage {
                                 format: shader_format,
                                 access: shader_access,
                             } if shader_format == binding_format
                                 && (shader_access == binding_access
-                                    || shader_access == naga::StorageAccess::STORE
+                                    || shader_access == prism::StorageAccess::STORE
                                         && binding_access == LOAD_STORE) =>
                             {
                                 Ok(())
                             }
-                            _ => Err(naga::ImageClass::Storage {
+                            _ => Err(prism::ImageClass::Storage {
                                 format: binding_format,
                                 access: binding_access,
                             }),
                         }
                     }
                     BindingType::ExternalTexture => {
-                        let binding_class = naga::ImageClass::External;
+                        let binding_class = prism::ImageClass::External;
                         if shader_class == binding_class {
                             Ok(())
                         } else {
@@ -877,9 +877,9 @@ impl Resource {
                 minimum_binding_size,
             } => BindingType::Buffer {
                 ty: match self.class {
-                    naga::AddressSpace::Uniform => wgt::BufferBindingType::Uniform,
-                    naga::AddressSpace::Storage { access } => wgt::BufferBindingType::Storage {
-                        read_only: access == naga::StorageAccess::LOAD,
+                    prism::AddressSpace::Uniform => wgt::BufferBindingType::Uniform,
+                    prism::AddressSpace::Storage { access } => wgt::BufferBindingType::Storage {
+                        read_only: access == prism::StorageAccess::LOAD,
                     },
                     _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
                 },
@@ -897,42 +897,42 @@ impl Resource {
                 class,
             } => {
                 let view_dimension = match dim {
-                    naga::ImageDimension::D1 => wgt::TextureViewDimension::D1,
-                    naga::ImageDimension::D2 if arrayed => wgt::TextureViewDimension::D2Array,
-                    naga::ImageDimension::D2 => wgt::TextureViewDimension::D2,
-                    naga::ImageDimension::D3 => wgt::TextureViewDimension::D3,
-                    naga::ImageDimension::Cube if arrayed => wgt::TextureViewDimension::CubeArray,
-                    naga::ImageDimension::Cube => wgt::TextureViewDimension::Cube,
+                    prism::ImageDimension::D1 => wgt::TextureViewDimension::D1,
+                    prism::ImageDimension::D2 if arrayed => wgt::TextureViewDimension::D2Array,
+                    prism::ImageDimension::D2 => wgt::TextureViewDimension::D2,
+                    prism::ImageDimension::D3 => wgt::TextureViewDimension::D3,
+                    prism::ImageDimension::Cube if arrayed => wgt::TextureViewDimension::CubeArray,
+                    prism::ImageDimension::Cube => wgt::TextureViewDimension::Cube,
                 };
                 match class {
-                    naga::ImageClass::Sampled { multi, kind } => BindingType::Texture {
+                    prism::ImageClass::Sampled { multi, kind } => BindingType::Texture {
                         sample_type: match kind {
-                            naga::ScalarKind::Float => wgt::TextureSampleType::Float {
+                            prism::ScalarKind::Float => wgt::TextureSampleType::Float {
                                 filterable: is_reffed_by_sampler_in_entrypoint,
                             },
-                            naga::ScalarKind::Sint => wgt::TextureSampleType::Sint,
-                            naga::ScalarKind::Uint => wgt::TextureSampleType::Uint,
-                            naga::ScalarKind::AbstractInt
-                            | naga::ScalarKind::AbstractFloat
-                            | naga::ScalarKind::Bool => unreachable!(),
+                            prism::ScalarKind::Sint => wgt::TextureSampleType::Sint,
+                            prism::ScalarKind::Uint => wgt::TextureSampleType::Uint,
+                            prism::ScalarKind::AbstractInt
+                            | prism::ScalarKind::AbstractFloat
+                            | prism::ScalarKind::Bool => unreachable!(),
                         },
                         view_dimension,
                         multisampled: multi,
                     },
-                    naga::ImageClass::Depth { multi } => BindingType::Texture {
+                    prism::ImageClass::Depth { multi } => BindingType::Texture {
                         sample_type: wgt::TextureSampleType::Depth,
                         view_dimension,
                         multisampled: multi,
                     },
-                    naga::ImageClass::Storage { format, access } => BindingType::StorageTexture {
+                    prism::ImageClass::Storage { format, access } => BindingType::StorageTexture {
                         access: {
-                            const LOAD_STORE: naga::StorageAccess =
-                                naga::StorageAccess::LOAD.union(naga::StorageAccess::STORE);
+                            const LOAD_STORE: prism::StorageAccess =
+                                prism::StorageAccess::LOAD.union(prism::StorageAccess::STORE);
                             match access {
-                                naga::StorageAccess::LOAD => wgt::StorageTextureAccess::ReadOnly,
-                                naga::StorageAccess::STORE => wgt::StorageTextureAccess::WriteOnly,
+                                prism::StorageAccess::LOAD => wgt::StorageTextureAccess::ReadOnly,
+                                prism::StorageAccess::STORE => wgt::StorageTextureAccess::WriteOnly,
                                 LOAD_STORE => wgt::StorageTextureAccess::ReadWrite,
-                                _ if access.contains(naga::StorageAccess::ATOMIC) => {
+                                _ if access.contains(prism::StorageAccess::ATOMIC) => {
                                     wgt::StorageTextureAccess::Atomic
                                 }
                                 _ => unreachable!(),
@@ -940,14 +940,14 @@ impl Resource {
                         },
                         view_dimension,
                         format: {
-                            let f = map_storage_format_from_naga(format);
-                            let original = map_storage_format_to_naga(f)
+                            let f = map_storage_format_from_prism(format);
+                            let original = map_storage_format_to_prism(f)
                                 .ok_or(BindingError::BadStorageFormat(f))?;
                             debug_assert_eq!(format, original);
                             f
                         },
                     },
-                    naga::ImageClass::External => BindingType::ExternalTexture,
+                    prism::ImageClass::External => BindingType::ExternalTexture,
                 }
             }
             ResourceType::AccelerationStructure { vertex_return } => {
@@ -959,7 +959,7 @@ impl Resource {
 
 impl NumericType {
     fn from_vertex_format(format: wgt::VertexFormat) -> Self {
-        use naga::{Scalar, VectorSize as Vs};
+        use prism::{Scalar, VectorSize as Vs};
         use wgt::VertexFormat as Vf;
 
         let (dim, scalar) = match format {
@@ -1013,7 +1013,7 @@ impl NumericType {
     }
 
     fn from_texture_format(format: wgt::TextureFormat) -> Self {
-        use naga::{Scalar, VectorSize as Vs};
+        use prism::{Scalar, VectorSize as Vs};
         use wgt::TextureFormat as Tf;
 
         let (dim, scalar) = match format {
@@ -1130,7 +1130,7 @@ pub fn check_color_attachment_compatibility(
             (blend.color.dst_factor, "destination"),
         ] {
             if factor.uses_source_alpha()
-                && output_ty.dim != NumericDimension::Vector(naga::VectorSize::Quad)
+                && output_ty.dim != NumericDimension::Vector(prism::VectorSize::Quad)
             {
                 return Err(ColorStateError::InvalidAlphaBlend {
                     which: name,
@@ -1167,8 +1167,8 @@ impl BindingLayoutSource {
 /// Resource usage accumulated across all of a pipeline's stages.
 pub struct PipelineResources {
     pub layout: BindingLayoutSource,
-    pub minimum_binding_sizes: FastHashMap<naga::ResourceBinding, wgt::BufferSize>,
-    pub immediates: naga::valid::ImmediateUsage,
+    pub minimum_binding_sizes: FastHashMap<prism::ResourceBinding, wgt::BufferSize>,
+    pub immediates: prism::valid::ImmediateUsage,
 }
 
 impl PipelineResources {
@@ -1221,20 +1221,20 @@ impl Interface {
     ///   this binding to `list`.
     fn populate(
         list: &mut Vec<Varying>,
-        binding: Option<&naga::Binding>,
-        ty: naga::Handle<naga::Type>,
-        arena: &naga::UniqueArena<naga::Type>,
+        binding: Option<&prism::Binding>,
+        ty: prism::Handle<prism::Type>,
+        arena: &prism::UniqueArena<prism::Type>,
     ) {
         let numeric_ty = match arena[ty].inner {
-            naga::TypeInner::Scalar(scalar) => NumericType {
+            prism::TypeInner::Scalar(scalar) => NumericType {
                 dim: NumericDimension::Scalar,
                 scalar,
             },
-            naga::TypeInner::Vector { size, scalar } => NumericType {
+            prism::TypeInner::Vector { size, scalar } => NumericType {
                 dim: NumericDimension::Vector(size),
                 scalar,
             },
-            naga::TypeInner::Matrix {
+            prism::TypeInner::Matrix {
                 columns,
                 rows,
                 scalar,
@@ -1242,26 +1242,26 @@ impl Interface {
                 dim: NumericDimension::Matrix(columns, rows),
                 scalar,
             },
-            naga::TypeInner::Struct { ref members, .. } => {
+            prism::TypeInner::Struct { ref members, .. } => {
                 for member in members {
                     Self::populate(list, member.binding.as_ref(), member.ty, arena);
                 }
                 return;
             }
-            naga::TypeInner::Array { base, size, stride }
+            prism::TypeInner::Array { base, size, stride }
                 if matches!(
                     binding,
-                    Some(naga::Binding::BuiltIn(naga::BuiltIn::ClipDistances)),
+                    Some(prism::Binding::BuiltIn(prism::BuiltIn::ClipDistances)),
                 ) =>
             {
-                // NOTE: We should already have validated these in `naga`.
+                // NOTE: We should already have validated these in `prism`.
                 debug_assert_eq!(
                     &arena[base].inner,
-                    &naga::TypeInner::Scalar(naga::Scalar::F32)
+                    &prism::TypeInner::Scalar(prism::Scalar::F32)
                 );
                 debug_assert_eq!(stride, 4);
 
-                let naga::ArraySize::Constant(array_size) = size else {
+                let prism::ArraySize::Constant(array_size) = size else {
                     // NOTE: Based on the
                     // [spec](https://gpuweb.github.io/gpuweb/wgsl/#fixed-footprint-types):
                     //
@@ -1282,7 +1282,7 @@ impl Interface {
         };
 
         let varying = match binding {
-            Some(&naga::Binding::Location {
+            Some(&prism::Binding::Location {
                 location,
                 interpolation,
                 sampling,
@@ -1297,57 +1297,57 @@ impl Interface {
                     per_primitive,
                 },
             },
-            Some(&naga::Binding::BuiltIn(built_in)) => Varying::BuiltIn(match built_in {
-                naga::BuiltIn::Position { invariant } => BuiltIn::Position { invariant },
-                naga::BuiltIn::ViewIndex => BuiltIn::ViewIndex,
-                naga::BuiltIn::BaseInstance => BuiltIn::BaseInstance,
-                naga::BuiltIn::BaseVertex => BuiltIn::BaseVertex,
-                naga::BuiltIn::ClipDistances => unreachable!(),
-                naga::BuiltIn::CullDistance => BuiltIn::CullDistance,
-                naga::BuiltIn::InstanceIndex => BuiltIn::InstanceIndex,
-                naga::BuiltIn::PointSize => BuiltIn::PointSize,
-                naga::BuiltIn::VertexIndex => BuiltIn::VertexIndex,
-                naga::BuiltIn::DrawIndex => BuiltIn::DrawIndex,
-                naga::BuiltIn::FragDepth => BuiltIn::FragDepth,
-                naga::BuiltIn::PointCoord => BuiltIn::PointCoord,
-                naga::BuiltIn::FrontFacing => BuiltIn::FrontFacing,
-                naga::BuiltIn::PrimitiveIndex => BuiltIn::PrimitiveIndex,
-                naga::BuiltIn::Barycentric { perspective } => BuiltIn::Barycentric { perspective },
-                naga::BuiltIn::SampleIndex => BuiltIn::SampleIndex,
-                naga::BuiltIn::SampleMask => BuiltIn::SampleMask,
-                naga::BuiltIn::GlobalInvocationId => BuiltIn::GlobalInvocationId,
-                naga::BuiltIn::LocalInvocationId => BuiltIn::LocalInvocationId,
-                naga::BuiltIn::LocalInvocationIndex => BuiltIn::LocalInvocationIndex,
-                naga::BuiltIn::WorkGroupId => BuiltIn::WorkGroupId,
-                naga::BuiltIn::WorkGroupSize => BuiltIn::WorkGroupSize,
-                naga::BuiltIn::NumWorkGroups => BuiltIn::NumWorkGroups,
-                naga::BuiltIn::NumSubgroups => BuiltIn::NumSubgroups,
-                naga::BuiltIn::SubgroupId => BuiltIn::SubgroupId,
-                naga::BuiltIn::SubgroupSize => BuiltIn::SubgroupSize,
-                naga::BuiltIn::SubgroupInvocationId => BuiltIn::SubgroupInvocationId,
-                naga::BuiltIn::MeshTaskSize => BuiltIn::MeshTaskSize,
-                naga::BuiltIn::CullPrimitive => BuiltIn::CullPrimitive,
-                naga::BuiltIn::PointIndex => BuiltIn::PointIndex,
-                naga::BuiltIn::LineIndices => BuiltIn::LineIndices,
-                naga::BuiltIn::TriangleIndices => BuiltIn::TriangleIndices,
-                naga::BuiltIn::VertexCount => BuiltIn::VertexCount,
-                naga::BuiltIn::Vertices => BuiltIn::Vertices,
-                naga::BuiltIn::PrimitiveCount => BuiltIn::PrimitiveCount,
-                naga::BuiltIn::Primitives => BuiltIn::Primitives,
-                naga::BuiltIn::RayInvocationId => BuiltIn::RayInvocationId,
-                naga::BuiltIn::NumRayInvocations => BuiltIn::NumRayInvocations,
-                naga::BuiltIn::InstanceCustomData => BuiltIn::InstanceCustomData,
-                naga::BuiltIn::GeometryIndex => BuiltIn::GeometryIndex,
-                naga::BuiltIn::WorldRayOrigin => BuiltIn::WorldRayOrigin,
-                naga::BuiltIn::WorldRayDirection => BuiltIn::WorldRayDirection,
-                naga::BuiltIn::ObjectRayOrigin => BuiltIn::ObjectRayOrigin,
-                naga::BuiltIn::ObjectRayDirection => BuiltIn::ObjectRayDirection,
-                naga::BuiltIn::RayTmin => BuiltIn::RayTmin,
-                naga::BuiltIn::RayTCurrentMax => BuiltIn::RayTCurrentMax,
-                naga::BuiltIn::ObjectToWorld => BuiltIn::ObjectToWorld,
-                naga::BuiltIn::WorldToObject => BuiltIn::WorldToObject,
-                naga::BuiltIn::HitKind => BuiltIn::HitKind,
-                naga::BuiltIn::HitBarycentrics => BuiltIn::HitBarycentrics,
+            Some(&prism::Binding::BuiltIn(built_in)) => Varying::BuiltIn(match built_in {
+                prism::BuiltIn::Position { invariant } => BuiltIn::Position { invariant },
+                prism::BuiltIn::ViewIndex => BuiltIn::ViewIndex,
+                prism::BuiltIn::BaseInstance => BuiltIn::BaseInstance,
+                prism::BuiltIn::BaseVertex => BuiltIn::BaseVertex,
+                prism::BuiltIn::ClipDistances => unreachable!(),
+                prism::BuiltIn::CullDistance => BuiltIn::CullDistance,
+                prism::BuiltIn::InstanceIndex => BuiltIn::InstanceIndex,
+                prism::BuiltIn::PointSize => BuiltIn::PointSize,
+                prism::BuiltIn::VertexIndex => BuiltIn::VertexIndex,
+                prism::BuiltIn::DrawIndex => BuiltIn::DrawIndex,
+                prism::BuiltIn::FragDepth => BuiltIn::FragDepth,
+                prism::BuiltIn::PointCoord => BuiltIn::PointCoord,
+                prism::BuiltIn::FrontFacing => BuiltIn::FrontFacing,
+                prism::BuiltIn::PrimitiveIndex => BuiltIn::PrimitiveIndex,
+                prism::BuiltIn::Barycentric { perspective } => BuiltIn::Barycentric { perspective },
+                prism::BuiltIn::SampleIndex => BuiltIn::SampleIndex,
+                prism::BuiltIn::SampleMask => BuiltIn::SampleMask,
+                prism::BuiltIn::GlobalInvocationId => BuiltIn::GlobalInvocationId,
+                prism::BuiltIn::LocalInvocationId => BuiltIn::LocalInvocationId,
+                prism::BuiltIn::LocalInvocationIndex => BuiltIn::LocalInvocationIndex,
+                prism::BuiltIn::WorkGroupId => BuiltIn::WorkGroupId,
+                prism::BuiltIn::WorkGroupSize => BuiltIn::WorkGroupSize,
+                prism::BuiltIn::NumWorkGroups => BuiltIn::NumWorkGroups,
+                prism::BuiltIn::NumSubgroups => BuiltIn::NumSubgroups,
+                prism::BuiltIn::SubgroupId => BuiltIn::SubgroupId,
+                prism::BuiltIn::SubgroupSize => BuiltIn::SubgroupSize,
+                prism::BuiltIn::SubgroupInvocationId => BuiltIn::SubgroupInvocationId,
+                prism::BuiltIn::MeshTaskSize => BuiltIn::MeshTaskSize,
+                prism::BuiltIn::CullPrimitive => BuiltIn::CullPrimitive,
+                prism::BuiltIn::PointIndex => BuiltIn::PointIndex,
+                prism::BuiltIn::LineIndices => BuiltIn::LineIndices,
+                prism::BuiltIn::TriangleIndices => BuiltIn::TriangleIndices,
+                prism::BuiltIn::VertexCount => BuiltIn::VertexCount,
+                prism::BuiltIn::Vertices => BuiltIn::Vertices,
+                prism::BuiltIn::PrimitiveCount => BuiltIn::PrimitiveCount,
+                prism::BuiltIn::Primitives => BuiltIn::Primitives,
+                prism::BuiltIn::RayInvocationId => BuiltIn::RayInvocationId,
+                prism::BuiltIn::NumRayInvocations => BuiltIn::NumRayInvocations,
+                prism::BuiltIn::InstanceCustomData => BuiltIn::InstanceCustomData,
+                prism::BuiltIn::GeometryIndex => BuiltIn::GeometryIndex,
+                prism::BuiltIn::WorldRayOrigin => BuiltIn::WorldRayOrigin,
+                prism::BuiltIn::WorldRayDirection => BuiltIn::WorldRayDirection,
+                prism::BuiltIn::ObjectRayOrigin => BuiltIn::ObjectRayOrigin,
+                prism::BuiltIn::ObjectRayDirection => BuiltIn::ObjectRayDirection,
+                prism::BuiltIn::RayTmin => BuiltIn::RayTmin,
+                prism::BuiltIn::RayTCurrentMax => BuiltIn::RayTCurrentMax,
+                prism::BuiltIn::ObjectToWorld => BuiltIn::ObjectToWorld,
+                prism::BuiltIn::WorldToObject => BuiltIn::WorldToObject,
+                prism::BuiltIn::HitKind => BuiltIn::HitKind,
+                prism::BuiltIn::HitBarycentrics => BuiltIn::HitBarycentrics,
             }),
             None => {
                 log::error!("Missing binding for a varying");
@@ -1362,23 +1362,23 @@ impl Interface {
     /// The `info` argument must be the results from validating `module`, and
     /// `limits` must be the limits for the device that we will use to create
     /// this shader module.
-    pub fn new(module: &naga::Module, info: &naga::valid::ModuleInfo, limits: wgt::Limits) -> Self {
-        let mut resources = naga::Arena::new();
+    pub fn new(module: &prism::Module, info: &prism::valid::ModuleInfo, limits: wgt::Limits) -> Self {
+        let mut resources = prism::Arena::new();
         let mut resource_mapping = FastHashMap::default();
         for (var_handle, var) in module.global_variables.iter() {
             let bind = match var.binding {
                 Some(br) => br,
                 _ => continue,
             };
-            let naga_ty = &module.types[var.ty].inner;
+            let prism_ty = &module.types[var.ty].inner;
 
-            let inner_ty = match *naga_ty {
-                naga::TypeInner::BindingArray { base, .. } => &module.types[base].inner,
+            let inner_ty = match *prism_ty {
+                prism::TypeInner::BindingArray { base, .. } => &module.types[base].inner,
                 ref ty => ty,
             };
 
             let ty = match *inner_ty {
-                naga::TypeInner::Image {
+                prism::TypeInner::Image {
                     dim,
                     arrayed,
                     class,
@@ -1387,8 +1387,8 @@ impl Interface {
                     arrayed,
                     class,
                 },
-                naga::TypeInner::Sampler { comparison } => ResourceType::Sampler { comparison },
-                naga::TypeInner::AccelerationStructure { vertex_return } => {
+                prism::TypeInner::Sampler { comparison } => ResourceType::Sampler { comparison },
+                prism::TypeInner::AccelerationStructure { vertex_return } => {
                     ResourceType::AccelerationStructure { vertex_return }
                 }
                 ref other => ResourceType::Buffer {
@@ -1439,18 +1439,18 @@ impl Interface {
             ep.dual_source_blending = func_info.dual_source_blending;
             ep.workgroup_size = entry_point.workgroup_size;
 
-            // Find the used immediates. Naga should have validated that
+            // Find the used immediates. Prism should have validated that
             // at most one immediate is used by the entry point.
             let mut used_immediates = module
                 .global_variables
                 .iter()
-                .filter(|&(_, var)| var.space == naga::AddressSpace::Immediate)
+                .filter(|&(_, var)| var.space == prism::AddressSpace::Immediate)
                 .map(|(handle, _)| handle)
                 .filter(|&handle| !func_info[handle].is_empty());
             ep.immediate_usage = used_immediates
                 .next()
                 .map(|handle| {
-                    naga::valid::ImmediateUsage::from_type(
+                    prism::valid::ImmediateUsage::from_type(
                         &module.types[module.global_variables[handle].ty].inner,
                         &module.types,
                         module.to_ctx(),
@@ -1471,9 +1471,9 @@ impl Interface {
                     max_vertices: mesh_info.max_vertices,
                     max_primitives: mesh_info.max_primitives,
                     primitive_topology: match mesh_info.topology {
-                        naga::MeshOutputTopology::Triangles => wgt::PrimitiveTopology::TriangleList,
-                        naga::MeshOutputTopology::Lines => wgt::PrimitiveTopology::LineList,
-                        naga::MeshOutputTopology::Points => wgt::PrimitiveTopology::PointList,
+                        prism::MeshOutputTopology::Triangles => wgt::PrimitiveTopology::TriangleList,
+                        prism::MeshOutputTopology::Lines => wgt::PrimitiveTopology::LineList,
+                        prism::MeshOutputTopology::Points => wgt::PrimitiveTopology::PointList,
                     },
                 });
                 Self::populate(
@@ -1505,9 +1505,9 @@ impl Interface {
 
     fn immediate_usage(
         &self,
-        stage: naga::ShaderStage,
+        stage: prism::ShaderStage,
         entry_point_name: &str,
-    ) -> naga::valid::ImmediateUsage {
+    ) -> prism::valid::ImmediateUsage {
         self.entry_points
             .get(&EntryPointKeyRef(stage, entry_point_name))
             .map(|ep| ep.immediate_usage)
@@ -1545,13 +1545,13 @@ impl Interface {
     ) -> Result<StageIo, StageError> {
         // Since a shader module can have multiple entry points with the same name,
         // we need to look for one with the right execution model.
-        let pair = EntryPointKeyRef(shader_stage.to_naga(), entry_point_name);
+        let pair = EntryPointKeyRef(shader_stage.to_prism(), entry_point_name);
         let entry_point = match self.entry_points.get(&pair) {
             Some(some) => some,
             None => {
                 return Err(StageError::NoEntryPointWithNameForStage {
                     name: pair.1.to_string(),
-                    stage: shader_stage.to_naga(),
+                    stage: shader_stage.to_prism(),
                 })
             }
         };
@@ -1686,9 +1686,9 @@ impl Interface {
         }
 
         // check workgroup size limits
-        if shader_stage.to_naga().compute_like() {
-            let workgroup_size_check = match shader_stage.to_naga() {
-                naga::ShaderStage::Compute => WorkgroupSizeCheck {
+        if shader_stage.to_prism().compute_like() {
+            let workgroup_size_check = match shader_stage.to_prism() {
+                prism::ShaderStage::Compute => WorkgroupSizeCheck {
                     dimensions: &entry_point.workgroup_size,
                     per_dimension_limits: &[
                         self.limits.max_compute_workgroup_size_x,
@@ -1700,7 +1700,7 @@ impl Interface {
                     total_limit: self.limits.max_compute_invocations_per_workgroup,
                     total_limit_desc: "max_compute_invocations_per_workgroup",
                 },
-                naga::ShaderStage::Task => WorkgroupSizeCheck {
+                prism::ShaderStage::Task => WorkgroupSizeCheck {
                     dimensions: &entry_point.workgroup_size,
                     per_dimension_limits: &[self.limits.max_task_invocations_per_dimension; 3],
                     per_dimension_limits_desc: "max_task_invocations_per_dimension",
@@ -1708,7 +1708,7 @@ impl Interface {
                     total_limit: self.limits.max_task_invocations_per_workgroup,
                     total_limit_desc: "max_task_invocations_per_workgroup",
                 },
-                naga::ShaderStage::Mesh => WorkgroupSizeCheck {
+                prism::ShaderStage::Mesh => WorkgroupSizeCheck {
                     dimensions: &entry_point.workgroup_size,
                     per_dimension_limits: &[self.limits.max_mesh_invocations_per_dimension; 3],
                     per_dimension_limits_desc: "max_mesh_invocations_per_dimension",
@@ -1741,16 +1741,16 @@ impl Interface {
                         .get(&location)
                         .ok_or(InputError::Missing)
                         .and_then(|provided| {
-                            let (compatible, per_primitive_correct) = match shader_stage.to_naga() {
+                            let (compatible, per_primitive_correct) = match shader_stage.to_prism() {
                                 // For vertex attributes, there are defaults filled out
                                 // by the driver if data is not provided.
-                                naga::ShaderStage::Vertex => {
+                                prism::ShaderStage::Vertex => {
                                     let is_compatible =
                                         iv.ty.scalar.kind == provided.ty.scalar.kind;
                                     // vertex inputs don't count towards inter-stage
                                     (is_compatible, !iv.per_primitive)
                                 }
-                                naga::ShaderStage::Fragment => {
+                                prism::ShaderStage::Fragment => {
                                     if iv.interpolation != provided.interpolation {
                                         return Err(InputError::InterpolationMismatch(
                                             provided.interpolation,
@@ -1767,13 +1767,13 @@ impl Interface {
                                     )
                                 }
                                 // These can't have varying inputs
-                                naga::ShaderStage::Compute
-                                | naga::ShaderStage::Task
-                                | naga::ShaderStage::Mesh => (false, false),
-                                naga::ShaderStage::RayGeneration
-                                | naga::ShaderStage::AnyHit
-                                | naga::ShaderStage::ClosestHit
-                                | naga::ShaderStage::Miss => {
+                                prism::ShaderStage::Compute
+                                | prism::ShaderStage::Task
+                                | prism::ShaderStage::Mesh => (false, false),
+                                prism::ShaderStage::RayGeneration
+                                | prism::ShaderStage::AnyHit
+                                | prism::ShaderStage::ClosestHit
+                                | prism::ShaderStage::Miss => {
                                     unreachable!()
                                 }
                             };
@@ -1795,7 +1795,7 @@ impl Interface {
                             error,
                         });
                     }
-                    has_per_vertex |= iv.interpolation == Some(naga::Interpolation::PerVertex);
+                    has_per_vertex |= iv.interpolation == Some(prism::Interpolation::PerVertex);
                 }
                 Varying::BuiltIn(BuiltIn::PrimitiveIndex) => {
                     this_stage_primitive_index = true;
@@ -1908,7 +1908,7 @@ impl Interface {
                 let deductions = entry_point.inputs.iter().filter_map(|output| match output {
                     Varying::UserDefined { .. } => None,
                     Varying::BuiltIn(builtin) => {
-                        MaxFragmentShaderInputDeduction::from_inter_stage_builtin(builtin.to_naga())
+                        MaxFragmentShaderInputDeduction::from_inter_stage_builtin(builtin.to_prism())
                             .or_else(|| {
                                 unreachable!(
                                     concat!(
@@ -2020,7 +2020,7 @@ impl Interface {
                 });
             }
         }
-        if shader_stage.to_naga() == naga::ShaderStage::Mesh
+        if shader_stage.to_prism() == prism::ShaderStage::Mesh
             && entry_point.task_payload_size != inputs.task_payload_size
         {
             return Err(StageError::TaskPayloadMustMatch {
@@ -2030,18 +2030,18 @@ impl Interface {
         }
 
         // Fragment shader primitive index is treated like a varying
-        if shader_stage.to_naga() == naga::ShaderStage::Fragment
+        if shader_stage.to_prism() == prism::ShaderStage::Fragment
             && this_stage_primitive_index
             && inputs.primitive_index == Some(false)
         {
             return Err(StageError::InvalidPrimitiveIndex);
-        } else if shader_stage.to_naga() == naga::ShaderStage::Fragment
+        } else if shader_stage.to_prism() == prism::ShaderStage::Fragment
             && !this_stage_primitive_index
             && inputs.primitive_index == Some(true)
         {
             return Err(StageError::MissingPrimitiveIndex);
         }
-        if shader_stage.to_naga() == naga::ShaderStage::Mesh
+        if shader_stage.to_prism() == prism::ShaderStage::Mesh
             && inputs.task_payload_size.is_some()
             && has_draw_id
         {
@@ -2062,7 +2062,7 @@ impl Interface {
             .collect();
 
         let immediate_usage = self
-            .immediate_usage(shader_stage.to_naga(), entry_point_name)
+            .immediate_usage(shader_stage.to_prism(), entry_point_name)
             .merge(immediates);
 
         // Check pipeline layout immediate size
@@ -2080,7 +2080,7 @@ impl Interface {
         Ok(StageIo {
             task_payload_size: entry_point.task_payload_size,
             varyings: outputs,
-            primitive_index: if shader_stage.to_naga() == naga::ShaderStage::Mesh {
+            primitive_index: if shader_stage.to_prism() == prism::ShaderStage::Mesh {
                 Some(this_stage_primitive_index)
             } else {
                 None
@@ -2220,13 +2220,13 @@ pub enum ShaderStageForValidation {
 }
 
 impl ShaderStageForValidation {
-    pub fn to_naga(&self) -> naga::ShaderStage {
+    pub fn to_prism(&self) -> prism::ShaderStage {
         match self {
-            Self::Vertex { .. } => naga::ShaderStage::Vertex,
-            Self::Mesh => naga::ShaderStage::Mesh,
-            Self::Fragment { .. } => naga::ShaderStage::Fragment,
-            Self::Compute => naga::ShaderStage::Compute,
-            Self::Task => naga::ShaderStage::Task,
+            Self::Vertex { .. } => prism::ShaderStage::Vertex,
+            Self::Mesh => prism::ShaderStage::Mesh,
+            Self::Fragment { .. } => prism::ShaderStage::Fragment,
+            Self::Compute => prism::ShaderStage::Compute,
+            Self::Task => prism::ShaderStage::Task,
         }
     }
 

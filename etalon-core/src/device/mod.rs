@@ -402,5 +402,5 @@ impl WebGpuError for MissingDownlevelFlags {
     }
 }
 
-pub use etalon_naga_bridge::create_validator;
-pub use etalon_naga_bridge::features_to_naga_capabilities;
+pub use etalon_prism_bridge::create_validator;
+pub use etalon_prism_bridge::features_to_prism_capabilities;

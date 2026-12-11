@@ -3,7 +3,7 @@
 //! vector `scale[d]` expanded across tokens so `out[t*d + j] = scale[j]`. No arithmetic,
 //! one invocation per output element.
 //!
-//! Certified the forge way: exact CPU oracle, naga validation, GPU differential test.
+//! Certified the forge way: exact CPU oracle, prism validation, GPU differential test.
 
 use crate::numerical::ForgeError;
 
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn broadcast_wgsl_validates() {
         let src = broadcast_wgsl(64);
-        let report = validate_wgsl(&src).expect("broadcast WGSL must naga-validate");
+        let report = validate_wgsl(&src).expect("broadcast WGSL must prism-validate");
         assert!(report.entry_points.iter().any(|e| e == BROADCAST_ENTRY));
     }
 

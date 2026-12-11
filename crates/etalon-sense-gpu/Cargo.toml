@@ -34,7 +34,7 @@ etalon-cuda = { workspace = true, optional = true }
 etalon-wgsl-forge = { workspace = true, default-features = false }
 
 [dev-dependencies]
-naga = { workspace = true, features = ["wgsl-in"] }
+prism = { workspace = true, features = ["wgsl-in"] }
 pollster.workspace = true
 
 [lints]

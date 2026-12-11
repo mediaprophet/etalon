@@ -33,7 +33,7 @@ Start with **`implementation/00-MASTER-IMPLEMENTATION-PLAYBOOK.md`** and execute
 | :-------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Playbook 00** | **Master Implementation Playbook**<br>Immovable rules, Codex + Gemini architectural synthesis matrix, and verification commands.                                                                                            | [`implementation/00-MASTER-IMPLEMENTATION-PLAYBOOK.md`](implementation/00-MASTER-IMPLEMENTATION-PLAYBOOK.md)                                 |
 | **Runbook 01**  | **Critical Bug Fixes & Truthfulness Gates**<br>Step-by-step fixes for GPU LSD radix sort instability, false-positive Metal availability, WASM spin-poll deadlock, DXC temp-file race & cache hashing, and `M=1` WMMA waste. | [`implementation/01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md`](implementation/01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md)           |
-| **Runbook 02**  | **Phase 1: `etalon-hal`, `naga`, and Dependency Unlocks**<br>`compat/wgpu` `30.0.0` bridge, `CooperativeSize::ThirtyTwo` (`I8`/`U8`/`BF16`), and safe BDA / external host memory feature flags.                             | [`implementation/02-PHASE1-ETALON-HAL-AND-NAGA-SILICON-UNLOCKS.md`](implementation/02-PHASE1-ETALON-HAL-AND-NAGA-SILICON-UNLOCKS.md)         |
+| **Runbook 02**  | **Phase 1: `etalon-hal`, `prism`, and Dependency Unlocks**<br>`compat/wgpu` `30.0.0` bridge, `CooperativeSize::ThirtyTwo` (`I8`/`U8`/`BF16`), and safe BDA / external host memory feature flags.                             | [`implementation/02-PHASE1-ETALON-HAL-AND-PRISM-SILICON-UNLOCKS.md`](implementation/02-PHASE1-ETALON-HAL-AND-PRISM-SILICON-UNLOCKS.md)         |
 | **Runbook 03**  | **Phase 2: `etalon-agent`, `etalon-wgsl-forge`, and `etalon-nquin`**<br>Safe resource lease hierarchy, `ComputeLane`, pure IR compiler, 48B `NQuinWire` warp scan, and 3-pass stable GPU radix sort.                        | [`implementation/03-PHASE2-ETALON-AGENT-FORGE-AND-NQUIN-MIGRATION.md`](implementation/03-PHASE2-ETALON-AGENT-FORGE-AND-NQUIN-MIGRATION.md)   |
 | **Runbook 04**  | **Phase 3: `etalon-tensor`, `etalon-render`, and `etalon-wasm`**<br>Unified decode/prefill/verify arena, in-shader GBNF/sieve argmax, POD scene contracts, and dual-transport WASM worker steward.                          | [`implementation/04-PHASE3-ETALON-TENSOR-RENDER-AND-WASM-MIGRATION.md`](implementation/04-PHASE3-ETALON-TENSOR-RENDER-AND-WASM-MIGRATION.md) |
 | **Audit 05**    | **Implementation Audit & Remaining Gap Report**<br>Forensic code-vs-spec audit of `etalon` and `QualiaDB` commits, documenting completed items and 9 concrete bugs/stubs/regressions with drop-in fixes.                    | [`implementation/05-IMPLEMENTATION-AUDIT-AND-REMAINING-GAP-REPORT.md`](implementation/05-IMPLEMENTATION-AUDIT-AND-REMAINING-GAP-REPORT.md)   |
@@ -49,10 +49,10 @@ etalon/
 │   ├── etalon-types/          # 64-bit BDA descriptors, device limits, features
 │   ├── etalon-sync/           # Lock rank validation, synchronization primitives
 │   ├── etalon-hal/            # Silicon Steward: Vulkan, Metal 3, DX12, GLES, native CUDA
-│   ├── etalon-naga-bridge/    # Naga AST to pipeline layout translation
+│   ├── etalon-prism-bridge/    # Prism AST to pipeline layout translation
 │   ├── etalon-core/           # Multi-queue state machine, SnatchLock removal
 │   ├── etalon/                # Public Rust API for graphics and AI compute
-│   └── naga/                  # Universal shader translator with Etalon extensions
+│   └── prism/                  # Universal shader translator with Etalon extensions
 │
 ├── Zone 2: Foundational Crates & The WGSL Forge (Migrated from QualiaDB)
 │   ├── crates/etalon-agent/   # Direct Silicon Steward over HAL (BDA, mmap zero-copy)

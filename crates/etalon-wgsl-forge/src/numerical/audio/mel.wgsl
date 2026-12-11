@@ -1,6 +1,6 @@
 // Mel-filterbank apply — project a power spectrum onto a mel filterbank.
 //
-// This is a CERTIFIED forge kernel: its exact CPU oracle and the naga-validation /
+// This is a CERTIFIED forge kernel: its exact CPU oracle and the prism-validation /
 // GPU-certify tests live in `wgsl_forge::audio::mel`, which embeds this file via
 // `include_str!` so there is a single source of truth.
 //

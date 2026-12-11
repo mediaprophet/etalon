@@ -73,7 +73,7 @@ pub(crate) fn forge() -> Result<Value, Value> {
     }
     let validation =
         validate_wgsl(&first.source).map_err(|e| failure("forge-validation", &e.to_string()))?;
-    if !validation.naga_validated
+    if !validation.prism_validated
         || validation.binding_count != 3
         || validation.entry_points != [spec.entry_point]
     {
@@ -91,7 +91,7 @@ pub(crate) fn forge() -> Result<Value, Value> {
     Ok(
         json!({"execution": "WASM CPU", "kernel": first.kernel_id, "deterministic": true,
         "source_bytes": first.source.len(), "source_hash": first.source_hash,
-        "semantic_hash": first.semantic_hash, "naga_validated": true,
+        "semantic_hash": first.semantic_hash, "prism_validated": true,
         "bindings": validation.binding_count, "entry_points": validation.entry_points,
         "malformed_shader_rejected": true}),
     )

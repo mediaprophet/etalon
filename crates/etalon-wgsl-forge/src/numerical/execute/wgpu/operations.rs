@@ -129,7 +129,7 @@ impl WgpuComputeContext {
     /// Builds a bottom-level (BLAS) + top-level (TLAS) acceleration structure for a
     /// triangle soup and returns both, ready to bind to a ray-query shader. `vertices`
     /// is a flat list of `f32` triples (3 per vertex, 3 vertices per triangle),
-    /// row-major. The BLAS geometry is marked `OPAQUE` (required — naga's ray-query
+    /// row-major. The BLAS geometry is marked `OPAQUE` (required — prism's ray-query
     /// has no candidate/any-hit path, so non-opaque geometry yields no committed hits),
     /// and the single TLAS instance uses the identity transform. Both structures are
     /// built and the queue drained before returning. Requires the adapter to support

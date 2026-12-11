@@ -9,7 +9,7 @@ use alloc::{
 use core::{marker::PhantomData, mem::ManuallyDrop, num::NonZeroU32};
 
 use arrayvec::ArrayVec;
-use naga::error::ShaderError;
+use prism::error::ShaderError;
 use thiserror::Error;
 use wgt::error::{ErrorType, WebGpuError};
 
@@ -44,11 +44,11 @@ pub enum ShaderModuleSource<'a> {
     #[cfg(feature = "wgsl")]
     Wgsl(Cow<'a, str>),
     #[cfg(feature = "glsl")]
-    Glsl(Cow<'a, str>, naga::front::glsl::Options),
+    Glsl(Cow<'a, str>, prism::front::glsl::Options),
     #[cfg(feature = "spirv")]
-    SpirV(Cow<'a, [u32]>, naga::front::spv::Options),
-    Naga(Cow<'static, naga::Module>),
-    /// Dummy variant because `Naga` doesn't have a lifetime and without enough active features it
+    SpirV(Cow<'a, [u32]>, prism::front::spv::Options),
+    Prism(Cow<'static, prism::Module>),
+    /// Dummy variant because `Prism` doesn't have a lifetime and without enough active features it
     /// could be the last one active.
     #[doc(hidden)]
     Dummy(PhantomData<&'a ()>),
@@ -76,10 +76,10 @@ pub struct PassthroughInterface {
 #[expect(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum ShaderModuleState {
-    /// A Naga module, from which we generate a `etalon_hal` shader module
+    /// A Prism module, from which we generate a `etalon_hal` shader module
     /// for each pipeline stage that uses it.
-    NagaModule {
-        shader: hal::NagaShader,
+    PrismModule {
+        shader: hal::PrismShader,
         runtime_checks: wgt::ShaderRuntimeChecks,
     },
     Passthrough {
@@ -115,7 +115,7 @@ impl Drop for ShaderModule {
             return;
         };
         match state {
-            ShaderModuleState::NagaModule { .. } => {}
+            ShaderModuleState::PrismModule { .. } => {}
             ShaderModuleState::Passthrough { raw, .. } => unsafe {
                 self.device.raw().destroy_shader_module(raw);
             },
@@ -171,13 +171,13 @@ impl ShaderModule {
     /// [ep]: crate::pipeline::ProgrammableStageDescriptor::entry_point
     pub(crate) fn finalize_entry_point_name(
         &self,
-        stage: naga::ShaderStage,
+        stage: prism::ShaderStage,
         entry_point: Option<&str>,
     ) -> Result<String, validation::StageError> {
         let state = self.state()?;
         match state {
-            ShaderModuleState::NagaModule { ref shader, .. } => {
-                finalize_naga_entry_point_name(&shader.module, stage, entry_point)
+            ShaderModuleState::PrismModule { ref shader, .. } => {
+                finalize_prism_entry_point_name(&shader.module, stage, entry_point)
             }
             ShaderModuleState::Passthrough { ref interface, .. } => {
                 finalize_passthrough_entry_point_name(interface, entry_point)
@@ -186,9 +186,9 @@ impl ShaderModule {
     }
 }
 
-fn finalize_naga_entry_point_name(
-    module: &naga::Module,
-    stage: naga::ShaderStage,
+fn finalize_prism_entry_point_name(
+    module: &prism::Module,
+    stage: prism::ShaderStage,
     entry_point: Option<&str>,
 ) -> Result<String, validation::StageError> {
     let mut candidates = module.entry_points.iter().filter(|ep| ep.stage == stage);
@@ -246,15 +246,15 @@ pub enum CreateShaderModuleError {
     // since they are accessible via `getCompilationInfo()`.
     #[cfg(feature = "wgsl")]
     #[error("Shader '{label}' parsing error. Concrete error is available via `get_compilation_info`", label = _0.label.as_deref().unwrap_or_default())]
-    Parsing(ShaderError<naga::front::wgsl::ParseError>),
+    Parsing(ShaderError<prism::front::wgsl::ParseError>),
 
     #[cfg(feature = "glsl")]
     #[error("Shader '{label}' parsing error. Concrete error is available via `get_compilation_info`", label = _0.label.as_deref().unwrap_or_default())]
-    ParsingGlsl(ShaderError<naga::front::glsl::ParseErrors>),
+    ParsingGlsl(ShaderError<prism::front::glsl::ParseErrors>),
 
     #[cfg(feature = "spirv")]
     #[error("Shader '{label}' parsing error. Concrete error is available via `get_compilation_info`", label = _0.label.as_deref().unwrap_or_default())]
-    ParsingSpirV(ShaderError<naga::front::spv::Error>),
+    ParsingSpirV(ShaderError<prism::front::spv::Error>),
 
     #[error("Failed to generate the backend-specific code")]
     Generation,
@@ -263,7 +263,7 @@ pub enum CreateShaderModuleError {
     Device(#[from] DeviceError),
 
     #[error("Shader '{label}' validation error. Concrete error is available via `get_compilation_info`", label = _0.label.as_deref().unwrap_or_default())]
-    Validation(ShaderError<naga::WithSpan<naga::valid::ValidationError>>),
+    Validation(ShaderError<prism::WithSpan<prism::valid::ValidationError>>),
 
     #[error(transparent)]
     MissingFeatures(#[from] MissingFeatures),
@@ -272,7 +272,7 @@ pub enum CreateShaderModuleError {
         "Shader global {bind:?} uses a group index {group} that exceeds the max_bind_groups limit of {limit}."
     )]
     InvalidGroupIndex {
-        bind: naga::ResourceBinding,
+        bind: prism::ResourceBinding,
         group: u32,
         limit: u32,
     },
@@ -310,7 +310,7 @@ impl WebGpuError for CreateShaderModuleError {
 
 #[cfg(feature = "wgsl")]
 pub(crate) fn wgsl_to_compilation_info(
-    value: &ShaderError<naga::front::wgsl::ParseError>,
+    value: &ShaderError<prism::front::wgsl::ParseError>,
 ) -> wgt::CompilationInfo {
     use alloc::{string::ToString, vec};
     wgt::CompilationInfo {
@@ -321,13 +321,13 @@ pub(crate) fn wgsl_to_compilation_info(
                 .inner
                 .location(&value.source)
                 .as_ref()
-                .map(naga_to_source_location),
+                .map(prism_to_source_location),
         }],
     }
 }
 #[cfg(feature = "glsl")]
 pub(crate) fn glsl_to_compilation_info(
-    value: &ShaderError<naga::front::glsl::ParseErrors>,
+    value: &ShaderError<prism::front::glsl::ParseErrors>,
 ) -> wgt::CompilationInfo {
     use alloc::string::ToString;
     let messages = value
@@ -340,7 +340,7 @@ pub(crate) fn glsl_to_compilation_info(
             location: err
                 .location(&value.source)
                 .as_ref()
-                .map(naga_to_source_location),
+                .map(prism_to_source_location),
         })
         .collect();
     wgt::CompilationInfo { messages }
@@ -348,7 +348,7 @@ pub(crate) fn glsl_to_compilation_info(
 
 #[cfg(feature = "spirv")]
 pub(crate) fn spirv_to_compilation_info(
-    value: &ShaderError<naga::front::spv::Error>,
+    value: &ShaderError<prism::front::spv::Error>,
 ) -> wgt::CompilationInfo {
     use alloc::{string::ToString, vec};
     wgt::CompilationInfo {
@@ -360,8 +360,8 @@ pub(crate) fn spirv_to_compilation_info(
     }
 }
 
-pub(crate) fn naga_to_compilation_info(
-    value: &ShaderError<naga::WithSpan<naga::valid::ValidationError>>,
+pub(crate) fn prism_to_compilation_info(
+    value: &ShaderError<prism::WithSpan<prism::valid::ValidationError>>,
 ) -> wgt::CompilationInfo {
     use alloc::{string::ToString, vec};
     wgt::CompilationInfo {
@@ -372,12 +372,12 @@ pub(crate) fn naga_to_compilation_info(
                 .inner
                 .location(&value.source)
                 .as_ref()
-                .map(naga_to_source_location),
+                .map(prism_to_source_location),
         }],
     }
 }
 
-fn naga_to_source_location(value: &naga::SourceLocation) -> wgt::SourceLocation {
+fn prism_to_source_location(value: &prism::SourceLocation) -> wgt::SourceLocation {
     wgt::SourceLocation {
         length: value.length,
         offset: value.offset,
@@ -396,7 +396,7 @@ pub(crate) fn shader_module_error_into_compilation_info(
         CreateShaderModuleError::ParsingGlsl(v) => glsl_to_compilation_info(v),
         #[cfg(feature = "spirv")]
         CreateShaderModuleError::ParsingSpirV(v) => spirv_to_compilation_info(v),
-        CreateShaderModuleError::Validation(v) => naga_to_compilation_info(v),
+        CreateShaderModuleError::Validation(v) => prism_to_compilation_info(v),
         // Device errors are reported through the error sink, and are not compilation errors.
         // Same goes for native shader module generation errors.
         CreateShaderModuleError::Device(_) | CreateShaderModuleError::Generation => {
@@ -440,7 +440,7 @@ pub struct ProgrammableStageDescriptor<'a, SM = Arc<ShaderModule>> {
     /// the key must be the constant's identifier name.
     ///
     /// The value may represent any of WGSL's concrete scalar types.
-    pub constants: naga::back::PipelineConstants,
+    pub constants: prism::back::PipelineConstants,
 
     /// Whether variables in the workgroup address space will be initialized
     /// with zero values for this stage.
@@ -514,7 +514,7 @@ impl CreatePipelineError {
                 CreatePipelineError::Internal { stage, message }
             }
             hal::PipelineError::EntryPoint(stage) => CreatePipelineError::Internal {
-                stage: hal::auxil::map_naga_stage(stage),
+                stage: hal::auxil::map_prism_stage(stage),
                 message: crate::device::ENTRYPOINT_FAILURE_ERROR.to_string(),
             },
             hal::PipelineError::PipelineConstants(stage, message) => {
@@ -595,7 +595,7 @@ pub struct ComputePipeline {
     pub(crate) state: ResourceState<ComputePipelineState>,
     pub(crate) device: Arc<Device>,
     pub(crate) late_sized_buffer_groups: ArrayVec<LateSizedBufferGroup, { hal::MAX_BIND_GROUPS }>,
-    pub(crate) immediate_slots_required: naga::valid::ImmediateSlots,
+    pub(crate) immediate_slots_required: prism::valid::ImmediateSlots,
     /// The `label` from the descriptor used to create the resource.
     pub(crate) label: String,
     pub(crate) tracking_data: TrackingData,
@@ -661,7 +661,7 @@ impl ComputePipeline {
             state: ResourceState::Invalid,
             device,
             late_sized_buffer_groups: ArrayVec::new(),
-            immediate_slots_required: naga::valid::ImmediateSlots::default(),
+            immediate_slots_required: prism::valid::ImmediateSlots::default(),
             label,
         })
     }
@@ -1226,7 +1226,7 @@ pub struct RenderPipeline {
     pub(crate) strip_index_format: Option<wgt::IndexFormat>,
     pub(crate) vertex_steps: Vec<Option<VertexStep>>,
     pub(crate) late_sized_buffer_groups: ArrayVec<LateSizedBufferGroup, { hal::MAX_BIND_GROUPS }>,
-    pub(crate) immediate_slots_required: naga::valid::ImmediateSlots,
+    pub(crate) immediate_slots_required: prism::valid::ImmediateSlots,
     /// The `label` from the descriptor used to create the resource.
     pub(crate) label: String,
     pub(crate) tracking_data: TrackingData,
@@ -1309,7 +1309,7 @@ impl RenderPipeline {
             strip_index_format: None,
             vertex_steps: Vec::new(),
             late_sized_buffer_groups: ArrayVec::new(),
-            immediate_slots_required: naga::valid::ImmediateSlots::default(),
+            immediate_slots_required: prism::valid::ImmediateSlots::default(),
             label,
             is_mesh: false,
             has_task_shader: false,

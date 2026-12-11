@@ -215,7 +215,7 @@ pub(super) fn build(
     // (no exclusive-pipeline auto-layout traps).
     #[cfg(not(target_arch = "wasm32"))]
     let (coop_gemv_pipeline, coop_gemv_residual_pipeline) = if _options.subgroups {
-        // Note: do NOT inject `enable subgroups;` — naga/wgpu 29 rejects it.
+        // Note: do NOT inject `enable subgroups;` — prism/wgpu 29 rejects it.
         let sg_src = format!(
             "{}\n{}",
             super::shaders::FUSED_TRANSFORMER_WGSL,

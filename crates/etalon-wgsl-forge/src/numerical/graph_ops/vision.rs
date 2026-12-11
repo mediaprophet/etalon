@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn wgsl_validates() {
         for src in [max_pool2d_wgsl(64), resize2d_wgsl(64), conv2d_wgsl(64)] {
-            validate_wgsl(&src).expect("naga");
+            validate_wgsl(&src).expect("prism");
         }
     }
 

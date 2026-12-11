@@ -1,4 +1,4 @@
-use naga::{
+use prism::{
     BinaryOperator, Expression, Function, Handle, Literal, MathFunction, Module, Statement,
 };
 
@@ -111,10 +111,10 @@ fn evaluate(
 }
 
 fn shader_normal(source: &str, model: &Value, instance: &Value, normal: &[f64]) -> Vec<f64> {
-    let module = naga::front::wgsl::parse_str(source).unwrap();
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
+    let module = prism::front::wgsl::parse_str(source).unwrap();
+    prism::valid::Validator::new(
+        prism::valid::ValidationFlags::all(),
+        prism::valid::Capabilities::all(),
     )
     .validate(&module)
     .unwrap();
@@ -125,7 +125,7 @@ fn shader_normal(source: &str, model: &Value, instance: &Value, normal: &[f64]) 
         .unwrap()
         .function;
     let result = function.result.as_ref().unwrap();
-    let naga::TypeInner::Struct { members, .. } = &module.types[result.ty].inner else {
+    let prism::TypeInner::Struct { members, .. } = &module.types[result.ty].inner else {
         panic!("vertex result")
     };
     let normal_index = members

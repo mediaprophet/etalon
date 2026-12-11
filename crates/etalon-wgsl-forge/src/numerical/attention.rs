@@ -90,7 +90,7 @@ impl AttentionSchedule {
     }
 }
 
-/// Generated attention kernel plus its Naga validation report.
+/// Generated attention kernel plus its Prism validation report.
 #[derive(Debug, Clone)]
 pub struct AttentionShader {
     pub schedule: AttentionSchedule,
@@ -100,7 +100,7 @@ pub struct AttentionShader {
     pub validation: ValidationReport,
 }
 
-/// Emit and Naga-validate a causal scaled-dot-product attention kernel.
+/// Emit and Prism-validate a causal scaled-dot-product attention kernel.
 ///
 /// The kernel makes three tiled context passes: global score maximum, softmax
 /// denominator, then value accumulation.  This avoids an unbounded shared

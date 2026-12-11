@@ -25,7 +25,7 @@ use objc2_metal::{
 };
 
 use super::{adapter::MAX_BUFFERS, conv, AttachmentInfo, PassthroughShader, ShaderModuleSource};
-use crate::{auxil::map_naga_stage, DropCallback, DropGuard, TlasInstance};
+use crate::{auxil::map_prism_stage, DropCallback, DropGuard, TlasInstance};
 
 type DeviceResult<T> = Result<T, crate::DeviceError>;
 
@@ -52,7 +52,7 @@ struct CompiledShader {
     /// element index is zero; for storage binding arrays there is one entry per
     /// layout element. Each member holds that element's total size in bytes---
     /// the size of the `Buffer` supplying its contents for the draw or dispatch.
-    sized_bindings: Vec<(naga::ResourceBinding, u32)>,
+    sized_bindings: Vec<(prism::ResourceBinding, u32)>,
 
     immutable_buffer_mask: usize,
 }
@@ -105,7 +105,7 @@ fn bindless_id_table_mut(
     unsafe { core::slice::from_raw_parts_mut(ptr, count as usize) }
 }
 
-const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> nt::VertexFormat {
+const fn convert_vertex_format_to_prism(format: wgt::VertexFormat) -> nt::VertexFormat {
     match format {
         wgt::VertexFormat::Uint8 => nt::VertexFormat::Uint8,
         wgt::VertexFormat::Uint8x2 => nt::VertexFormat::Uint8x2,
@@ -163,33 +163,33 @@ impl super::Device {
     fn load_shader(
         &self,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
-        vertex_buffer_mappings: &[naga::back::msl::VertexBufferMapping],
+        vertex_buffer_mappings: &[prism::back::msl::VertexBufferMapping],
         layout: &super::PipelineLayout,
         primitive_class: MTLPrimitiveTopologyClass,
-        naga_stage: naga::ShaderStage,
+        prism_stage: prism::ShaderStage,
     ) -> Result<CompiledShader, crate::PipelineError> {
         match stage.module.source {
-            ShaderModuleSource::Naga(ref naga_shader) => {
-                let stage_bit = map_naga_stage(naga_stage);
-                let (module, module_info) = naga::back::pipeline_constants::process_overrides(
-                    &naga_shader.module,
-                    &naga_shader.info,
-                    Some((naga_stage, stage.entry_point)),
+            ShaderModuleSource::Prism(ref prism_shader) => {
+                let stage_bit = map_prism_stage(prism_stage);
+                let (module, module_info) = prism::back::pipeline_constants::process_overrides(
+                    &prism_shader.module,
+                    &prism_shader.info,
+                    Some((prism_stage, stage.entry_point)),
                     stage.constants,
                 )
                 .map_err(|e| {
                     crate::PipelineError::PipelineConstants(stage_bit, format!("MSL: {e:?}"))
                 })?;
 
-                let ep_resources = &layout.per_stage_map[naga_stage];
+                let ep_resources = &layout.per_stage_map[prism_stage];
 
                 let bounds_check_policy = if stage.module.runtime_checks.bounds_checks {
-                    naga::proc::BoundsCheckPolicy::Restrict
+                    prism::proc::BoundsCheckPolicy::Restrict
                 } else {
-                    naga::proc::BoundsCheckPolicy::Unchecked
+                    prism::proc::BoundsCheckPolicy::Unchecked
                 };
 
-                let options = naga::back::msl::Options {
+                let options = prism::back::msl::Options {
                     lang_version: match self.shared.private_caps.msl_version {
                         #[allow(deprecated)]
                         MTLLanguageVersion::Version1_0 => (1, 0),
@@ -210,16 +210,16 @@ impl super::Device {
                     inline_samplers: Default::default(),
                     spirv_cross_compatibility: false,
                     fake_missing_bindings: false,
-                    per_entry_point_map: naga::back::msl::EntryPointResourceMap::from([(
+                    per_entry_point_map: prism::back::msl::EntryPointResourceMap::from([(
                         stage.entry_point.to_owned(),
                         ep_resources.clone(),
                     )]),
-                    bounds_check_policies: naga::proc::BoundsCheckPolicies {
+                    bounds_check_policies: prism::proc::BoundsCheckPolicies {
                         index: bounds_check_policy,
                         buffer: bounds_check_policy,
                         image_load: bounds_check_policy,
                         // Binding array bounds check policy
-                        binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+                        binding_array: prism::proc::BoundsCheckPolicy::Unchecked,
                     },
                     zero_initialize_workgroup_memory: stage.zero_initialize_workgroup_memory,
                     force_loop_bounding: stage.module.runtime_checks.force_loop_bounding,
@@ -227,7 +227,7 @@ impl super::Device {
                         .module
                         .runtime_checks
                         .task_shader_dispatch_tracking
-                        .then_some(naga::back::TaskDispatchLimits {
+                        .then_some(prism::back::TaskDispatchLimits {
                             max_mesh_workgroups_per_dim: self
                                 .limits
                                 .max_mesh_workgroups_per_dimension,
@@ -244,8 +244,8 @@ impl super::Device {
                         .ray_query_initialization_tracking,
                 };
 
-                let pipeline_options = naga::back::msl::PipelineOptions {
-                    entry_point: Some((naga_stage, stage.entry_point.to_owned())),
+                let pipeline_options = prism::back::msl::PipelineOptions {
+                    entry_point: Some((prism_stage, stage.entry_point.to_owned())),
                     allow_and_force_point_size: match primitive_class {
                         MTLPrimitiveTopologyClass::Point => true,
                         _ => false,
@@ -255,7 +255,7 @@ impl super::Device {
                     binding_array_length_map: layout.binding_array_length_map.clone(),
                 };
 
-                let (source, info) = naga::back::msl::write_string(
+                let (source, info) = prism::back::msl::write_string(
                     &module,
                     &module_info,
                     &options,
@@ -264,7 +264,7 @@ impl super::Device {
                 .map_err(|e| crate::PipelineError::Linkage(stage_bit, format!("MSL: {e:?}")))?;
 
                 log::debug!(
-                    "Naga generated shader for entry point '{ep}' and stage {naga_stage:?}\n{source}",
+                    "Prism generated shader for entry point '{ep}' and stage {prism_stage:?}\n{source}",
                     ep = stage.entry_point,
                 );
 
@@ -297,15 +297,15 @@ impl super::Device {
                         Some(&options),
                     )
                     .map_err(|err| {
-                        log::debug!("Naga generated shader:\n{source}");
+                        log::debug!("Prism generated shader:\n{source}");
                         crate::PipelineError::Linkage(stage_bit, format!("Metal: {err}"))
                     })?;
 
                 let ep_index = module
                     .entry_points
                     .iter()
-                    .position(|ep| ep.stage == naga_stage && ep.name == stage.entry_point)
-                    .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
+                    .position(|ep| ep.stage == prism_stage && ep.name == stage.entry_point)
+                    .ok_or(crate::PipelineError::EntryPoint(prism_stage))?;
                 let ep = &module.entry_points[ep_index];
                 let translated_ep_name = info.entry_point_names[0]
                     .as_ref()
@@ -321,7 +321,7 @@ impl super::Device {
                     .newFunctionWithName(&NSString::from_str(translated_ep_name))
                     .ok_or_else(|| {
                         log::error!("Function '{translated_ep_name}' does not exist");
-                        crate::PipelineError::EntryPoint(naga_stage)
+                        crate::PipelineError::EntryPoint(prism_stage)
                     })?;
 
                 // collect sizes indices, immutable buffers, and work group memory sizes
@@ -331,18 +331,18 @@ impl super::Device {
                 let mut immutable_buffer_mask = 0;
                 for (var_handle, var) in module.global_variables.iter() {
                     match var.space {
-                        naga::AddressSpace::WorkGroup if !ep_info[var_handle].is_empty() => {
+                        prism::AddressSpace::WorkGroup if !ep_info[var_handle].is_empty() => {
                             let size = module.types[var.ty].inner.size(module.to_ctx());
                             wg_memory_sizes.push(size);
                         }
-                        naga::AddressSpace::Uniform | naga::AddressSpace::Storage { .. } => {
+                        prism::AddressSpace::Uniform | prism::AddressSpace::Storage { .. } => {
                             let br = match var.binding {
                                 Some(br) => br,
                                 None => continue,
                             };
                             let storage_access_store = match var.space {
-                                naga::AddressSpace::Storage { access } => {
-                                    access.contains(naga::StorageAccess::STORE)
+                                prism::AddressSpace::Storage { access } => {
+                                    access.contains(prism::StorageAccess::STORE)
                                 }
                                 _ => false,
                             };
@@ -358,11 +358,11 @@ impl super::Device {
                                 .needs_host_buffer_byte_size(&module.types)
                             {
                                 let n = match module.types[var.ty].inner {
-                                    naga::TypeInner::BindingArray { size, .. } => {
+                                    prism::TypeInner::BindingArray { size, .. } => {
                                         let from_shader = match size {
-                                            naga::ArraySize::Constant(n) => n.get(),
-                                            naga::ArraySize::Pending(_)
-                                            | naga::ArraySize::Dynamic => 0,
+                                            prism::ArraySize::Constant(n) => n.get(),
+                                            prism::ArraySize::Pending(_)
+                                            | prism::ArraySize::Dynamic => 0,
                                         };
                                         let from_layout = layout
                                             .binding_array_length_map
@@ -396,7 +396,7 @@ impl super::Device {
                     function: shader
                         .library
                         .newFunctionWithName(&NSString::from_str(stage.entry_point))
-                        .ok_or(crate::PipelineError::EntryPoint(naga_stage))?,
+                        .ok_or(crate::PipelineError::EntryPoint(prism_stage))?,
                     wg_size: MTLSize {
                         width: size.0 as usize,
                         height: size.1 as usize,
@@ -912,16 +912,16 @@ impl crate::Device for super::Device {
     ) -> DeviceResult<super::PipelineLayout> {
         #[derive(Debug)]
         struct StageInfo {
-            stage: naga::ShaderStage,
+            stage: prism::ShaderStage,
             counters: super::ResourceData<super::ResourceIndex>,
             pc_buffer: Option<super::ResourceIndex>,
             pc_limit: u32,
             sizes_buffer: Option<super::ResourceIndex>,
             need_sizes_buffer: bool,
-            resources: naga::back::msl::BindingMap,
+            resources: prism::back::msl::BindingMap,
         }
 
-        let mut stage_data = super::NAGA_STAGES.map(|stage| StageInfo {
+        let mut stage_data = super::PRISM_STAGES.map(|stage| StageInfo {
             stage,
             counters: super::ResourceData::default(),
             pc_buffer: None,
@@ -931,7 +931,7 @@ impl crate::Device for super::Device {
             resources: Default::default(),
         });
         let mut bind_group_infos = [const { None }; crate::MAX_BIND_GROUPS];
-        let mut binding_array_length_map = naga::FastHashMap::default();
+        let mut binding_array_length_map = prism::FastHashMap::default();
 
         // First, place the immediates
         for info in stage_data.iter_mut() {
@@ -954,7 +954,7 @@ impl crate::Device for super::Device {
             let base_resource_indices = stage_data.map_ref(|info| info.counters.clone());
 
             for entry in bgl.entries.iter() {
-                let br = naga::ResourceBinding {
+                let br = prism::ResourceBinding {
                     group: group_index as u32,
                     binding: entry.binding,
                 };
@@ -976,18 +976,18 @@ impl crate::Device for super::Device {
                 } = entry.ty
                 {
                     for info in stage_data.iter_mut() {
-                        if entry.visibility.contains(map_naga_stage(info.stage)) {
+                        if entry.visibility.contains(map_prism_stage(info.stage)) {
                             info.need_sizes_buffer = true;
                         }
                     }
                 }
 
                 for info in stage_data.iter_mut() {
-                    if !entry.visibility.contains(map_naga_stage(info.stage)) {
+                    if !entry.visibility.contains(map_prism_stage(info.stage)) {
                         continue;
                     }
 
-                    let mut target = naga::back::msl::BindTarget::default();
+                    let mut target = prism::back::msl::BindTarget::default();
                     // Bindless path
                     if let Some(_) = entry.count {
                         target.buffer = Some(info.counters.buffers as _);
@@ -1003,7 +1003,7 @@ impl crate::Device for super::Device {
                             }
                             wgt::BindingType::Sampler { .. } => {
                                 target.sampler =
-                                    Some(naga::back::msl::BindSamplerTarget::Resource(
+                                    Some(prism::back::msl::BindSamplerTarget::Resource(
                                         info.counters.samplers as _,
                                     ));
                                 info.counters.samplers += 1;
@@ -1028,7 +1028,7 @@ impl crate::Device for super::Device {
                             }
                             wgt::BindingType::ExternalTexture => {
                                 target.external_texture =
-                                    Some(naga::back::msl::BindExternalTextureTarget {
+                                    Some(prism::back::msl::BindExternalTextureTarget {
                                         planes: [
                                             info.counters.textures as _,
                                             (info.counters.textures + 1) as _,
@@ -1053,7 +1053,7 @@ impl crate::Device for super::Device {
 
         // Finally, make sure we fit the limits
         for info in stage_data.iter_mut() {
-            if info.need_sizes_buffer || info.stage == naga::ShaderStage::Vertex {
+            if info.need_sizes_buffer || info.stage == prism::ShaderStage::Vertex {
                 // Set aside space for the sizes_buffer, which is required
                 // for variable-length buffers, or to support vertex pulling.
                 info.sizes_buffer = Some(info.counters.buffers);
@@ -1068,13 +1068,13 @@ impl crate::Device for super::Device {
             })
         });
 
-        let per_stage_map = stage_data.map(|info| naga::back::msl::EntryPointResources {
+        let per_stage_map = stage_data.map(|info| prism::back::msl::EntryPointResources {
             immediates_buffer: info
                 .pc_buffer
-                .map(|buffer_index| buffer_index as naga::back::msl::Slot),
+                .map(|buffer_index| buffer_index as prism::back::msl::Slot),
             sizes_buffer: info
                 .sizes_buffer
-                .map(|buffer_index| buffer_index as naga::back::msl::Slot),
+                .map(|buffer_index| buffer_index as prism::back::msl::Slot),
             resources: info.resources,
         });
 
@@ -1105,8 +1105,8 @@ impl crate::Device for super::Device {
     ) -> DeviceResult<super::BindGroup> {
         autoreleasepool(|_| {
             let mut bg = super::BindGroup::default();
-            for (&stage, counter) in super::NAGA_STAGES.iter().zip(bg.counters.iter_mut()) {
-                let stage_bit = map_naga_stage(stage);
+            for (&stage, counter) in super::PRISM_STAGES.iter().zip(bg.counters.iter_mut()) {
+                let stage_bit = map_prism_stage(stage);
                 let mut dynamic_offsets_count = 0u32;
                 let layout_and_entry_iter = desc.entries.iter().map(|entry| {
                     let layout = desc
@@ -1375,8 +1375,8 @@ impl crate::Device for super::Device {
         self.counters.shader_modules.add(1);
 
         match shader {
-            crate::ShaderInput::Naga(naga) => Ok(super::ShaderModule {
-                source: ShaderModuleSource::Naga(naga),
+            crate::ShaderInput::Prism(prism) => Ok(super::ShaderModule {
+                source: ShaderModuleSource::Prism(prism),
                 runtime_checks: desc.runtime_checks,
             }),
             crate::ShaderInput::MetalLib {
@@ -1511,21 +1511,21 @@ impl crate::Device for super::Device {
 
                     // Collect vertex buffer mappings
                     let mut vertex_buffer_mappings =
-                        Vec::<naga::back::msl::VertexBufferMapping>::new();
+                        Vec::<prism::back::msl::VertexBufferMapping>::new();
                     for (i, vbl) in vertex_buffers.iter().enumerate() {
                         let Some(vbl) = vbl else {
                             continue;
                         };
-                        let mut attributes = Vec::<naga::back::msl::AttributeMapping>::new();
+                        let mut attributes = Vec::<prism::back::msl::AttributeMapping>::new();
                         for attribute in vbl.attributes.iter() {
-                            attributes.push(naga::back::msl::AttributeMapping {
+                            attributes.push(prism::back::msl::AttributeMapping {
                                 shader_location: attribute.shader_location,
                                 offset: attribute.offset as u32,
-                                format: convert_vertex_format_to_naga(attribute.format),
+                                format: convert_vertex_format_to_prism(attribute.format),
                             });
                         }
 
-                        let mapping = naga::back::msl::VertexBufferMapping {
+                        let mapping = prism::back::msl::VertexBufferMapping {
                             id: MAX_BUFFERS - 1 - i as u32,
                             stride: if vbl.array_stride > 0 {
                                 vbl.array_stride.try_into().unwrap()
@@ -1539,12 +1539,12 @@ impl crate::Device for super::Device {
                                     .unwrap()
                             },
                             step_mode: match (vbl.array_stride == 0, vbl.step_mode) {
-                                (true, _) => naga::back::msl::VertexBufferStepMode::Constant,
+                                (true, _) => prism::back::msl::VertexBufferStepMode::Constant,
                                 (false, wgt::VertexStepMode::Vertex) => {
-                                    naga::back::msl::VertexBufferStepMode::ByVertex
+                                    prism::back::msl::VertexBufferStepMode::ByVertex
                                 }
                                 (false, wgt::VertexStepMode::Instance) => {
-                                    naga::back::msl::VertexBufferStepMode::ByInstance
+                                    prism::back::msl::VertexBufferStepMode::ByInstance
                                 }
                             },
                             attributes,
@@ -1559,7 +1559,7 @@ impl crate::Device for super::Device {
                             &vertex_buffer_mappings,
                             desc.layout,
                             primitive_class,
-                            naga::ShaderStage::Vertex,
+                            prism::ShaderStage::Vertex,
                         )?;
 
                         descriptor.setVertexFunction(Some(&vs.function));
@@ -1656,7 +1656,7 @@ impl crate::Device for super::Device {
                             &[],
                             desc.layout,
                             primitive_class,
-                            naga::ShaderStage::Task,
+                            prism::ShaderStage::Task,
                         )?;
                         unsafe { descriptor.setObjectFunction(Some(&ts.function)) };
                         if supports_mutability {
@@ -1685,7 +1685,7 @@ impl crate::Device for super::Device {
                             &[],
                             desc.layout,
                             primitive_class,
-                            naga::ShaderStage::Mesh,
+                            prism::ShaderStage::Mesh,
                         )?;
                         unsafe { descriptor.setMeshFunction(Some(&ms.function)) };
                         if supports_mutability {
@@ -1726,7 +1726,7 @@ impl crate::Device for super::Device {
                         &[],
                         desc.layout,
                         primitive_class,
-                        naga::ShaderStage::Fragment,
+                        prism::ShaderStage::Fragment,
                     )?;
 
                     unsafe { descriptor.setFragmentFunction(Some(&fs.function)) };
@@ -1916,7 +1916,7 @@ impl crate::Device for super::Device {
                     function: passthrough_desc
                         .library
                         .newFunctionWithName(&NSString::from_str(desc.stage.entry_point))
-                        .ok_or(crate::PipelineError::EntryPoint(naga::ShaderStage::Compute))?,
+                        .ok_or(crate::PipelineError::EntryPoint(prism::ShaderStage::Compute))?,
                     wg_size: MTLSize {
                         width: size.0 as usize,
                         height: size.1 as usize,
@@ -1932,7 +1932,7 @@ impl crate::Device for super::Device {
                     &[],
                     desc.layout,
                     MTLPrimitiveTopologyClass::Unspecified,
-                    naga::ShaderStage::Compute,
+                    prism::ShaderStage::Compute,
                 )?
             };
 

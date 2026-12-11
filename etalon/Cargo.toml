@@ -63,7 +63,7 @@ gles = ["etalon-core?/gles"]
 ## Enables the WebGPU backend on WebAssembly.
 webgpu = [
     "web",
-    "naga?/wgsl-out",
+    "prism?/wgsl-out",
     "dep:wasm-bindgen-futures",
     "web-sys/Document",
     "web-sys/Event",
@@ -111,16 +111,16 @@ custom = []
 #! We will translate the input language to whatever the backend requires.
 
 ## Enable accepting SPIR-V shaders as input.
-spirv = ["naga/spv-in", "etalon-core?/spirv"]
+spirv = ["prism/spv-in", "etalon-core?/spirv"]
 
 ## Enable accepting GLSL shaders as input.
-glsl = ["naga/glsl-in", "etalon-core?/glsl"]
+glsl = ["prism/glsl-in", "etalon-core?/glsl"]
 
 ## Enable accepting WGSL shaders as input.
 wgsl = ["etalon-core?/wgsl"]
 
-## Enable accepting naga IR shaders as input.
-naga-ir = ["dep:naga"]
+## Enable accepting prism IR shaders as input.
+prism-ir = ["dep:prism"]
 
 #! ### Assertions and Serialization
 # --------------------------------------------------------------------
@@ -199,7 +199,7 @@ exhaust = ["etalon-types/exhaust"]
 #########################
 
 [dependencies]
-naga = { workspace = true, optional = true, features = ["termcolor"] }
+prism = { workspace = true, optional = true, features = ["termcolor"] }
 etalon-sync = { workspace = true, default-features = false, features = ["portable-atomic"] }
 etalon-types.workspace = true
 

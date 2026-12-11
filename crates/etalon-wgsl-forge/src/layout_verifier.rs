@@ -1,8 +1,8 @@
-//! Naga-backed WGSL struct layout verification against Rust host POD layouts.
+//! Prism-backed WGSL struct layout verification against Rust host POD layouts.
 //!
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
 //!
-//! Parses WGSL source via `naga::front::wgsl`, runs `naga::proc::Layouter` on
+//! Parses WGSL source via `prism::front::wgsl`, runs `prism::proc::Layouter` on
 //! `Module::to_ctx()`, and checks Rust `size_of`, `align_of`, and `offset_of!`
 //! against the WGSL `TypeInner::Struct` span, alignment, and member offsets.
 
@@ -29,7 +29,7 @@ pub struct VerifiedStructLayout {
 pub enum LayoutMismatchError {
     #[error("WGSL parse error:\n{0}")]
     WgslParse(String),
-    #[error("Naga layouter error: {0}")]
+    #[error("Prism layouter error: {0}")]
     Layouter(String),
     #[error("WGSL struct `{0}` not found")]
     StructNotFound(String),
@@ -68,8 +68,8 @@ pub enum LayoutMismatchError {
 }
 
 /// Verifies that a Rust struct's size, alignment, and field byte offsets match
-/// the WGSL struct `struct_name` computed by Naga's `Layouter`.
-#[cfg(feature = "naga-validate")]
+/// the WGSL struct `struct_name` computed by Prism's `Layouter`.
+#[cfg(feature = "prism-validate")]
 pub fn verify_wgsl_struct_layout(
     wgsl_src: &str,
     struct_name: &str,
@@ -77,10 +77,10 @@ pub fn verify_wgsl_struct_layout(
     rust_align: usize,
     expected_fields: &[(&str, usize)],
 ) -> Result<VerifiedStructLayout, LayoutMismatchError> {
-    let module = naga::front::wgsl::parse_str(wgsl_src)
+    let module = prism::front::wgsl::parse_str(wgsl_src)
         .map_err(|err| LayoutMismatchError::WgslParse(err.emit_to_string(wgsl_src)))?;
 
-    let mut layouter = naga::proc::Layouter::default();
+    let mut layouter = prism::proc::Layouter::default();
     layouter
         .update(module.to_ctx())
         .map_err(|err| LayoutMismatchError::Layouter(err.to_string()))?;
@@ -91,13 +91,13 @@ pub fn verify_wgsl_struct_layout(
         .find(|(_, ty)| ty.name.as_deref() == Some(struct_name))
         .ok_or_else(|| LayoutMismatchError::StructNotFound(struct_name.to_string()))?;
 
-    let naga::TypeInner::Struct { members, span } = &ty.inner else {
+    let prism::TypeInner::Struct { members, span } = &ty.inner else {
         return Err(LayoutMismatchError::NotAStruct(struct_name.to_string()));
     };
 
     let type_layout = layouter[ty_handle];
     let wgsl_size = (*span).max(type_layout.size) as usize;
-    // `naga::proc::Alignment` exposes multiplication by `u32` to read its power-of-two byte value.
+    // `prism::proc::Alignment` exposes multiplication by `u32` to read its power-of-two byte value.
     let wgsl_align = (type_layout.alignment * 1u32) as usize;
 
     if rust_size != wgsl_size {
@@ -153,7 +153,7 @@ pub fn verify_wgsl_struct_layout(
 
 /// Asserts at runtime (e.g., in unit tests) that a Rust `#[repr(C)]` struct matches
 /// the size, alignment, and field offsets of the named WGSL struct.
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 #[macro_export]
 macro_rules! assert_wgsl_struct_layout {
     ($wgsl_src:expr, $rust_ty:ty, $wgsl_name:expr, [$($field:ident),* $(,)?]) => {{
@@ -174,10 +174,10 @@ macro_rules! assert_wgsl_struct_layout {
     }};
 }
 
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 pub use crate::assert_wgsl_struct_layout;
 
-#[cfg(all(test, feature = "naga-validate"))]
+#[cfg(all(test, feature = "prism-validate"))]
 mod tests {
     use super::*;
 

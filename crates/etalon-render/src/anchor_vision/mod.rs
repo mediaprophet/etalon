@@ -1305,7 +1305,7 @@ mod tests {
     }
 
     #[test]
-    fn all_five_wgsl_shaders_validate_with_naga_and_64b_record_abi() {
+    fn all_five_wgsl_shaders_validate_with_prism_and_64b_record_abi() {
         let bundled = embed_shader_sources();
         assert_eq!(bundled.emf_opponent_decode, EMF_OPPONENT_DECODE_WGSL);
         assert_eq!(bundled.sauvola_retinex, SAUVOLA_RETINEX_WGSL);
@@ -1314,32 +1314,32 @@ mod tests {
         assert_eq!(bundled.huber_scratch_erasure, HUBER_SCRATCH_ERASURE_WGSL);
 
         for &(name, src) in &ANCHOR_VISION_SHADERS {
-            let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|err| {
+            let module = prism::front::wgsl::parse_str(src).unwrap_or_else(|err| {
                 panic!("WGSL parse failed for {name}: {}", err.emit_to_string(src))
             });
 
             // Validate under both full capabilities and strict baseline WebGPU capabilities,
             // plus SPIR-V codegen and exact 64-byte EmfCellRecord64 / uniform ABI spans.
-            let info = naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
+            let info = prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::all(),
             )
             .validate(&module)
-            .unwrap_or_else(|err| panic!("naga validation failed (all caps) for {name}: {err:?}"));
+            .unwrap_or_else(|err| panic!("prism validation failed (all caps) for {name}: {err:?}"));
 
-            naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::empty(),
+            prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::empty(),
             )
             .validate(&module)
             .unwrap_or_else(|err| {
-                panic!("naga validation failed (baseline caps) for {name}: {err:?}")
+                panic!("prism validation failed (baseline caps) for {name}: {err:?}")
             });
 
-            let spv_words = naga::back::spv::write_vec(
+            let spv_words = prism::back::spv::write_vec(
                 &module,
                 &info,
-                &naga::back::spv::Options::default(),
+                &prism::back::spv::Options::default(),
                 None,
             )
             .unwrap_or_else(|err| panic!("SPIR-V emission failed for {name}: {err:?}"));
@@ -1351,7 +1351,7 @@ mod tests {
                 .iter()
                 .find(|(_, t)| t.name.as_deref() == Some("EmfCellRecord64"))
                 .unwrap_or_else(|| panic!("missing EmfCellRecord64 in {name}"));
-            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            let prism::TypeInner::Struct { members, span } = &ty.inner else {
                 panic!("EmfCellRecord64 must be a struct in {name}");
             };
             assert_eq!(*span, 64, "EmfCellRecord64 span mismatch in {name}");
@@ -1370,13 +1370,13 @@ mod tests {
         }
 
         let check_struct_span = |src: &str, struct_name: &str, expected_span: u32| {
-            let module = naga::front::wgsl::parse_str(src).unwrap();
+            let module = prism::front::wgsl::parse_str(src).unwrap();
             let (_, ty) = module
                 .types
                 .iter()
                 .find(|(_, t)| t.name.as_deref() == Some(struct_name))
                 .unwrap();
-            let naga::TypeInner::Struct { span, .. } = &ty.inner else {
+            let prism::TypeInner::Struct { span, .. } = &ty.inner else {
                 panic!("expected struct {struct_name}");
             };
             assert_eq!(*span, expected_span, "{struct_name} ABI span mismatch");

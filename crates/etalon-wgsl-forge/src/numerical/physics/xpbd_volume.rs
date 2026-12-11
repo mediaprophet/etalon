@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn xpbd_volume_wgsl_validates() {
         let report = crate::validate_wgsl(XPBD_VOLUME_CONSTRAINT_WGSL)
-            .expect("XPBD volume WGSL must naga-validate");
+            .expect("XPBD volume WGSL must prism-validate");
         assert!(
             report
                 .entry_points

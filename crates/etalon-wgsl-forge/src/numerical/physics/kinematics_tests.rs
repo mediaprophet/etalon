@@ -1,10 +1,10 @@
 use super::*;
 use crate::numerical::validate::validate_wgsl;
 
-/// The N-body kernel must naga-validate and expose the `nbody_step` entry point.
+/// The N-body kernel must prism-validate and expose the `nbody_step` entry point.
 #[test]
 fn kinematics_wgsl_validates() {
-    let report = validate_wgsl(KIN_STEP_WGSL).expect("kinematics WGSL must naga-validate");
+    let report = validate_wgsl(KIN_STEP_WGSL).expect("kinematics WGSL must prism-validate");
     assert!(
         report.entry_points.iter().any(|e| e == KIN_STEP_ENTRY),
         "validated module must expose {KIN_STEP_ENTRY}; got {:?}",

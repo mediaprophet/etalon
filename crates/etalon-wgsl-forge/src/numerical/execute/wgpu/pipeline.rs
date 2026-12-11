@@ -25,7 +25,7 @@ impl<'a> WgpuPipeline<'a> {
     /// Compile pre-emitted MSL source through wgpu's Metal backend.
     ///
     /// wgpu does not expose `ShaderSource::Msl` — on macOS, wgpu transpiles
-    /// WGSL→MSL internally via naga. For pre-emitted MSL, the caller should
+    /// WGSL→MSL internally via prism. For pre-emitted MSL, the caller should
     /// use a native Metal path (e.g. `metal-rs`). This method exists so the
     /// runtime can attempt MSL compilation on macOS; on other platforms it
     /// returns an error and the runtime falls back to WGSL.

@@ -32,6 +32,36 @@ struct VertexOutput {
     @location(4) shore_scale: f32,
 };
 
+fn water_hash21(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(123.34, 456.21));
+    let d = dot(q, q + vec2<f32>(45.32, 45.32));
+    return fract((q.x + q.y) * d);
+}
+
+fn water_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (vec2<f32>(3.0, 3.0) - 2.0 * f);
+    let a = water_hash21(i);
+    let b = water_hash21(i + vec2<f32>(1.0, 0.0));
+    let c = water_hash21(i + vec2<f32>(0.0, 1.0));
+    let d = water_hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn water_fbm(p: vec2<f32>) -> f32 {
+    var value = 0.0;
+    var amp = 0.5;
+    var pos = p;
+    let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+    for (var i = 0u; i < 3u; i = i + 1u) {
+        value = value + amp * water_noise(pos);
+        pos = rot * pos * 2.07 + vec2<f32>(11.3, 7.9);
+        amp = amp * 0.5;
+    }
+    return value;
+}
+
 @vertex
 fn vertex_main(
     @location(0) position: vec3<f32>,
@@ -39,24 +69,19 @@ fn vertex_main(
     @location(2) shore: vec2<f32>,
 ) -> VertexOutput {
     var output: VertexOutput;
-    let phase_x = position.x * water.wave.z + water.wave.x * 0.85;
-    let phase_z = position.z * water.wave.z * 0.83 - water.wave.x * 0.62;
-    let sin_x = sin(phase_x);
-    let cos_x = cos(phase_x);
-    let sin_z = sin(phase_z);
-    let cos_z = cos(phase_z);
+    let freq = water.wave.z;
+    let time = water.wave.x;
+    let k1 = vec2<f32>(0.82, 0.57) * freq;
+    let k2 = vec2<f32>(0.34, 0.94) * (freq * 1.47);
+    let phase1 = dot(position.xz, k1) - time * 1.05;
+    let phase2 = dot(position.xz, k2) - time * 1.42;
     let shore_width = clamp(shore.y * 0.22, 0.0001, 0.008);
     let shore_fade = select(1.0, smoothstep(0.0, shore_width, shore.x), shore.y > 0.000001);
-    let height = sin_x * cos_z * water.wave.y * shore_fade;
-    // Analytic derivatives keep normals stable across tessellation and avoid a
-    // second geometry upload just to carry a normal stream.
-    let d_height_x = cos_x * cos_z * water.wave.y * water.wave.z * shore_fade;
-    let d_height_z = -sin_x * sin_z * water.wave.y * water.wave.z * 0.83 * shore_fade;
-    let local = position + vec3<f32>(
-        0.0,
-        height,
-        0.0,
-    );
+    let amp = water.wave.y * shore_fade;
+    let height = (sin(phase1) * 0.62 + sin(phase2) * 0.38) * amp;
+    let d_height_x = (cos(phase1) * 0.62 * k1.x + cos(phase2) * 0.38 * k2.x) * amp;
+    let d_height_z = (cos(phase1) * 0.62 * k1.y + cos(phase2) * 0.38 * k2.y) * amp;
+    let local = position + vec3<f32>(0.0, height, 0.0);
     let world = model * vec4<f32>(local, 1.0);
     output.clip_position = camera.view_projection * world;
     output.world_position = world.xyz;
@@ -69,11 +94,7 @@ fn vertex_main(
 
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // The render pass uses the same scene depth attachment with LessEqual and
-    // depth writes disabled. This second guard makes the ownership explicit in
-    // the shader contract and leaves a small tolerance for raster precision.
-    // Fragment position is already rasterised: Z is device depth and W is
-    // reciprocal clip W. Dividing them again incorrectly clips distant water.
+    // Shared scene depth guard; rasterised clip_position.z is already device depth.
     let water_depth = input.clip_position.z;
     if (water_depth > 1.0 + water.viewport.z || water_depth < 0.0) {
         discard;
@@ -81,38 +102,86 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let p = input.world_position.xz;
     let time = water.wave.x;
-    let detail_frequency = max(water.wave.z, 0.001);
-    let ripple = 0.5 + 0.5 * sin((p.x * 1.9 + p.y * 1.3) * detail_frequency + time * 1.7);
-    let fine_scale = select(0.0, 0.035, water.quality.x >= 0.5);
-    let fine = vec3<f32>(sin(p.x * detail_frequency * 3.1 + time * 1.2), 0.0, cos(p.y * detail_frequency * 2.7 - time * 0.9)) * fine_scale;
+    let detail_freq = max(water.wave.z, 0.001);
+
+    // 4-octave non-collinear flowing wave derivatives advected downstream (+X/+Z).
+    let eddy_uv = p * (detail_freq * 0.42) - vec2<f32>(0.55, 0.42) * time;
+    let eddy = (water_noise(eddy_uv) - 0.5) * 1.35;
+
+    let d0 = vec2<f32>(0.86, 0.51);
+    let d1 = vec2<f32>(0.29, 0.96);
+    let d2 = vec2<f32>(-0.54, 0.84);
+    let d3 = vec2<f32>(0.95, -0.31);
+
+    let ph0 = dot(p, d0) * (detail_freq * 1.35) - time * 1.65 + eddy * 0.55;
+    let ph1 = dot(p, d1) * (detail_freq * 2.23) - time * 2.15 - eddy * 0.70;
+    let ph2 = dot(p, d2) * (detail_freq * 3.71) - time * 2.85 + eddy * 0.85;
+    let ph3 = dot(p, d3) * (detail_freq * 6.13) - time * 3.70 - eddy * 0.95;
+
+    let grad = d0 * (cos(ph0) * 0.42)
+        + d1 * (cos(ph1) * 0.28)
+        + d2 * (cos(ph2) * 0.18)
+        + d3 * (cos(ph3) * 0.12);
+    let ripple_energy = 0.5 + 0.5 * (
+        sin(ph0) * 0.42 + sin(ph1) * 0.28 + sin(ph2) * 0.18 + sin(ph3) * 0.12
+    );
+
+    let normal_strength = select(0.055, 0.115, water.quality.x >= 0.5);
+    let fine = vec3<f32>(-grad.x * normal_strength, 0.0, -grad.y * normal_strength);
     let normal = normalize(input.stable_normal + fine);
+
     let eye = camera._padding0.yzw;
     let view_vector = eye - input.world_position;
     let view_dir = view_vector / max(length(view_vector), 0.00001);
     let n_dot_v = clamp(abs(dot(normal, view_dir)), 0.0, 1.0);
     let fresnel = 0.02 + 0.98 * pow(1.0 - n_dot_v, 5.0);
-    let reflection = fresnel * water.quality.y;
+    let reflection = clamp(fresnel * max(water.quality.y, 0.35), 0.0, 0.92);
 
-    // Mesh boundary distance is a shoreline attribute, not measured bathymetry.
-    // It follows curved banks and keeps foam off the middle of flat surfaces.
-    let shore_width = clamp(input.shore_scale * 0.22, 0.0001, 0.008);
-    let shore = select(0.0, 1.0 - smoothstep(0.0, shore_width, input.shore_distance), input.shore_scale > 0.000001);
-    let foam_pattern = smoothstep(0.30, 0.80, ripple);
-    let foam = shore * foam_pattern * water.quality.z * water.quality.w * 0.60;
-    let depth_factor = select(0.65, 1.0 - exp(-max(input.shore_distance, 0.0) / max(input.shore_scale, 0.0001) * 2.5), input.shore_scale > 0.000001);
-    let shallow = mix(water.colour_alpha.rgb, vec3<f32>(0.34, 0.47, 0.33), 0.28);
-    let deep = water.colour_alpha.rgb * 0.70;
-    let base_tint = mix(shallow, deep, depth_factor) * (0.96 + ripple * 0.08);
+    // Beer-Lambert eucalyptus-tannin depth absorption and translucency.
+    let depth_ratio = select(
+        0.65,
+        max(input.shore_distance, 0.0) / max(input.shore_scale, 0.0001),
+        input.shore_scale > 0.000001,
+    );
+    let depth_factor = clamp(1.0 - exp(-depth_ratio * 2.4), 0.0, 1.0);
+    let transmittance = exp(-vec3<f32>(0.72, 1.15, 2.35) * (depth_ratio * 2.2));
+    let shallow_col = mix(vec3<f32>(0.36, 0.33, 0.18), water.colour_alpha.rgb * vec3<f32>(0.95, 0.92, 0.72), 0.25);
+    let deep_col = mix(vec3<f32>(0.075, 0.105, 0.068), water.colour_alpha.rgb * vec3<f32>(0.42, 0.48, 0.36), 0.22);
+    let water_body = mix(deep_col, shallow_col, clamp(transmittance.g * 0.7 + transmittance.r * 0.3, 0.0, 1.0));
+    let base_tint = water_body * (0.93 + ripple_energy * 0.14);
+
     let reflected_ray = reflect(-view_dir, normal);
-    let reflected_tint = mix(vec3<f32>(0.68, 0.77, 0.78), vec3<f32>(0.30, 0.53, 0.76), clamp(reflected_ray.y, 0.0, 1.0));
-    let foam_tint = vec3<f32>(0.76, 0.81, 0.73);
-    let tier_scale = select(1.0, 0.92, water.quality.x < 0.5);
+    let sky_elev = clamp(reflected_ray.y, 0.0, 1.0);
+    let reflected_tint = mix(vec3<f32>(0.76, 0.80, 0.78), vec3<f32>(0.18, 0.42, 0.72), pow(sky_elev, 0.65));
+    let tier_scale = select(1.0, 0.90, water.quality.x < 0.5);
     let tint = mix(base_tint, reflected_tint, reflection * tier_scale);
+
+    // Animated aerated foam and bubbles around banks and submerged rock contacts.
+    let shore_width = clamp(input.shore_scale * 0.28, 0.0001, 0.014);
+    let shore_prox = select(0.0, 1.0 - smoothstep(0.0, shore_width, input.shore_distance), input.shore_scale > 0.000001);
+    let foam_uv = p * (detail_freq * 2.4) - vec2<f32>(0.92, 0.68) * time;
+    let foam_fbm = water_fbm(foam_uv);
+    let bubble_uv = p * (detail_freq * 6.8) - vec2<f32>(1.35, 0.95) * time + vec2<f32>(foam_fbm * 1.4, -foam_fbm * 1.1);
+    let bubbles = water_noise(bubble_uv);
+    let foam_field = foam_fbm * 0.62 + bubbles * 0.38;
+    let shore_foam = smoothstep(0.42 - shore_prox * 0.26, 0.76 - shore_prox * 0.14, foam_field) * shore_prox;
+    let edge_froth = smoothstep(0.68, 0.96, shore_prox) * smoothstep(0.28, 0.65, bubbles) * 0.55;
+    let crest_bubbles = smoothstep(0.78, 0.96, ripple_energy * 0.65 + foam_fbm * 0.45) * 0.14;
+    let foam = clamp((shore_foam + edge_froth + crest_bubbles) * water.quality.z * max(water.quality.w, 0.45), 0.0, 0.88);
+    let foam_tint = vec3<f32>(0.91, 0.93, 0.88);
+
     var sun = vec3<f32>(camera._padding1.w, camera._padding2.x, camera._padding2.y);
     if (dot(sun, sun) < 0.01) { sun = vec3<f32>(0.45, 0.8, 0.55); }
     let half_vector = normalize(normalize(sun) + view_dir + vec3<f32>(0.000001));
-    let glint = pow(clamp(dot(normal, half_vector), 0.0, 1.0), 96.0) * water.quality.y * 0.55;
-    let final_tint = mix(tint, foam_tint, clamp(foam, 0.0, 1.0)) + vec3<f32>(1.0, 0.91, 0.71) * glint;
-    let final_alpha = clamp(water.colour_alpha.a * mix(0.38, 1.0, depth_factor) + foam * 0.12 + reflection * 0.12, 0.0, 1.0);
+    let n_dot_h = clamp(dot(normal, half_vector), 0.0, 1.0);
+    let spec_sharp = pow(n_dot_h, 148.0) * water.quality.y * 1.15;
+    let spec_broad = pow(n_dot_h, 28.0) * water.quality.y * 0.22;
+    let glint_color = vec3<f32>(1.0, 0.94, 0.78) * spec_sharp + vec3<f32>(0.96, 0.88, 0.70) * spec_broad;
+
+    let final_tint = mix(tint, foam_tint, foam) + glint_color;
+    let authored_alpha = clamp(water.colour_alpha.a, 0.0, 1.0);
+    let alpha_scale = select(0.0, mix(authored_alpha, 1.0, 0.55), authored_alpha > 0.01);
+    let beer_alpha = mix(0.38, 0.84, depth_factor);
+    let final_alpha = clamp((beer_alpha + fresnel * 0.06 + foam * 0.24) * alpha_scale, 0.0, 0.89);
     return vec4<f32>(final_tint, final_alpha);
 }

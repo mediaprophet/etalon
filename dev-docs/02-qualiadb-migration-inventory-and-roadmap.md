@@ -39,7 +39,7 @@ qualiaDB/
 
 | Subsystem                | Source Path in `qualiaDB`                            | New Target Crate in `etalon`                 | Responsibilities & Core Assets                                                                                                                                                                                                                                                                                                                                                                  |
 | :----------------------- | :--------------------------------------------------- | :------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1. WGSL Forge**        | `qualia-core-db/src/wgsl_forge/`                     | **`crates/etalon-forge`**                    | • Typed kernel IR and schedule composition.<br>• Naga validation, CPU oracle verification, GPU timing.<br>• GEMM f32, f16, reduced-precision, and tiled cooperative matrix (`matmul_tc_wgsl_tiled`).<br>• Hardware adapter-keyed persistent shader cache.                                                                                                                                       |
+| **1. WGSL Forge**        | `qualia-core-db/src/wgsl_forge/`                     | **`crates/etalon-forge`**                    | • Typed kernel IR and schedule composition.<br>• Prism validation, CPU oracle verification, GPU timing.<br>• GEMM f32, f16, reduced-precision, and tiled cooperative matrix (`matmul_tc_wgsl_tiled`).<br>• Hardware adapter-keyed persistent shader cache.                                                                                                                                       |
 | **2. Tensor Engine**     | `qualia-core-db/src/gguf_bridge/`                    | **`crates/etalon-tensor`**                   | • Autoregressive token decode loop (`resident_decode.rs`).<br>• Prefill and verify ring-buffer arenas (`prefill_arena.rs`).<br>• Zero-copy token embedding dequantization (`embedding.rs`).<br>• Ternary and Top-K compute shaders (`ternary_gpu.rs`, `topk_gpu.rs`).<br>• Multi-channel 8-bit WASM compression (`mc8_wasm/`).                                                                  |
 | **3. Graph Accel**       | `qualia-core-db/src/query/graph_accel/gpu.rs`        | **`crates/etalon-nquin`**                    | • 48-byte `NQuin` quad parallel scan and filter.<br>• Radix joins and graph pattern matching over bit-packed opcodes.<br>• Rule-firing bitmask evaluators for N3Logic forward chaining.<br>• Zero-copy `.q42` memory page streaming.                                                                                                                                                            |
 | **4. Volumetric Render** | `qualia-core-db/src/render/gpu/` & `webizen-render/` | **`crates/etalon-render`**                   | • `PortalGpu` volumetric 10D manifold renderer.<br>• Temporal resolve (`temporal_resolve_gpu.rs`) & TAA producers.<br>• Ambient occlusion (`ao.rs`), bloom (`bloom.rs`), water simulation.<br>• Image-based lighting cubemaps (`ibl_cubemap.rs`).<br>• Skeletal GPU skinning and morph targets (`gpu_skin.rs`, `gpu_morph.rs`).<br>• EMF quantum field visualizer pipeline (`emf_pipeline.rs`). |
@@ -114,7 +114,7 @@ sequenceDiagram
 ### Phase 1: WGSL Forge Consolidation (`crates/etalon-forge`)
 
 - Extract `crates/qualia-core-db/src/wgsl_forge/` into `c:\github\etalon\crates\etalon-forge`.
-- Retain the typed kernel generation, Naga validation, and caching architecture.
+- Retain the typed kernel generation, Prism validation, and caching architecture.
 - Expand support for Slang shader bundles and multi-target compilation (SPIR-V, PTX, MetalLib, DXIL).
 - Expose a clean, public Rust API:
   ```rust
@@ -177,7 +177,7 @@ sequenceDiagram
 
 Each migrated crate in Etalon must satisfy dedicated test fixtures:
 
-1. **`etalon-forge`**: Compiles and validates all 25+ QualiaDB shaders under Naga and native backends.
+1. **`etalon-forge`**: Compiles and validates all 25+ QualiaDB shaders under Prism and native backends.
 2. **`etalon-nquin`**: Verifies exact matching of quad pattern lookups against the CPU oracle.
 3. **`etalon-tensor`**: Verifies numerical parity with Candle/DirectML reference models on GGUF weights.
 4. **`etalon-render`**: Verifies headless frame rendering and canvas presentation without async panics.

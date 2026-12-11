@@ -25,7 +25,7 @@ static BINDING_ARRAY_UNIFORM_BUFFERS: GpuTestConfiguration = GpuTestConfiguratio
                 max_binding_array_elements_per_shader_stage: 16,
                 ..Limits::default()
             })
-            // Naga bug on vulkan: https://github.com/mediaprophet/etalon/issues/6733
+            // Prism bug on vulkan: https://github.com/mediaprophet/etalon/issues/6733
             //
             // Causes varying errors on different devices, so we don't match more closely.
             .expect_fail(FailureCase::backend(Backends::VULKAN))
@@ -48,7 +48,7 @@ static PARTIAL_BINDING_ARRAY_UNIFORM_BUFFERS: GpuTestConfiguration = GpuTestConf
                 max_binding_array_elements_per_shader_stage: 32,
                 ..Limits::default()
             })
-            // Naga bug on vulkan: https://github.com/mediaprophet/etalon/issues/6733
+            // Prism bug on vulkan: https://github.com/mediaprophet/etalon/issues/6733
             //
             // Causes varying errors on different devices, so we don't match more closely.
             .expect_fail(FailureCase::backend(Backends::VULKAN))

@@ -101,10 +101,10 @@ fn receiver_plane_singular_grazing_and_nonfinite_inputs_have_bounded_fallback() 
 #[test]
 fn mesh_receiver_derivatives_and_cascades_validate_as_one_production_shader() {
     let module =
-        naga::front::wgsl::parse_str(crate::shaders::MESH_WGSL).expect("provider mesh WGSL parses");
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
+        prism::front::wgsl::parse_str(crate::shaders::MESH_WGSL).expect("provider mesh WGSL parses");
+    prism::valid::Validator::new(
+        prism::valid::ValidationFlags::all(),
+        prism::valid::Capabilities::all(),
     )
     .validate(&module)
     .expect("derivatives remain in uniform control flow before discards/cascade branches");

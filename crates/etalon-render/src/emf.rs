@@ -809,11 +809,11 @@ mod tests {
 
     #[test]
     fn emf_volumetric_wgsl_parses_and_validates() {
-        let module = naga::front::wgsl::parse_str(EMF_VOLUMETRIC_WGSL)
+        let module = prism::front::wgsl::parse_str(EMF_VOLUMETRIC_WGSL)
             .expect("emf_volumetric.wgsl must parse");
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::default(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::default(),
         );
         validator
             .validate(&module)
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn emf_sigma_to_cie_xyz_cpu_wgsl_parity_under_1e6() {
         use crate::spectral::basis::{
-            test_naga_eval::{parse_validate_and_eval, Val},
+            test_prism_eval::{parse_validate_and_eval, Val},
             CIE1931_WYMAN_WGSL,
         };
 

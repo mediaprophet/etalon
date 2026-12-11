@@ -1,10 +1,10 @@
 use super::*;
 use crate::numerical::validate::validate_wgsl;
 
-/// The MD kernel must naga-validate and expose the `md_step` entry point.
+/// The MD kernel must prism-validate and expose the `md_step` entry point.
 #[test]
 fn md_wgsl_validates() {
-    let report = validate_wgsl(MD_STEP_WGSL).expect("MD WGSL must naga-validate");
+    let report = validate_wgsl(MD_STEP_WGSL).expect("MD WGSL must prism-validate");
     assert!(
         report.entry_points.iter().any(|e| e == MD_STEP_ENTRY),
         "validated module must expose {MD_STEP_ENTRY}; got {:?}",

@@ -464,7 +464,7 @@ mod tests {
     #[test]
     fn maxwell_yee_wgsl_validates() {
         let report =
-            validate_wgsl(MAXWELL_YEE_STEP_WGSL).expect("maxwell_yee_step WGSL must naga-validate");
+            validate_wgsl(MAXWELL_YEE_STEP_WGSL).expect("maxwell_yee_step WGSL must prism-validate");
         assert!(
             report
                 .entry_points

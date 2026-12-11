@@ -34,7 +34,7 @@ Every crate in the workspace is assigned a distinct, authoritative Etalon identi
 | `wgpu-types`             | `wgpu-types/`             | **`etalon-types`**             | `etalon-types/`             | Fundamental types, 64-bit BDA descriptors, feature flags, device limits.          |
 | `wgpu-sync`              | `wgpu-sync/`              | **`etalon-sync`**              | `etalon-sync/`              | Thread synchronization primitives, lock rank checking, epoch trackers.            |
 | `wgpu-hal`               | `wgpu-hal/`               | **`etalon-hal`**               | `etalon-hal/`               | The Silicon Steward: Vulkan, Metal 3, DX12, GLES, and native CUDA driver backend. |
-| `wgpu-naga-bridge`       | `wgpu-naga-bridge/`       | **`etalon-naga-bridge`**       | `etalon-naga-bridge/`       | Translation seam connecting Naga IR to Etalon pipeline layouts.                   |
+| `wgpu-prism-bridge`       | `wgpu-prism-bridge/`       | **`etalon-prism-bridge`**       | `etalon-prism-bridge/`       | Translation seam connecting Prism IR to Etalon pipeline layouts.                   |
 | `wgpu-core`              | `wgpu-core/`              | **`etalon-core`**              | `etalon-core/`              | Resource state machine, validation, multi-queue dispatch, SnatchLock removal.     |
 | `wgpu`                   | `wgpu/`                   | **`etalon`**                   | `etalon/`                   | Authoritative, idiomatic Rust API for graphics, AI compute, and tensor ops.       |
 | `wgpu-info`              | `wgpu-info/`              | **`etalon-info`**              | `etalon-info/`              | CLI hardware introspection, warp geometry, and capability inspection.             |
@@ -42,8 +42,8 @@ Every crate in the workspace is assigned a distinct, authoritative Etalon identi
 | `wgpu-core-remote-types` | `wgpu-core-remote-types/` | **`etalon-core-remote-types`** | `etalon-core-remote-types/` | Protocol serialization types for remote IPC.                                      |
 | _(new)_                  | _(new)_                   | **`wgpu` (compat)**            | `compat/wgpu/`              | Thin compatibility shim re-exporting `etalon` for legacy callers.                 |
 
-> **Note on Naga:**  
-> The `naga` crate (`naga/`, `naga-types/`, `naga-cli/`) maintains its identity as the universal shader translation engine, but will be extended with Etalon-specific AST passes (for physical storage buffers, subgroup shuffles, and fiduciary capability manifests).
+> **Note on Prism:**  
+> The `prism` crate (`prism/`, `prism-types/`, `prism-cli/`) maintains its identity as the universal shader translation engine, but will be extended with Etalon-specific AST passes (for physical storage buffers, subgroup shuffles, and fiduciary capability manifests).
 
 ---
 
@@ -55,10 +55,10 @@ Renaming interdependent crates across a massive Cargo workspace requires strict 
 graph TD
     A[etalon-types] --> B[etalon-hal]
     A --> C[etalon-sync]
-    A --> D[naga]
+    A --> D[prism]
     B --> E[etalon-core]
     C --> E
-    D --> F[etalon-naga-bridge]
+    D --> F[etalon-prism-bridge]
     F --> E
     E --> G[etalon]
     G --> H[crates/etalon-agent]
@@ -94,11 +94,11 @@ graph TD
 4. **Validation Checkpoint 2**:
    - Run `cargo check -p etalon-hal` across Vulkan, DX12, and Metal.
 
-### Phase 3: Naga Bridge & Core State Machine (`etalon-core`)
+### Phase 3: Prism Bridge & Core State Machine (`etalon-core`)
 
 1. **Bridge Migration**:
-   - `wgpu-naga-bridge/` → `etalon-naga-bridge/` (`name = "etalon-naga-bridge"`)
-   - Re-link dependencies to `etalon-types` and `naga`.
+   - `wgpu-prism-bridge/` → `etalon-prism-bridge/` (`name = "etalon-prism-bridge"`)
+   - Re-link dependencies to `etalon-types` and `prism`.
 2. **Core Migration**:
    - `wgpu-core/` → `etalon-core/` (`name = "etalon-core"`)
    - Update platform-specific dependency sub-crates:
@@ -107,7 +107,7 @@ graph TD
      - `wgpu_hal` → `etalon_hal`
      - `wgpu_types` → `etalon_types`
      - `wgpu_sync` → `etalon_sync`
-     - `wgpu_naga_bridge` → `etalon_naga_bridge`
+     - `wgpu_prism_bridge` → `etalon_prism_bridge`
 3. **Validation Checkpoint 3**:
    - Run `cargo check -p etalon-core`.
 
@@ -183,7 +183,7 @@ pub use etalon::*;
 | **HAL Logger**     | `"wgpu_hal"`               | `"etalon_hal"`               | Hardware abstraction trace target     |
 | **Core Logger**    | `"wgpu_core"`              | `"etalon_core"`              | Resource lifecycle and lock tracing   |
 | **Lock Validator** | `cfg(wgpu_validate_locks)` | `cfg(etalon_validate_locks)` | Compile-time lock hierarchy checking  |
-| **Shader Bridge**  | `wgpu_naga_bridge`         | `etalon_naga_bridge`         | AST to pipeline layout mapping        |
+| **Shader Bridge**  | `wgpu_prism_bridge`         | `etalon_prism_bridge`         | AST to pipeline layout mapping        |
 | **Global Structs** | `WgpuInstance`             | `EtalonInstance`             | Top-level host handle                 |
 | **Error Enums**    | `WgpuError`                | `EtalonError`                | Core typed error representations      |
 
@@ -201,9 +201,9 @@ A phase is considered complete only when all the following gates pass without wa
    ```powershell
    cargo check -p etalon --target wasm32-unknown-unknown
    ```
-3. **Gate C: Naga Test Suite (Shader Compilation Integrity)**:
+3. **Gate C: Prism Test Suite (Shader Compilation Integrity)**:
    ```powershell
-   cargo test -p naga
+   cargo test -p prism
    ```
 4. **Gate D: Etalon Core Unit Suite**:
    ```powershell

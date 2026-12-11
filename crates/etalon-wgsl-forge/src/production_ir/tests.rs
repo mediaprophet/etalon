@@ -36,12 +36,12 @@ fn shader_for(contract: &ProductionContract) -> GeneratedShader {
     }
 }
 
-fn naga_report(shader: &GeneratedShader) -> ValidationReport {
+fn prism_report(shader: &GeneratedShader) -> ValidationReport {
     ValidationReport {
         source_hash: shader.source_hash.clone(),
         entry_points: vec![shader.kernel_id.clone()],
         binding_count: 0,
-        naga_validated: true,
+        prism_validated: true,
         native_tool_validated: None,
     }
 }
@@ -298,10 +298,10 @@ fn stage_receipts_use_canonical_keys_and_reuse_adapter_identity() {
     assert_eq!(generated.validation_level, ValidationLevel::Generated);
     assert_eq!(generated.cache_key.len(), 64);
 
-    let report = naga_report(&shader);
-    let naga = generated
+    let report = prism_report(&shader);
+    let prism = generated
         .promote(
-            EvidenceStage::NagaValidated,
+            EvidenceStage::PrismValidated,
             evidence(
                 &shader,
                 Some(&report),
@@ -312,14 +312,14 @@ fn stage_receipts_use_canonical_keys_and_reuse_adapter_identity() {
             ),
         )
         .unwrap();
-    assert_eq!(naga.validation_level, ValidationLevel::NagaValidated);
+    assert_eq!(prism.validation_level, ValidationLevel::PrismValidated);
     assert_eq!(
-        naga.certification.as_ref().unwrap().validation_level,
-        ValidationLevel::NagaValidated
+        prism.certification.as_ref().unwrap().validation_level,
+        ValidationLevel::PrismValidated
     );
 
     let identity = adapter();
-    let pipeline = naga
+    let pipeline = prism
         .promote(
             EvidenceStage::PipelineCreated,
             evidence(
@@ -390,18 +390,18 @@ fn stage_receipts_use_canonical_keys_and_reuse_adapter_identity() {
                 .as_str()
         )
     );
-    assert_ne!(generated.cache_key, naga.cache_key);
-    assert_ne!(naga.cache_key, pipeline.cache_key);
+    assert_ne!(generated.cache_key, prism.cache_key);
+    assert_ne!(prism.cache_key, pipeline.cache_key);
 }
 
 #[test]
-fn stale_naga_evidence_is_not_promoted() {
+fn stale_prism_evidence_is_not_promoted() {
     let contract = ProductionContract::reduction_sum(schedule()).unwrap();
     let (shader, generated) = issued(&contract);
-    let mut report = naga_report(&shader);
+    let mut report = prism_report(&shader);
     report.source_hash = blake3::hash(b"stale").to_hex().to_string();
     match generated.promote(
-        EvidenceStage::NagaValidated,
+        EvidenceStage::PrismValidated,
         evidence(
             &shader,
             Some(&report),
@@ -421,7 +421,7 @@ fn stale_naga_evidence_is_not_promoted() {
     }
 
     let identity = adapter();
-    let fresh = naga_report(&shader);
+    let fresh = prism_report(&shader);
     let passed = oracle_pass();
     match generated.promote(
         EvidenceStage::OracleVerified,
@@ -446,10 +446,10 @@ fn synthetic_timing_is_not_gpu_timing_and_crc_is_not_a_signature() {
     let contract = ProductionContract::reduction_sum(schedule()).unwrap();
     let (shader, generated) = issued(&contract);
     let identity = adapter();
-    let report = naga_report(&shader);
-    let naga = generated
+    let report = prism_report(&shader);
+    let prism = generated
         .promote(
-            EvidenceStage::NagaValidated,
+            EvidenceStage::PrismValidated,
             evidence(
                 &shader,
                 Some(&report),
@@ -460,7 +460,7 @@ fn synthetic_timing_is_not_gpu_timing_and_crc_is_not_a_signature() {
             ),
         )
         .unwrap();
-    let pipeline = naga
+    let pipeline = prism
         .promote(
             EvidenceStage::PipelineCreated,
             evidence(
@@ -539,10 +539,10 @@ fn replay_rejects_missing_hashes_and_unsupported_versions() {
 fn transitive_invalidation_demotes_dependent_receipts() {
     let contract = ProductionContract::reduction_sum(schedule()).unwrap();
     let (shader, generated) = issued(&contract);
-    let report = naga_report(&shader);
-    let naga = generated
+    let report = prism_report(&shader);
+    let prism = generated
         .promote(
-            EvidenceStage::NagaValidated,
+            EvidenceStage::PrismValidated,
             evidence(
                 &shader,
                 Some(&report),
@@ -554,7 +554,7 @@ fn transitive_invalidation_demotes_dependent_receipts() {
         )
         .unwrap();
     let identity = adapter();
-    let pipeline = naga
+    let pipeline = prism
         .promote(
             EvidenceStage::PipelineCreated,
             evidence(
@@ -567,8 +567,8 @@ fn transitive_invalidation_demotes_dependent_receipts() {
             ),
         )
         .unwrap();
-    assert!(!naga.is_stale_child_of(&generated));
-    let mut descendants = [naga.clone(), pipeline];
+    assert!(!prism.is_stale_child_of(&generated));
+    let mut descendants = [prism.clone(), pipeline];
     let demoted = invalidate_descendants(&generated, &mut descendants);
     assert_eq!(demoted, 2);
     assert_eq!(descendants[0].stage, EvidenceStage::Generated);

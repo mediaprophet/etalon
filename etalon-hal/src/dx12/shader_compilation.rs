@@ -498,7 +498,7 @@ fn compile_dxc(
         windows::core::w!("-T"),
         full_stage.ptr(),
         windows::core::w!("-HV"),
-        windows::core::w!("2018"), // Use HLSL 2018, Naga doesn't supported 2021 yet.
+        windows::core::w!("2018"), // Use HLSL 2018, Prism doesn't supported 2021 yet.
         windows::core::w!("-no-warnings"),
         Dxc::DXC_ARG_ENABLE_STRICTNESS,
     ]);

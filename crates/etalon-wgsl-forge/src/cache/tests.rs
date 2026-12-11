@@ -14,14 +14,14 @@ fn evidence_fixture() -> (GeneratedShader, ValidationReport) {
         source_hash,
         entry_points: vec!["main".to_string()],
         binding_count: 0,
-        naga_validated: true,
+        prism_validated: true,
         native_tool_validated: None,
     };
     (shader, report)
 }
 
 fn assert_level(shader: &GeneratedShader, report: ValidationReport, level: ValidationLevel) {
-    let manifest = CertificationManifest::naga_only(shader, report.clone());
+    let manifest = CertificationManifest::prism_only(shader, report.clone());
     assert_eq!(manifest.validation_level, level);
     assert_eq!(manifest.validation, report);
     assert_eq!(manifest.source_hash, shader.source_hash);
@@ -30,15 +30,15 @@ fn assert_level(shader: &GeneratedShader, report: ValidationReport, level: Valid
 }
 
 #[test]
-fn matching_naga_evidence_is_retained() {
+fn matching_prism_evidence_is_retained() {
     let (shader, report) = evidence_fixture();
-    assert_level(&shader, report, ValidationLevel::NagaValidated);
+    assert_level(&shader, report, ValidationLevel::PrismValidated);
 }
 
 #[test]
-fn missing_or_native_validation_is_not_naga_validation() {
+fn missing_or_native_validation_is_not_prism_validation() {
     let (shader, mut report) = evidence_fixture();
-    report.naga_validated = false;
+    report.prism_validated = false;
     assert_level(&shader, report.clone(), ValidationLevel::Generated);
     report.native_tool_validated = Some("dxc".to_string());
     assert_level(&shader, report, ValidationLevel::Generated);

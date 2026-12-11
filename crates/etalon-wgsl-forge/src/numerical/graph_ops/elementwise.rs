@@ -6,7 +6,7 @@
 //! - **binary** `out[i] = a[i] ⊙ b[i]` — `Add`, `Mul` (SwiGLU's `silu(gate)·up`, residual add);
 //! - **fma** `out[i] = a[i]·b[i] + c[i]`.
 //!
-//! Certified the forge way: exact CPU oracles, naga validation, A2000 GPU differential.
+//! Certified the forge way: exact CPU oracles, prism validation, A2000 GPU differential.
 //! `Scale`/`Bias` (affine with a scalar parameter) are intentionally **not** handled here —
 //! the certified `affine-f32` BuiltinKernel already covers them — so the lowerer returns an
 //! explicit `Err` for those, never a silent no-op.

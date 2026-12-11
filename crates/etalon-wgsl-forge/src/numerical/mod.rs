@@ -242,8 +242,8 @@ pub mod etalon_bridge {
     /// Emits a shader and retains Etalon's WGSL validation report unchanged.
     ///
     /// Non-WGSL targets return `None`: no native compiler validation is run here.
-    /// WGSL returns `Some(report)`, whose `naga_validated` is false when Etalon's
-    /// `naga-validate` feature is disabled. IR validation does not prove device
+    /// WGSL returns `Some(report)`, whose `prism_validated` is false when Etalon's
+    /// `prism-validate` feature is disabled. IR validation does not prove device
     /// compatibility or numerical correctness; safe shader creation still validates.
     pub fn generate_with_validation_via_etalon(
         builtin: BuiltinKernel,
@@ -316,7 +316,7 @@ impl From<ForgeError> for crate::ForgeError {
 
 pub const FORGE_SCHEMA_VERSION: u32 = 2;
 pub const WGPU_API_VERSION: &str = "30.0.0";
-pub const NAGA_API_VERSION: &str = "30.0.0";
+pub const PRISM_API_VERSION: &str = "30.0.0";
 /// `cudarc` crate API version the cross-backend (CUDA) oracle is built against.
 /// Folded into the tuning/certification cache key (plan §8) so reuse is
 /// invalidated when the CUDA toolchain surface changes.

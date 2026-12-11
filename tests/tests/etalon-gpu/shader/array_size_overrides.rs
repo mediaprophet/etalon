@@ -18,7 +18,7 @@ const SHADER: &str = r#"
     var<storage, read_write> output: array<u32>;
 
     // When `n` is overridden to 14 above, it will generate the type `array<u32, 14 - 2>` which
-    // already exists in the program because of variable declaration. Ensures naga does not panic
+    // already exists in the program because of variable declaration. Ensures prism does not panic
     // when this happens.
     //
     // See https://github.com/mediaprophet/etalon/issues/6722 for more info.

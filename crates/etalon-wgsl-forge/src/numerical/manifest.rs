@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AdapterConstraints, ComparisonReport, ForgeError, GeneratedShader, Schedule, TuningResult,
-    ValidationReport, CUDARC_API_VERSION, FORGE_SCHEMA_VERSION, NAGA_API_VERSION, WGPU_API_VERSION,
+    ValidationReport, CUDARC_API_VERSION, FORGE_SCHEMA_VERSION, PRISM_API_VERSION, WGPU_API_VERSION,
 };
 
 /// Rich, queryable description of the local compute hardware (plan §9
@@ -48,7 +48,7 @@ impl HardwareProfile {
 #[serde(rename_all = "snake_case")]
 pub enum ValidationLevel {
     Generated,
-    NagaValidated,
+    PrismValidated,
     PipelineCreated,
     OracleVerified,
     Profiled,
@@ -107,7 +107,7 @@ impl AdapterIdentity {
     /// Reuse fingerprint (plan §8): tuning/certification evidence is only reused
     /// when this key matches. Folds in everything that must invalidate reuse:
     /// the forge schema version, the full adapter identity, the kernel's semantic
-    /// and source hashes, the schedule, the crate version, the wgpu / naga / cudarc
+    /// and source hashes, the schedule, the crate version, the wgpu / prism / cudarc
     /// API versions, and the correctness tolerance the certification used (absolute,
     /// relative). A coarser tolerance or a different CUDA toolchain surface yields a
     /// different key, so cached evidence certified under looser tolerances is not
@@ -128,7 +128,7 @@ impl AdapterIdentity {
             schedule,
             env!("CARGO_PKG_VERSION"),
             WGPU_API_VERSION,
-            NAGA_API_VERSION,
+            PRISM_API_VERSION,
             CUDARC_API_VERSION,
             tolerance.0.to_bits(),
             tolerance.1.to_bits(),
@@ -142,7 +142,7 @@ pub struct CertificationManifest {
     pub forge_schema_version: u32,
     pub crate_version: String,
     pub wgpu_api_version: String,
-    pub naga_api_version: String,
+    pub prism_api_version: String,
     pub kernel_id: String,
     pub semantic_hash: String,
     pub source_hash: String,
@@ -171,14 +171,14 @@ pub struct CertificationManifest {
 }
 
 impl CertificationManifest {
-    /// Records Naga validation only when the report matches the actual shader source.
+    /// Records Prism validation only when the report matches the actual shader source.
     /// Missing or inconsistent evidence retains the report at `ValidationLevel::Generated`.
-    pub fn naga_only(generated: &GeneratedShader, validation: ValidationReport) -> Self {
-        let validation_level = if validation.naga_validated
+    pub fn prism_only(generated: &GeneratedShader, validation: ValidationReport) -> Self {
+        let validation_level = if validation.prism_validated
             && validation.source_hash == generated.source_hash
             && generated.source_hash == blake3::hash(generated.source.as_bytes()).to_hex().as_str()
         {
-            ValidationLevel::NagaValidated
+            ValidationLevel::PrismValidated
         } else {
             ValidationLevel::Generated
         };
@@ -186,7 +186,7 @@ impl CertificationManifest {
             forge_schema_version: FORGE_SCHEMA_VERSION,
             crate_version: env!("CARGO_PKG_VERSION").to_string(),
             wgpu_api_version: WGPU_API_VERSION.to_string(),
-            naga_api_version: NAGA_API_VERSION.to_string(),
+            prism_api_version: PRISM_API_VERSION.to_string(),
             kernel_id: generated.kernel_id.clone(),
             semantic_hash: generated.semantic_hash.clone(),
             source_hash: generated.source_hash.clone(),
@@ -214,7 +214,7 @@ pub struct TuningManifest {
     pub forge_schema_version: u32,
     pub crate_version: String,
     pub wgpu_api_version: String,
-    pub naga_api_version: String,
+    pub prism_api_version: String,
     pub kernel_id: String,
     pub semantic_hash: String,
     pub winning_source_hash: String,
@@ -243,7 +243,7 @@ impl TuningManifest {
             forge_schema_version: FORGE_SCHEMA_VERSION,
             crate_version: env!("CARGO_PKG_VERSION").to_string(),
             wgpu_api_version: WGPU_API_VERSION.to_string(),
-            naga_api_version: NAGA_API_VERSION.to_string(),
+            prism_api_version: PRISM_API_VERSION.to_string(),
             kernel_id: generated_winner.kernel_id.clone(),
             semantic_hash: generated_winner.semantic_hash.clone(),
             winning_source_hash: generated_winner.source_hash.clone(),

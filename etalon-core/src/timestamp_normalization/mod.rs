@@ -57,9 +57,9 @@ pub enum TimestampNormalizerInitError {
     BindGroupLayout(#[source] DeviceError),
     #[cfg(feature = "wgsl")]
     #[error("Failed to parse shader")]
-    ParseWgsl(#[source] naga::error::ShaderError<naga::front::wgsl::ParseError>),
+    ParseWgsl(#[source] prism::error::ShaderError<prism::front::wgsl::ParseError>),
     #[error("Failed to validate shader module")]
-    ValidateWgsl(#[source] naga::error::ShaderError<naga::WithSpan<naga::valid::ValidationError>>),
+    ValidateWgsl(#[source] prism::error::ShaderError<prism::WithSpan<prism::valid::ValidationError>>),
     #[error("Failed to create shader module")]
     CreateShaderModule(#[from] CreateShaderModuleError),
     #[error("Failed to create pipeline layout")]
@@ -138,8 +138,8 @@ impl TimestampNormalizer {
             let preprocessed_src = alloc::format!("{common_src}\n{src}");
 
             #[cfg(feature = "wgsl")]
-            let module = naga::front::wgsl::parse_str(&preprocessed_src).map_err(|inner| {
-                TimestampNormalizerInitError::ParseWgsl(naga::error::ShaderError {
+            let module = prism::front::wgsl::parse_str(&preprocessed_src).map_err(|inner| {
+                TimestampNormalizerInitError::ParseWgsl(prism::error::ShaderError {
                     source: preprocessed_src.clone(),
                     label: None,
                     inner: Box::new(inner),
@@ -153,17 +153,17 @@ impl TimestampNormalizer {
             let info = crate::device::create_validator(
                 wgt::Features::IMMEDIATES,
                 wgt::DownlevelFlags::empty(),
-                naga::valid::ValidationFlags::all(),
+                prism::valid::ValidationFlags::all(),
             )
             .validate(&module)
             .map_err(|inner| {
-                TimestampNormalizerInitError::ValidateWgsl(naga::error::ShaderError {
+                TimestampNormalizerInitError::ValidateWgsl(prism::error::ShaderError {
                     source: preprocessed_src.clone(),
                     label: None,
                     inner,
                 })
             })?;
-            let hal_shader = hal::ShaderInput::Naga(hal::NagaShader {
+            let hal_shader = hal::ShaderInput::Prism(hal::PrismShader {
                 module: alloc::borrow::Cow::Owned(module),
                 info,
                 debug_source: None,

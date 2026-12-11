@@ -9,21 +9,21 @@ pub struct ValidationReport {
     pub source_hash: String,
     pub entry_points: Vec<String>,
     pub binding_count: usize,
-    pub naga_validated: bool,
+    pub prism_validated: bool,
     pub native_tool_validated: Option<String>,
 }
 
 /// Validates `wgsl`.
 pub fn validate_wgsl(source: &str) -> Result<ValidationReport, ForgeError> {
-    let module = naga::front::wgsl::parse_str(source)
+    let module = prism::front::wgsl::parse_str(source)
         .map_err(|error| ForgeError::WgslParse(error.emit_to_string(source)))?;
     // Enabling capabilities only widens what is accepted, so kernels that do not
     // use ray-query or cooperative-matrix features are unaffected.
-    let mut validator = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::RAY_QUERY
-            | naga::valid::Capabilities::COOPERATIVE_MATRIX
-            | naga::valid::Capabilities::SHADER_FLOAT16,
+    let mut validator = prism::valid::Validator::new(
+        prism::valid::ValidationFlags::all(),
+        prism::valid::Capabilities::RAY_QUERY
+            | prism::valid::Capabilities::COOPERATIVE_MATRIX
+            | prism::valid::Capabilities::SHADER_FLOAT16,
     );
     validator
         .validate(&module)
@@ -44,7 +44,7 @@ pub fn validate_wgsl(source: &str) -> Result<ValidationReport, ForgeError> {
         source_hash: blake3::hash(source.as_bytes()).to_hex().to_string(),
         entry_points,
         binding_count,
-        naga_validated: true,
+        prism_validated: true,
         native_tool_validated: None,
     })
 }
@@ -143,7 +143,7 @@ pub fn validate_native(
         source_hash: blake3::hash(source.as_bytes()).to_hex().to_string(),
         entry_points,
         binding_count,
-        naga_validated: false,
+        prism_validated: false,
         native_tool_validated: Some(tool_name.to_string()),
     })
 }
@@ -154,7 +154,7 @@ mod tests {
     use crate::numerical::{generate_builtin, BuiltinKernel, Schedule, TargetBackend};
 
     #[test]
-    fn generated_schedules_pass_full_naga_validation() {
+    fn generated_schedules_pass_full_prism_validation() {
         for vector_width in [1, 2, 4] {
             let generated = generate_builtin(
                 BuiltinKernel::AffineF32,
@@ -165,7 +165,7 @@ mod tests {
                 TargetBackend::Wgsl,
             )
             .unwrap();
-            let report = validate_wgsl(&generated.source).expect("Naga validation");
+            let report = validate_wgsl(&generated.source).expect("Prism validation");
             assert_eq!(report.entry_points, vec!["affine_f32"]);
             assert_eq!(report.binding_count, 3);
             assert_eq!(report.source_hash, generated.source_hash);
@@ -173,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_topk_passes_full_naga_validation() {
+    fn generated_topk_passes_full_prism_validation() {
         // Exercises workgroup-shared memory + barrier uniformity in the IR path.
         for workgroup_size in [32u32, 64, 128, 256] {
             let generated = generate_builtin(
@@ -197,14 +197,14 @@ mod tests {
                     .contains(&format!("array<f32, {workgroup_size}>")),
                 "shared arrays sized to workgroup size"
             );
-            let report = validate_wgsl(&generated.source).expect("Naga validation of top-k");
+            let report = validate_wgsl(&generated.source).expect("Prism validation of top-k");
             assert_eq!(report.entry_points, vec!["topk"]);
             assert_eq!(report.binding_count, 3);
         }
     }
 
     #[test]
-    fn generated_p64_passes_naga_validation() {
+    fn generated_p64_passes_prism_validation() {
         let generated = generate_builtin(
             BuiltinKernel::P64Project,
             Schedule {
@@ -218,13 +218,13 @@ mod tests {
         .unwrap();
         assert!(generated.source.contains("struct P64Words64"));
         assert!(generated.source.contains("arrayLength(&output)"));
-        let report = validate_wgsl(&generated.source).expect("Naga validation of p64-project");
+        let report = validate_wgsl(&generated.source).expect("Prism validation of p64-project");
         assert_eq!(report.entry_points, vec!["p64_project"]);
         assert_eq!(report.binding_count, 3);
     }
 
     #[test]
-    fn generated_ffn_passes_naga_validation() {
+    fn generated_ffn_passes_prism_validation() {
         let generated = generate_builtin(
             BuiltinKernel::FusedFfn,
             Schedule {
@@ -238,13 +238,13 @@ mod tests {
         .unwrap();
         assert!(generated.source.contains("struct FfnParams"));
         assert!(generated.source.contains("tanh("));
-        let report = validate_wgsl(&generated.source).expect("Naga validation of fused-ffn");
+        let report = validate_wgsl(&generated.source).expect("Prism validation of fused-ffn");
         assert_eq!(report.entry_points, vec!["fused_ffn"]);
         assert_eq!(report.binding_count, 5);
     }
 
     #[test]
-    fn generated_ray_probe_passes_naga_validation() {
+    fn generated_ray_probe_passes_prism_validation() {
         // Exercises the acceleration_structure binding and the ray_query lowering.
         let generated = generate_builtin(
             BuiltinKernel::RayProbe,
@@ -264,13 +264,13 @@ mod tests {
         assert!(generated
             .source
             .contains("rayQueryGetCommittedIntersection"));
-        let report = validate_wgsl(&generated.source).expect("Naga validation of ray-probe");
+        let report = validate_wgsl(&generated.source).expect("Prism validation of ray-probe");
         assert_eq!(report.entry_points, vec!["ray_probe"]);
         assert_eq!(report.binding_count, 3);
     }
 
     #[test]
-    fn generated_ternary_gemv_passes_naga_validation() {
+    fn generated_ternary_gemv_passes_prism_validation() {
         let generated = generate_builtin(
             BuiltinKernel::TernaryGemv,
             Schedule {
@@ -285,13 +285,13 @@ mod tests {
         assert!(generated.source.contains("struct TernaryGemvParams"));
         // The dequant unpacks 2-bit lanes and maps the codes to {0, +1, -1}.
         assert!(generated.source.contains("& 3u"));
-        let report = validate_wgsl(&generated.source).expect("Naga validation of ternary-gemv");
+        let report = validate_wgsl(&generated.source).expect("Prism validation of ternary-gemv");
         assert_eq!(report.entry_points, vec!["ternary_gemv"]);
         assert_eq!(report.binding_count, 5);
     }
 
     #[test]
-    fn generated_gemm_passes_naga_validation() {
+    fn generated_gemm_passes_prism_validation() {
         let generated = generate_builtin(
             BuiltinKernel::Gemm,
             Schedule {
@@ -306,13 +306,13 @@ mod tests {
         assert!(generated.source.contains("struct GemmParams"));
         // The K-loop accumulates A-row * B-column into the output element.
         assert!(generated.source.contains("kk * params.n + col"));
-        let report = validate_wgsl(&generated.source).expect("Naga validation of gemm");
+        let report = validate_wgsl(&generated.source).expect("Prism validation of gemm");
         assert_eq!(report.entry_points, vec!["gemm"]);
         assert_eq!(report.binding_count, 4);
     }
 
     #[test]
-    fn generated_gemv_passes_naga_validation() {
+    fn generated_gemv_passes_prism_validation() {
         let generated = generate_builtin(
             BuiltinKernel::Gemv,
             Schedule {
@@ -327,13 +327,13 @@ mod tests {
         assert!(generated.source.contains("struct GemvParams"));
         // The N-loop accumulates A-row * x into the output row.
         assert!(generated.source.contains("a[a_row + j] * x[j]"));
-        let report = validate_wgsl(&generated.source).expect("Naga validation of gemv");
+        let report = validate_wgsl(&generated.source).expect("Prism validation of gemv");
         assert_eq!(report.entry_points, vec!["gemv"]);
         assert_eq!(report.binding_count, 4);
     }
 
     #[test]
-    fn generated_fft_passes_naga_validation() {
+    fn generated_fft_passes_prism_validation() {
         // The FFT uses workgroup-shared memory + barriers and reverseBits, so the
         // schedule's workgroup_size must be a power of two (it is the transform
         // length N). Exercise a representative power-of-two size.
@@ -356,7 +356,7 @@ mod tests {
             generated.source.contains("array<f32, 256>"),
             "shared arrays sized to workgroup size"
         );
-        let report = validate_wgsl(&generated.source).expect("Naga validation of fft");
+        let report = validate_wgsl(&generated.source).expect("Prism validation of fft");
         assert_eq!(report.entry_points, vec!["fft"]);
         assert_eq!(report.binding_count, 3);
     }
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn cooperative_matrix_tiled_gemm_validates() {
         // Tiled coopmat GEMM (loops the 8x8x8 tile over arbitrary m/n/k via workgroup_id +
-        // a K-loop, dims = [m,n,k] storage buffer). The WGSL is correct + naga-valid today;
+        // a K-loop, dims = [m,n,k] storage buffer). The WGSL is correct + prism-valid today;
         // its *execution* is dormant until wgpu #9741 (the coopmat multiply returns zeros on
         // 29.0.3) — `dispatch::coopmat_usable()` gates it until then.
         let source = crate::numerical::emit::matmul_tc_wgsl_tiled();

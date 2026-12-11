@@ -1,10 +1,10 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 fn validate_single_writer(source: &str) -> Result<(), String> {
-    let module = naga::front::wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
+    let module = prism::front::wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;
+    prism::valid::Validator::new(
+        prism::valid::ValidationFlags::all(),
+        prism::valid::Capabilities::all(),
     )
     .validate(&module)
     .map_err(|e| e.to_string())?;

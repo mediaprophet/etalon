@@ -19,7 +19,7 @@ current subgroup invocation ID as both value and index. This is a legal
 self-gather, with no operand or scope mismatch. WGSL's
 [shuffle definition](https://gpuweb.github.io/gpuweb/wgsl/#subgroupshuffle-builtin)
 selects the invocation identified by the index. Selecting one's own ID returns
-one's already evaluated value. Naga therefore folds this identity for direct
+one's already evaluated value. Prism therefore folds this identity for direct
 built-in inputs, including scalar/vector values and built-ins in input structs.
 Other indices retain real shuffle instructions; input evaluation is preserved.
 GPU cases retain the original self-shuffle and add nontrivial scalar/vector
@@ -27,5 +27,5 @@ self-gathers and a vector gather from another lane.
 
 This is an implementation optimization and a portable test-oracle correction.
 It does not establish that arbitrary Intel compiler behavior is correct, nor
-that the retired CTS has been run. Naga instruction regressions and actual GPU
+that the retired CTS has been run. Prism instruction regressions and actual GPU
 reruns are separate acceptance checks.

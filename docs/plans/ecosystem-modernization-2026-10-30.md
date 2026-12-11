@@ -74,7 +74,7 @@ builds and retain small qualification receipts rather than duplicate targets.
    remove unused CUDA wrapper dependencies where the existing shared driver
    probe supplies the required behavior. Driver initialization is not graph
    instantiation or successful model execution.
-4. Repair native GPU/Forge/Naga feature composition, preserving validation and
+4. Repair native GPU/Forge/Prism feature composition, preserving validation and
    existing CPU fallbacks. A disabled feature must not report successful work.
 5. Restore a functioning optional static-DXC dependency and supported target
    boundary. Review toolset requirements and binary license notices before

@@ -1498,17 +1498,17 @@ mod tests {
             ),
             ("BAND1_FOLIAGE_CARD_WGSL", BAND1_FOLIAGE_CARD_WGSL, 12usize),
         ] {
-            let module = naga::front::wgsl::parse_str(src)
+            let module = prism::front::wgsl::parse_str(src)
                 .unwrap_or_else(|e| panic!("{name} failed WGSL parse: {e}"));
-            let mut validator = naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
+            let mut validator = prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::all(),
             );
             validator
                 .validate(&module)
-                .unwrap_or_else(|e| panic!("{name} failed naga validation: {e}"));
+                .unwrap_or_else(|e| panic!("{name} failed prism validation: {e}"));
 
-            let compiled = crate::naga_webgl2::compile_all_entry_points(src)
+            let compiled = crate::prism_webgl2::compile_all_entry_points(src)
                 .unwrap_or_else(|e| panic!("{name} failed WebGL2 GLSL ES 300 compile: {e:?}"));
             assert_eq!(
                 compiled.len(),
@@ -1525,7 +1525,7 @@ mod tests {
                     "{name} emitted unsupported std430 SSBO block"
                 );
                 let sanitized =
-                    crate::naga_webgl2::sanitize(&module, &glsl.entry_point, glsl.stage)
+                    crate::prism_webgl2::sanitize(&module, &glsl.entry_point, glsl.stage)
                         .unwrap_or_else(|e| panic!("{name} sanitization failed: {e}"));
                 assert!(
                     sanitized.combined_texture_units <= max_units,
@@ -1535,11 +1535,11 @@ mod tests {
             }
         }
 
-        let foliage_module = naga::front::wgsl::parse_str(crate::shaders::FOLIAGE_LOD_WGSL)
+        let foliage_module = prism::front::wgsl::parse_str(crate::shaders::FOLIAGE_LOD_WGSL)
             .expect("FOLIAGE_LOD_WGSL must parse");
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         )
         .validate(&foliage_module)
         .expect("FOLIAGE_LOD_WGSL must validate");
@@ -1547,8 +1547,8 @@ mod tests {
 
     #[test]
     fn wgsl_impostor_uniform_and_instance_layouts_match_rust() {
-        let module = naga::front::wgsl::parse_str(IMPOSTOR_PARALLAX_BAND2_WGSL).unwrap();
-        let mut layouter = naga::proc::Layouter::default();
+        let module = prism::front::wgsl::parse_str(IMPOSTOR_PARALLAX_BAND2_WGSL).unwrap();
+        let mut layouter = prism::proc::Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
 
         let (u_handle, u_ty) = module
@@ -1558,7 +1558,7 @@ mod tests {
             .unwrap();
         assert_eq!(layouter[u_handle].size, 256);
         assert_eq!(std::mem::size_of::<ImpostorParallaxUniforms>(), 256);
-        let naga::TypeInner::Struct { members, .. } = &u_ty.inner else {
+        let prism::TypeInner::Struct { members, .. } = &u_ty.inner else {
             panic!("expected struct");
         };
         assert_eq!(
@@ -1577,7 +1577,7 @@ mod tests {
             .unwrap();
         assert_eq!(layouter[i_handle].size, 64);
         assert_eq!(std::mem::size_of::<ImpostorInstanceGpu>(), 64);
-        let naga::TypeInner::Struct { members: im, .. } = &i_ty.inner else {
+        let prism::TypeInner::Struct { members: im, .. } = &i_ty.inner else {
             panic!("expected struct");
         };
         assert_eq!(

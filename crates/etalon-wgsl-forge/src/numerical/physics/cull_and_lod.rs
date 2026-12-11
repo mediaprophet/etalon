@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn cluster_dag_cull_and_lod_wgsl_validates() {
         let report = crate::validate_wgsl(CLUSTER_DAG_CULL_AND_LOD_WGSL)
-            .expect("cluster DAG cull and LOD WGSL must naga-validate");
+            .expect("cluster DAG cull and LOD WGSL must prism-validate");
         assert!(
             report
                 .entry_points
@@ -645,7 +645,7 @@ mod tests {
     #[test]
     fn horizon_bayer_prefix_cull_wgsl_validates() {
         let report = crate::validate_wgsl(HORIZON_BAYER_PREFIX_CULL_WGSL)
-            .expect("horizon Bayer prefix cull WGSL must naga-validate");
+            .expect("horizon Bayer prefix cull WGSL must prism-validate");
         assert!(
             report
                 .entry_points

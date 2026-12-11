@@ -3,10 +3,10 @@
 //! Unlike the other native targets (HLSL/MSL/PTX/CUDA-C), which print source in
 //! the foreign language, the SPIR-V target produces a *binary* SPIR-V module by
 //! reusing the deterministic WGSL the [`emit_wgsl`] path already generates,
-//! parsing it back into a `naga::Module`, validating it with the same
+//! parsing it back into a `prism::Module`, validating it with the same
 //! capabilities as [`crate::numerical::validate::validate_wgsl`]
 //! (`RAY_QUERY | COOPERATIVE_MATRIX | SHADER_FLOAT16`), then lowering it through
-//! naga's `spv-out` backend.
+//! prism's `spv-out` backend.
 //!
 //! ## Word encoding in [`GeneratedShader::source`]
 //!
@@ -21,7 +21,7 @@ use crate::numerical::{ForgeError, KernelSpec, Schedule};
 
 /// SPIR-V opcodes used by the workgroup-size patcher.
 ///
-/// naga emits `OpExecutionMode` with `LocalSize` mode (not the deprecated
+/// prism emits `OpExecutionMode` with `LocalSize` mode (not the deprecated
 /// `OpLocalSize` instruction) to set the workgroup size.
 const OP_EXECUTION_MODE: u32 = 16;
 const OP_EXECUTION_MODE_LOCAL_SIZE_WORD_COUNT: u32 = 6;
@@ -30,10 +30,10 @@ const EXEC_MODE_LOCAL_SIZE: u32 = 17; // LocalSize mode value
 /// Patch the workgroup size in a SPIR-V binary to `(x, 1, 1)`.
 ///
 /// This is the alternative to `OpSpecConstant` + `OpExecutionModeId LocalSizeId`:
-/// naga does not support specialization constants for `@workgroup_size`, and
+/// prism does not support specialization constants for `@workgroup_size`, and
 /// wgpu does not expose `VkSpecializationInfo`. Instead, we emit SPIR-V once
 /// with a base workgroup size, then binary-patch the `OpExecutionMode LocalSize`
-/// words to produce variants for different schedules — avoiding a full naga
+/// words to produce variants for different schedules — avoiding a full prism
 /// re-parse + validate + spv-out pass per variant.
 ///
 /// Returns `Err` if `OpExecutionMode LocalSize` is not found (malformed module).
@@ -86,17 +86,17 @@ pub fn emit_spirv(kernel: &KernelSpec, schedule: Schedule) -> Result<GeneratedSh
     // 1. Generate the deterministic WGSL the forge already produces.
     let wgsl = emit_wgsl(kernel, schedule)?;
 
-    // 2. Parse it back into a naga module.
-    let module = naga::front::wgsl::parse_str(&wgsl.source)
+    // 2. Parse it back into a prism module.
+    let module = prism::front::wgsl::parse_str(&wgsl.source)
         .map_err(|error| ForgeError::WgslParse(error.emit_to_string(&wgsl.source)))?;
 
     // 3. Validate with the same capabilities validate_wgsl uses; the returned
     //    ModuleInfo is exactly what the spv backend needs as its `info` arg.
-    let mut validator = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::RAY_QUERY
-            | naga::valid::Capabilities::COOPERATIVE_MATRIX
-            | naga::valid::Capabilities::SHADER_FLOAT16,
+    let mut validator = prism::valid::Validator::new(
+        prism::valid::ValidationFlags::all(),
+        prism::valid::Capabilities::RAY_QUERY
+            | prism::valid::Capabilities::COOPERATIVE_MATRIX
+            | prism::valid::Capabilities::SHADER_FLOAT16,
     );
     let info = validator
         .validate(&module)
@@ -105,7 +105,7 @@ pub fn emit_spirv(kernel: &KernelSpec, schedule: Schedule) -> Result<GeneratedSh
     // 4. Lower to SPIR-V words. Default Options targets SPIR-V 1.0 with portable
     //    flags; passing `None` for pipeline options emits every entry point.
     let words =
-        naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None)
+        prism::back::spv::write_vec(&module, &info, &prism::back::spv::Options::default(), None)
             .map_err(|error| ForgeError::Emission(format!("SPIR-V backend: {error}")))?;
 
     if words.is_empty() {
@@ -144,9 +144,9 @@ pub fn decode_spirv_words(source: &str) -> Result<Vec<u32>, ForgeError> {
 
 /// Emit SPIR-V and patch the workgroup size to `schedule.workgroup_size`.
 ///
-/// This is the specialization-constant alternative: emit once with naga's
+/// This is the specialization-constant alternative: emit once with prism's
 /// default, then binary-patch `OpLocalSize` to the desired size. Avoids
-/// re-running naga for each schedule variant.
+/// re-running prism for each schedule variant.
 pub fn emit_spirv_patched(
     kernel: &KernelSpec,
     schedule: Schedule,

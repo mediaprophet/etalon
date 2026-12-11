@@ -99,7 +99,7 @@ pub mod frame_quality;
 pub mod geo_viewport;
 pub mod ibl_cubemap;
 pub mod live_presence;
-pub mod naga_webgl2;
+pub mod prism_webgl2;
 pub mod shaders;
 pub mod skeletal;
 pub mod spatial_math;

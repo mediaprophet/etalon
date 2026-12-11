@@ -583,11 +583,11 @@ mod tests {
 
     #[test]
     fn horizon_visbuf_compute_wgsl_validates() {
-        let module = naga::front::wgsl::parse_str(HORIZON_VISBUF_COMPUTE_WGSL)
+        let module = prism::front::wgsl::parse_str(HORIZON_VISBUF_COMPUTE_WGSL)
             .expect("HORIZON_VISBUF_COMPUTE_WGSL must parse");
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         );
         validator
             .validate(&module)
@@ -604,11 +604,11 @@ mod tests {
 
     #[test]
     fn horizon_webgl2_pointlist_wgsl_validates_and_compiles_to_es300() {
-        let module = naga::front::wgsl::parse_str(HORIZON_WEBGL2_POINTLIST_WGSL)
+        let module = prism::front::wgsl::parse_str(HORIZON_WEBGL2_POINTLIST_WGSL)
             .expect("HORIZON_WEBGL2_POINTLIST_WGSL must parse");
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         );
         validator
             .validate(&module)
@@ -618,12 +618,12 @@ mod tests {
             !module
                 .entry_points
                 .iter()
-                .any(|ep| ep.stage == naga::ShaderStage::Compute),
+                .any(|ep| ep.stage == prism::ShaderStage::Compute),
             "WebGL2 fallback shader must contain zero @compute stages"
         );
 
         let vs_sanitized =
-            crate::naga_webgl2::sanitize(&module, "vs_main", naga::ShaderStage::Vertex)
+            crate::prism_webgl2::sanitize(&module, "vs_main", prism::ShaderStage::Vertex)
                 .expect("vs_main must sanitize for WebGL2 ES 300");
         assert!(
             vs_sanitized.combined_texture_units <= 4,
@@ -632,15 +632,15 @@ mod tests {
         );
         assert!(
             vs_sanitized.combined_texture_units
-                <= crate::naga_webgl2::MAX_WEBGL2_COMBINED_TEXTURE_UNITS
+                <= crate::prism_webgl2::MAX_WEBGL2_COMBINED_TEXTURE_UNITS
         );
 
         let fs_sanitized =
-            crate::naga_webgl2::sanitize(&module, "fs_main", naga::ShaderStage::Fragment)
+            crate::prism_webgl2::sanitize(&module, "fs_main", prism::ShaderStage::Fragment)
                 .expect("fs_main must sanitize for WebGL2 ES 300");
         assert!(fs_sanitized.combined_texture_units <= 4);
 
-        let compiled = crate::naga_webgl2::compile_all_entry_points(HORIZON_WEBGL2_POINTLIST_WGSL)
+        let compiled = crate::prism_webgl2::compile_all_entry_points(HORIZON_WEBGL2_POINTLIST_WGSL)
             .expect("GLSL ES 300 translation must succeed");
         assert_eq!(compiled.len(), 2);
         for glsl in &compiled {
@@ -648,7 +648,7 @@ mod tests {
         }
         let vs_glsl = compiled
             .iter()
-            .find(|c| c.stage == naga::ShaderStage::Vertex)
+            .find(|c| c.stage == prism::ShaderStage::Vertex)
             .expect("vertex shader output missing");
         assert!(vs_glsl.source.contains("texelFetch("));
     }

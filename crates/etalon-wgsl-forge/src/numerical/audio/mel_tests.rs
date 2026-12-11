@@ -1,10 +1,10 @@
 use super::*;
 use crate::numerical::validate::validate_wgsl;
-/// The mel-apply kernel must naga-validate under naga 30 and expose the `mel_apply`
+/// The mel-apply kernel must prism-validate under prism 30 and expose the `mel_apply`
 /// entry point. Runs without a GPU — the always-on proof the shader is valid WGSL.
 #[test]
 fn mel_apply_wgsl_validates() {
-    let report = validate_wgsl(MEL_APPLY_WGSL).expect("mel-apply WGSL must naga-validate");
+    let report = validate_wgsl(MEL_APPLY_WGSL).expect("mel-apply WGSL must prism-validate");
     assert!(
         report.entry_points.iter().any(|e| e == MEL_APPLY_ENTRY),
         "validated module must expose {MEL_APPLY_ENTRY}; got {:?}",

@@ -18,7 +18,7 @@
 //! The CPU oracle recovers the word with `f32::to_bits` (a pure bit reinterpret), so the two
 //! agree exactly.
 //!
-//! Certified the forge way: an exact CPU oracle, naga validation, and an A2000 GPU
+//! Certified the forge way: an exact CPU oracle, prism validation, and an A2000 GPU
 //! differential test (here, and end-to-end as `{GatherDequant → MatMul}` in the executor).
 
 use crate::numerical::ForgeError;

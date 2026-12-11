@@ -38,7 +38,7 @@ use core::{fmt, iter, ops, ptr::NonNull};
 use bitflags::bitflags;
 use etalon_sync::{atomic, Condvar, Mutex, OnceCell, RwLock};
 use hashbrown::HashMap;
-use naga::FastHashMap;
+use prism::FastHashMap;
 use objc2::{
     available,
     rc::{autoreleasepool, Retained},
@@ -954,27 +954,27 @@ struct MultiStageData<T> {
     cs: T,
 }
 
-const NAGA_STAGES: MultiStageData<naga::ShaderStage> = MultiStageData {
-    vs: naga::ShaderStage::Vertex,
-    ts: naga::ShaderStage::Task,
-    ms: naga::ShaderStage::Mesh,
-    fs: naga::ShaderStage::Fragment,
-    cs: naga::ShaderStage::Compute,
+const PRISM_STAGES: MultiStageData<prism::ShaderStage> = MultiStageData {
+    vs: prism::ShaderStage::Vertex,
+    ts: prism::ShaderStage::Task,
+    ms: prism::ShaderStage::Mesh,
+    fs: prism::ShaderStage::Fragment,
+    cs: prism::ShaderStage::Compute,
 };
 
-impl<T> ops::Index<naga::ShaderStage> for MultiStageData<T> {
+impl<T> ops::Index<prism::ShaderStage> for MultiStageData<T> {
     type Output = T;
-    fn index(&self, stage: naga::ShaderStage) -> &T {
+    fn index(&self, stage: prism::ShaderStage) -> &T {
         match stage {
-            naga::ShaderStage::Vertex => &self.vs,
-            naga::ShaderStage::Fragment => &self.fs,
-            naga::ShaderStage::Compute => &self.cs,
-            naga::ShaderStage::Task => &self.ts,
-            naga::ShaderStage::Mesh => &self.ms,
-            naga::ShaderStage::RayGeneration
-            | naga::ShaderStage::AnyHit
-            | naga::ShaderStage::ClosestHit
-            | naga::ShaderStage::Miss => unimplemented!(),
+            prism::ShaderStage::Vertex => &self.vs,
+            prism::ShaderStage::Fragment => &self.fs,
+            prism::ShaderStage::Compute => &self.cs,
+            prism::ShaderStage::Task => &self.ts,
+            prism::ShaderStage::Mesh => &self.ms,
+            prism::ShaderStage::RayGeneration
+            | prism::ShaderStage::AnyHit
+            | prism::ShaderStage::ClosestHit
+            | prism::ShaderStage::Miss => unimplemented!(),
         }
     }
 }
@@ -1023,7 +1023,7 @@ impl<T> MultiStageData<T> {
 }
 
 type MultiStageResourceCounters = MultiStageData<ResourceData<ResourceIndex>>;
-type MultiStageResources = MultiStageData<naga::back::msl::EntryPointResources>;
+type MultiStageResources = MultiStageData<prism::back::msl::EntryPointResources>;
 
 #[derive(Debug)]
 struct BindGroupLayoutInfo {
@@ -1042,7 +1042,7 @@ pub struct PipelineLayout {
     immediates_infos: MultiStageData<Option<ImmediateDataInfo>>,
     total_immediates: u32,
     per_stage_map: MultiStageResources,
-    binding_array_length_map: FastHashMap<naga::ResourceBinding, u32>,
+    binding_array_length_map: FastHashMap<prism::ResourceBinding, u32>,
 }
 
 impl crate::DynPipelineLayout for PipelineLayout {}
@@ -1114,7 +1114,7 @@ unsafe impl Sync for BindGroup {}
 
 #[derive(Debug)]
 pub enum ShaderModuleSource {
-    Naga(crate::NagaShader),
+    Prism(crate::PrismShader),
     Passthrough(PassthroughShader),
 }
 
@@ -1144,15 +1144,15 @@ struct PipelineStageInfo {
     /// The buffer argument table index at which we pass runtime-sized arrays' buffer sizes.
     ///
     /// See `device::CompiledShader::sized_bindings` for more details.
-    sizes_slot: Option<naga::back::msl::Slot>,
+    sizes_slot: Option<prism::back::msl::Slot>,
 
     /// Bindings of all WGSL `storage` globals that contain runtime-sized arrays.
     ///
     /// See `device::CompiledShader::sized_bindings` for more details.
-    sized_bindings: Vec<(naga::ResourceBinding, u32)>,
+    sized_bindings: Vec<(prism::ResourceBinding, u32)>,
 
     /// Info on all bound vertex buffers, shared with the pipeline.
-    vertex_buffer_mappings: Arc<[naga::back::msl::VertexBufferMapping]>,
+    vertex_buffer_mappings: Arc<[prism::back::msl::VertexBufferMapping]>,
 
     /// The workgroup size for compute, task or mesh stages
     raw_wg_size: MTLSize,
@@ -1348,8 +1348,8 @@ struct CommandState {
     ///
     /// See `device::CompiledShader::sized_bindings` for more details.
     ///
-    /// [`ResourceBinding`]: naga::ResourceBinding
-    storage_buffer_length_map: FastHashMap<(naga::ResourceBinding, u32), wgt::BufferSize>,
+    /// [`ResourceBinding`]: prism::ResourceBinding
+    storage_buffer_length_map: FastHashMap<(prism::ResourceBinding, u32), wgt::BufferSize>,
 
     /// Sizes of currently bound vertex buffers.
     ///

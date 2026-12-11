@@ -1897,7 +1897,7 @@ impl PhysicalDeviceProperties {
     ///   `robustBufferAccess2` feature to apply bounds checks to shader buffer
     ///   access, `using_robustness2` must be `true`.
     ///
-    /// - Otherwise, this adapter must use Naga to inject bounds checks on
+    /// - Otherwise, this adapter must use Prism to inject bounds checks on
     ///   buffer accesses, and `using_robustness2` must be `false`.
     ///
     /// [ar]: ../../struct.BufferBinding.html#accessible-region
@@ -1914,7 +1914,7 @@ impl PhysicalDeviceProperties {
                         .unwrap() // if we're using it, we should have its properties
                         .robust_uniform_buffer_access_size_alignment
                 } else {
-                    // If the `robustness2` properties are unavailable, then `robustness2` is not available either Naga-injected bounds checks are precise.
+                    // If the `robustness2` properties are unavailable, then `robustness2` is not available either Prism-injected bounds checks are precise.
                     1
                 };
                 wgt::BufferSize::new(alignment).unwrap()
@@ -2829,8 +2829,8 @@ impl super::Adapter {
             None
         };
 
-        let naga_options = {
-            use naga::back::spv;
+        let prism_options = {
+            use prism::back::spv;
 
             // The following capabilities are always available
             // see https://registry.khronos.org/vulkan/specs/1.3-extensions/html/chap52.html#spirvenv-capabilities
@@ -3008,20 +3008,20 @@ impl super::Adapter {
                 },
                 flags,
                 capabilities: Some(capabilities.iter().cloned().collect()),
-                bounds_check_policies: naga::proc::BoundsCheckPolicies {
-                    index: naga::proc::BoundsCheckPolicy::Restrict,
+                bounds_check_policies: prism::proc::BoundsCheckPolicies {
+                    index: prism::proc::BoundsCheckPolicy::Restrict,
                     buffer: if self.private_caps.robust_buffer_access2 {
-                        naga::proc::BoundsCheckPolicy::Unchecked
+                        prism::proc::BoundsCheckPolicy::Unchecked
                     } else {
-                        naga::proc::BoundsCheckPolicy::Restrict
+                        prism::proc::BoundsCheckPolicy::Restrict
                     },
                     image_load: if self.private_caps.robust_image_access {
-                        naga::proc::BoundsCheckPolicy::Unchecked
+                        prism::proc::BoundsCheckPolicy::Unchecked
                     } else {
-                        naga::proc::BoundsCheckPolicy::Restrict
+                        prism::proc::BoundsCheckPolicy::Restrict
                     },
                     // Binding array bounds checks follow robust buffer policy
-                    binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+                    binding_array: prism::proc::BoundsCheckPolicy::Unchecked,
                 },
                 zero_initialize_workgroup_memory: if self
                     .private_caps
@@ -3039,7 +3039,7 @@ impl super::Adapter {
                 // We need to build this separately for each invocation, so just default it out here
                 binding_map: BTreeMap::default(),
                 debug_info: None,
-                task_dispatch_limits: Some(naga::back::TaskDispatchLimits {
+                task_dispatch_limits: Some(prism::back::TaskDispatchLimits {
                     max_mesh_workgroups_per_dim: limits.max_mesh_workgroups_per_dimension,
                     max_mesh_workgroups_total: limits.max_mesh_workgroup_total_count,
                 }),
@@ -3148,7 +3148,7 @@ impl super::Adapter {
             mem_allocator,
             desc_allocator: Mutex::new(desc_allocator),
             valid_ash_memory_types,
-            naga_options,
+            prism_options,
             #[cfg(feature = "renderdoc")]
             render_doc: Default::default(),
             counters: Default::default(),

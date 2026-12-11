@@ -168,20 +168,20 @@ mod tests {
 
     #[test]
     fn wgsl_resident_asset_entry_matches_rust_256b_layout() {
-        let module = naga::front::wgsl::parse_str(crate::shaders::INSTANCE_CULL_INDIRECT_WGSL)
+        let module = prism::front::wgsl::parse_str(crate::shaders::INSTANCE_CULL_INDIRECT_WGSL)
             .expect("instance_cull_indirect.wgsl must parse");
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         );
         validator
             .validate(&module)
             .expect("instance_cull_indirect.wgsl must validate");
 
-        let mut layouter = naga::proc::Layouter::default();
+        let mut layouter = prism::proc::Layouter::default();
         layouter
             .update(module.to_ctx())
-            .expect("naga layouter update must succeed");
+            .expect("prism layouter update must succeed");
 
         let (slice_handle, slice_ty) = module
             .types
@@ -190,7 +190,7 @@ mod tests {
             .expect("SubmeshSliceGpu struct present");
         assert_eq!(layouter[slice_handle].size, 48);
         assert_eq!(std::mem::size_of::<SubmeshSlice>(), 48);
-        let naga::TypeInner::Struct {
+        let prism::TypeInner::Struct {
             members: slice_members,
             span: slice_span,
         } = &slice_ty.inner
@@ -238,7 +238,7 @@ mod tests {
             .expect("ResidentAssetEntryGpu struct present");
         assert_eq!(layouter[entry_handle].size, 256);
         assert_eq!(std::mem::size_of::<ResidentAssetEntry>(), 256);
-        let naga::TypeInner::Struct {
+        let prism::TypeInner::Struct {
             members: entry_members,
             span: entry_span,
         } = &entry_ty.inner

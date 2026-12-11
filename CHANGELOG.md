@@ -4,11 +4,11 @@
 
 ### 0.0.3 (In Progress — EMF-First & Multi-Backend Uplift)
 
-- Bump workspace SemVer from `0.0.2` to `0.0.3` for cross-workspace `etalon-core` / `naga` unification.
+- Bump workspace SemVer from `0.0.2` to `0.0.3` for cross-workspace `etalon-core` / `prism` unification.
 
 - `etalon-render` supplies the PGA motor operations used by rigid-body simulation and supports resident 2D clip blends with caller-prepared bind geometry, control deltas, skinning and tangent reconstruction.
 
-- `etalon-hal/gles`, `etalon-core`, `etalon-types`, and `naga` (`back::glsl`) add `DownlevelFlags::READ_ONLY_STORAGE_EMULATION` to emulate read-only storage buffers (`var<storage, read>`) via `RGBA32UI` data textures on GLES/WebGL2 targets without native SSBOs.
+- `etalon-hal/gles`, `etalon-core`, `etalon-types`, and `prism` (`back::glsl`) add `DownlevelFlags::READ_ONLY_STORAGE_EMULATION` to emulate read-only storage buffers (`var<storage, read>`) via `RGBA32UI` data textures on GLES/WebGL2 targets without native SSBOs.
 
 - `etalon-render` adds an opt-in shader variant that skips absent material maps while retaining the original default sampling path, and applies instance inverse-transpose normals in the ambient-occlusion prepass.
 
@@ -37,7 +37,7 @@
 - Add `crates/etalon-reconstruct`: local image-to-mesh (multi-view visual hull, single-view relief, naive surface nets after MIT `fast-surface-nets-rs`) emitting OBJ plus OCC1 / Q42SDF16 volumetric sidecars. QualiaDB `.10d` (mesh, cardiac SKL1, VOX0, FEMC, MRP1, FIEL, MID2 electromagnetic field kind), sibling `.m64`, and `.emf` (`Q42EMF64`) are sealed by the QualiaDB `qualia-seal-10d` compiler so reconstruct does not fork those containers. This is the on-device alternative to the hosted `grok-imagine-3d` deferred `/v1/3d` job, which Zero Data Retention teams cannot call.
 
 - Enforce canonical 5-field XOR parity (`subject ^ predicate ^ object ^ context ^ metadata`) in `etalon-nquin::NQuinWire` (`Q42-00`), aligning GPU/CPU wire validation with the Q42 v4 48-byte Super-Quin specification.
-- Complete Wave 1 & 2 domain-neutral library migration into `etalon-render`, `etalon-sim`, `etalon-signal`, `etalon-tensor`, and `etalon-wgsl-forge` (skeletal animation, 10D spatial math/scene graph, B-rep/CSG/parametric geometry, DSP/vision/radar/acoustic kernels, and Naga SPIR-V/Forge executor optimizations).
+- Complete Wave 1 & 2 domain-neutral library migration into `etalon-render`, `etalon-sim`, `etalon-signal`, `etalon-tensor`, and `etalon-wgsl-forge` (skeletal animation, 10D spatial math/scene graph, B-rep/CSG/parametric geometry, DSP/vision/radar/acoustic kernels, and Prism SPIR-V/Forge executor optimizations).
 - Harmonize explicit `authors` metadata across all workspace and standalone `Cargo.toml` manifests and align terminology with international human-rights instruments.
 - Add `crates/etalon-vibe` implementing 8 zero-heap `VibeNamespaceProvider` domain suites (`gpu`, `mech`, `forge`, `render`, `signal`, `sense`, `p64`, `nquin` — 30 exported VibeScript functions with 5-field `NQuin48` ontological contracts) built on `vibescript-abi` (`0.0.41`).
 
@@ -149,7 +149,7 @@ Top level categories:
 Bottom level categories:
 
 - General
-- naga
+- prism
 - Validation
 - DX12
 - Vulkan
@@ -229,7 +229,7 @@ First Etalon version, forked from wgpu 30. The `v0.0.1` tag was created on 2026-
 
 - `etalon-tensor` residency-key sets now use `hashbrown::HashSet`: callers assigning `CudaMegaPassExecutor::resident_weights` or calling `collect_and_validate_layer_keys` must use that collection type. `register_resident_weight` is unchanged.
 - `Queue::submit` now returns `Option<SubmissionIndex>`. A failed native submission has no waitable index; the browser backend always returns `None`, and synchronous browser waits return `PollError::CantWait`.
-- Renamed the `wgpu` crates, modules and documentation to `etalon` (`etalon`, `etalon-core`, `etalon-hal`, `etalon-types`, `etalon-core-remote`, `etalon-core-remote-types`, `etalon-sync`, `etalon-naga-bridge`, `etalon-info`). `naga` and `naga-types` keep their names. (5e1908e38 and earlier)
+- Renamed the `wgpu` crates, modules and documentation to `etalon` (`etalon`, `etalon-core`, `etalon-hal`, `etalon-types`, `etalon-core-remote`, `etalon-core-remote-types`, `etalon-sync`, `etalon-prism-bridge`, `etalon-info`). `prism` and `prism-types` keep their names. (5e1908e38 and earlier)
 - Set every workspace package to version `0.0.1` with `publish = false`. Etalon is consumed through git, not crates.io. (f20f5abaf, ed0b671d8)
 - Licensing: Etalon modifications and additions are CC BY-NC-ND 4.0 (`LICENSE`, `LICENSE-QUALIA`). Upstream wgpu license texts are kept in `upstream-licenses/`. (bcfb954fb, 29df9cf5e)
 - Environment variables use the upper-case `ETALON_` prefix (for example `ETALON_BACKEND`, `ETALON_ADAPTER_NAME`, `ETALON_POWER_PREF`, `ETALON_VALIDATION`). The initial rename had produced lower-case `etalon_*` names; those are no longer read, and neither are upstream's `WGPU_*` names.
@@ -239,13 +239,13 @@ First Etalon version, forked from wgpu 30. The `v0.0.1` tag was created on 2026-
 ### Added/New Features
 
 - Browser `Instance::request_webgpu_adapter` supports explicit compatibility-level adapter requests while retaining browser validation.
-- Naga's HLSL `Options::force_vertex_view_index` forwards fragment view indices through a flat vertex output for drivers that mishandle pixel `SV_ViewID`.
+- Prism's HLSL `Options::force_vertex_view_index` forwards fragment view indices through a flat vertex output for drivers that mishandle pixel `SV_ViewID`.
 - Extension crates under `crates/`: `etalon-agent`, `etalon-nquin`, `etalon-render`, `etalon-tensor`, `etalon-wasm` and `etalon-wgsl-forge`. (e1193443a)
-- Implementation work across the foundation/types/sync, naga IR/frontends/validation, naga backends, `etalon-core`, `etalon-hal`, and surface/deno/examples layers. (9ebe40ef3, 2aa8295a5, baf80e4c5, 38c7237d2, e6ac82c3d, 38723252e)
+- Implementation work across the foundation/types/sync, prism IR/frontends/validation, prism backends, `etalon-core`, `etalon-hal`, and surface/deno/examples layers. (9ebe40ef3, 2aa8295a5, baf80e4c5, 38c7237d2, e6ac82c3d, 38723252e)
 
 ### Bug Fixes
 
-- Forge manifests only label matching, source-bound Naga reports as validated. Numerical comparisons reject invalid tolerances and nonfinite reference values.
+- Forge manifests only label matching, source-bound Prism reports as validated. Numerical comparisons reject invalid tolerances and nonfinite reference values.
 
 #### General
 
@@ -265,7 +265,7 @@ First Etalon version, forked from wgpu 30. The `v0.0.1` tag was created on 2026-
 #### Vulkan
 
 - Lavapipe multiview passes avoid driver defects in discarded color attachments and sparse resolves without disabling memory poisoning.
-- Naga folds subgroup gathers from the current invocation into their evaluated input, preserving argument side effects and avoiding unnecessary self-shuffle instructions.
+- Prism folds subgroup gathers from the current invocation into their evaluated input, preserving argument side effects and avoiding unnecessary self-shuffle instructions.
 - `BFLOAT16_KHR` is matched by its raw discriminant (`1000141000`). (dfbaad4c3)
 
 #### DX12

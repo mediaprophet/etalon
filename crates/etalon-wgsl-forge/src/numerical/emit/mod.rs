@@ -41,7 +41,7 @@ pub enum TargetBackend {
     Ptx,
     /// CUDA-C compiled to PTX by NVRTC at runtime (mirrors HLSL -> DXC).
     CudaC,
-    /// Binary SPIR-V, produced from the generated WGSL via naga's `spv-out`
+    /// Binary SPIR-V, produced from the generated WGSL via prism's `spv-out`
     /// backend. The words are stored in `GeneratedShader::source` as a
     /// `;`-joined decimal string (see [`spirv`]).
     Spirv,

@@ -1,7 +1,7 @@
 // Molecular-dynamics integrator — velocity-Verlet drift/kick under a constant force
 // over one step `dt`, with periodic boundary conditions (PBC).
 //
-// This is a CERTIFIED forge kernel: its exact CPU oracle and the naga-validation /
+// This is a CERTIFIED forge kernel: its exact CPU oracle and the prism-validation /
 // GPU-certify tests live in `wgsl_forge::physics::molecular_dynamics`, which embeds
 // this file via `include_str!` so there is a single source of truth.
 //

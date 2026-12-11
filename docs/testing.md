@@ -1,4 +1,4 @@
-# Testing in `etalon` and `naga`
+# Testing in `etalon` and `prism`
 
 There exist a large variety of tests within the `etalon` repository
 to make sure we can easily test all the aspects of our libraries.
@@ -27,13 +27,13 @@ This is a table of contents, in the form of the repository's directory structure
 - [QualiaDB/VibeScript integration](#qualiadbvibescript-integration)
 - examples
   - [features](#example-tests)
-- naga
+- prism
   - tests
-    - [example_wgsl](#naga-example-tests)
-    - [snapshot](#naga-snapshot-tests)
-    - [spirv-capabilities](#naga-spirv-capabilities-test)
-    - [validation](#naga-validation)
-    - [wgsl_errors](#naga-wgsl-error-tests)
+    - [example_wgsl](#prism-example-tests)
+    - [snapshot](#prism-snapshot-tests)
+    - [spirv-capabilities](#prism-spirv-capabilities-test)
+    - [validation](#prism-validation)
+    - [wgsl_errors](#prism-wgsl-error-tests)
 - player
   - [tests](#player-tests)
 - tests
@@ -84,23 +84,23 @@ examples are within tolerance of the expected output.
 Examples written in `examples/standalone` do not have tests, as
 they should be easy to copy into a standalone project.
 
-## `naga` Example Tests
+## `prism` Example Tests
 
-- Located in: `naga/tests/naga/example_wgsl`
-- Run with `cargo nextest run --test naga example_wgsl`
+- Located in: `prism/tests/prism/example_wgsl`
+- Run with `cargo nextest run --test prism example_wgsl`
 
 This simple test ensures that all wgsl files in the `examples`
-directory can be parsed by `naga`'s `wgsl` parser and validate correctly.
+directory can be parsed by `prism`'s `wgsl` parser and validate correctly.
 
-## `naga` Snapshot Tests
+## `prism` Snapshot Tests
 
-- Located in: `naga/tests/naga/snapshot`, `naga/tests/in`, and `naga/tests/out`
-- Run with `cargo nextest run --test naga snapshots`
-- Data driven snapshot tests for `naga`'s input/output.
+- Located in: `prism/tests/prism/snapshot`, `prism/tests/in`, and `prism/tests/out`
+- Run with `cargo nextest run --test prism snapshots`
+- Data driven snapshot tests for `prism`'s input/output.
 
-These tests are snapshot tests for `naga`s parsers and code generators.
+These tests are snapshot tests for `prism`s parsers and code generators.
 There are inputs in `wgsl`, `spirv`, and `glsl`. There are outputs for
-`hlsl`, `spirv`, `wgsl`, `msl`, `glsl`, and naga's internal IR. The tests
+`hlsl`, `spirv`, `wgsl`, `msl`, `glsl`, and prism's internal IR. The tests
 can be configured by a sidecar toml file of the same name as the input file.
 
 This is the goto tool for testing all kinds of codegen and parsing features.
@@ -115,32 +115,32 @@ full matrix of possibilities to get full coverage.
 
 While we do not run the results of the code generators, we do
 test that the generated code is valid. This is done by running
-`cargo xtask validate <backend>` in the `naga` directory and
+`cargo xtask validate <backend>` in the `prism` directory and
 will use the respective tool to validate the generated code.
 
-## `naga` SPIR-V Capabilities Tests
+## `prism` SPIR-V Capabilities Tests
 
-- Located in: `naga/tests/naga/spirv_capabilities`
-- Run with `cargo nextest run --test naga spirv_capabilities`
+- Located in: `prism/tests/prism/spirv_capabilities`
+- Run with `cargo nextest run --test prism spirv_capabilities`
 - Uses the standard `#[test]` harness.
 
 These tests convert the given wgsl snippet to spirv and
 then assert that the spirv has enabled the expected capabilities.
 
-## `naga` Validation Tests
+## `prism` Validation Tests
 
-- Located in: `naga/tests/naga/validation`
-- Run with `cargo nextest run --test naga validation`
+- Located in: `prism/tests/prism/validation`
+- Run with `cargo nextest run --test prism validation`
 
-These are hand rolled tests against the naga's validator.
+These are hand rolled tests against the prism's validator.
 If you don't need to test the validator with a custom module,
 and can use the `wgsl` frontend, you should put the test in
-the [wgsl errors](#naga-wgsl-error-tests) tests.
+the [wgsl errors](#prism-wgsl-error-tests) tests.
 
-## `naga` WGSL Error Tests
+## `prism` WGSL Error Tests
 
-- Located in: `naga/tests/naga/wgsl_errors`
-- Run with `cargo nextest run --test naga wgsl_errors`
+- Located in: `prism/tests/prism/wgsl_errors`
+- Run with `cargo nextest run --test prism wgsl_errors`
 
 These are tests for the error messages that the `wgsl` frontend
 produces. Additionally you can check that a given validation error
@@ -297,7 +297,7 @@ claims that CUDA is always fastest.
 
 The native CUDA route is Forge specification → CUDA-C → NVCC PTX → owned CUDA
 module → launch → readback. The portable Vulkan route is the same specification
-→ WGSL → Naga/SPIR-V → Vulkan. `emit_shader_ptx` and `compile_cuda_to_ptx` require
+→ WGSL → Prism/SPIR-V → Vulkan. `emit_shader_ptx` and `compile_cuda_to_ptx` require
 an explicit compute capability; generic PTX emission does not guess one.
 
 `etalon-cuda::CudaKernels` compiles shared Forge affine, FP32 matrix-vector and
@@ -566,7 +566,7 @@ was used to dismiss a failure as unrelated.
 | Intel Vulkan    | `planar_texture::nv12_texture_rendering`                                  | Abort from a validation-callback panic on unsupported parent-image usage; now verifies a safe validation rejection, not successful NV12 rendering |
 | Intel DX12      | `binding_array::storage_textures::binding_array_storage_textures`         | Dynamic loads return zero with both FXC and DXC; capability withdrawn only for the reproduced adapter/driver                                      |
 | Intel DX12      | `binding_array::storage_textures::partial_binding_array_storage_textures` | Same dynamic-load failure; uniform/static-index coverage remains enabled                                                                          |
-| Naga host test  | `wgsl_errors::recursion_depth_template`                                   | Stack-overflow abort reproduced serially; passes after iterative precedence parsing, including explicit 2 MiB stack regressions                   |
+| Prism host test  | `wgsl_errors::recursion_depth_template`                                   | Stack-overflow abort reproduced serially; passes after iterative precedence parsing, including explicit 2 MiB stack regressions                   |
 
 Earlier NVIDIA passthrough failures caused by a missing DXC executable passed
 after installing the repository-pinned DXC. The auxiliary device-error test

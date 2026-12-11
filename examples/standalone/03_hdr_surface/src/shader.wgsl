@@ -16,7 +16,7 @@ struct VertexOutput {
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32) -> VertexOutput {
     // Fullscreen triangle. Constructed in a single expression: a local
-    // `var out: VertexOutput` would hit the same naga ArrayStride/Offset
+    // `var out: VertexOutput` would hit the same prism ArrayStride/Offset
     // issue described above (structs get explicit member offsets).
     let x = f32(i32(vi & 1u) * 4 - 1);
     let y = f32(i32(vi >> 1u) * 4 - 1);
@@ -24,7 +24,7 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VertexOutput {
 }
 
 // Note: indexed lookups are written as if-chains rather than local
-// `array<...>` values, because naga's SPIR-V backend decorates array types
+// `array<...>` values, because prism's SPIR-V backend decorates array types
 // with ArrayStride, which is invalid on function-local variables
 // (VUID-StandaloneSpirv-None-10684; see
 // https://github.com/mediaprophet/etalon/issues/7696).

@@ -10,10 +10,10 @@ publish = false
 description = "Deterministic shader generation, multi-target emission, and verification for Etalon"
 
 [features]
-default = ["std", "wgsl", "naga-validate"]
+default = ["std", "wgsl", "prism-validate"]
 std = []
 wgsl = []
-naga-validate = ["dep:naga", "naga/wgsl-in", "naga/spv-out", "naga/glsl-out"]
+prism-validate = ["dep:prism", "prism/wgsl-in", "prism/spv-out", "prism/glsl-out"]
 dxc = []
 cuda = ["dep:cudarc"]
 runtime = [
@@ -22,15 +22,15 @@ runtime = [
     "dep:pollster",
     "dep:half",
     "dep:futures-channel",
-    "dep:naga",
-    "naga/spv-out"
+    "dep:prism",
+    "prism/spv-out"
 ]
 gpu-runtime = ["runtime"]
 gpu-native-dx12 = ["runtime", "wgpu/dx12"]
 
 [dependencies]
 etalon-signal = { path = "../etalon-signal" }
-naga = { workspace = true, optional = true, features = ["wgsl-in"] }
+prism = { workspace = true, optional = true, features = ["wgsl-in"] }
 blake3 = "1.5"
 bytemuck = { workspace = true, features = ["derive"] }
 hashbrown = { workspace = true }

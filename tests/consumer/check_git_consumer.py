@@ -14,7 +14,7 @@ PACKAGES = {
     "etalon": ["std", "wgsl"],
     "etalon-nquin": ["std"],
     "etalon-tensor": ["std"],
-    "etalon-wgsl-forge": ["std", "wgsl", "naga-validate"],
+    "etalon-wgsl-forge": ["std", "wgsl", "prism-validate"],
     "etalon-render": [],
     "etalon-wasm": ["std"],
     "etalon-agent": ["std"],
@@ -89,7 +89,7 @@ def verify_metadata(metadata, project, repository, revision):
     found = set()
     for package in metadata["packages"]:
         name = package["name"]
-        if name.startswith("etalon-") or name == "etalon" or name in ("naga", "naga-types"):
+        if name.startswith("etalon-") or name == "etalon" or name in ("prism", "prism-types"):
             if name == "etalon-external-consumer":
                 continue
             source = package.get("source") or ""

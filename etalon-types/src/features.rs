@@ -829,7 +829,7 @@ features! {
         ///
         /// This is a native only feature.
         ///
-        /// [`EarlyDepthTest`]: https://mediaprophet.github.io/etalon/doc/naga/ir/enum.EarlyDepthTest.html
+        /// [`EarlyDepthTest`]: https://mediaprophet.github.io/etalon/doc/prism/ir/enum.EarlyDepthTest.html
         #[name("etalon-shader-early-depth-test", "shader-early-depth-test")]
         const SHADER_EARLY_DEPTH_TEST = 1 << 36;
         /// Allows shaders to use i64 and u64.
@@ -1002,13 +1002,13 @@ features! {
         /// - DX12
         /// - Metal
         ///
-        /// Naga is only supported on vulkan. On other platforms you will have to use passthrough shaders.
+        /// Prism is only supported on vulkan. On other platforms you will have to use passthrough shaders.
         ///
         /// It is recommended to use [`Device::create_shader_module_trusted`] with [`ShaderRuntimeChecks::unchecked()`]
         /// to avoid workgroup memory zero initialization, which can be expensive due to zero initialization being
         /// single-threaded currently.
         ///
-        /// Some Mesa drivers including LLVMPIPE but not RADV fail to run the naga generated code.
+        /// Some Mesa drivers including LLVMPIPE but not RADV fail to run the prism generated code.
         /// [This may be our bug and will be investigated.](https://github.com/mediaprophet/etalon/issues/8727)
         /// However, due to the nature of the failure, the fact that it is unique, and the random changes
         /// that make it go away, this is believed to be a Mesa bug. See

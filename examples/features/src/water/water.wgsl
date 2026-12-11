@@ -15,7 +15,7 @@ const CURVE_BIAS: f32 = -0.1;
 const INV_1_CURVE_BIAS: f32 = 1.11111111111; //1.0 / (1.0 + CURVE_BIAS);
 
 // Polyfill for modf to deal with differences between chrome's WebGPU and
-// current naga.
+// current prism.
 fn modf_polyfill_vec3(value: vec3<f32>, int_part: ptr<function, vec3<f32>>) -> vec3<f32> {
     *int_part = trunc(value);
     return value - *int_part;

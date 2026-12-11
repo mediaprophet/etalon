@@ -13,7 +13,7 @@
 //! plus a physical-model choice, so — like `fluid_dynamics` (rollout B2, a curation item) — they
 //! return an explicit `Err` naming the missing field/model rather than guessing; never a no-op.
 //!
-//! Certified the forge way: exact CPU oracle, naga validation, A2000 GPU differential.
+//! Certified the forge way: exact CPU oracle, prism validation, A2000 GPU differential.
 
 use crate::numerical::ir::graph::StencilKind;
 use crate::numerical::ForgeError;

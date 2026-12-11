@@ -115,7 +115,7 @@ c:\github\etalon\crates\etalon-wasm\
 
 Before closing the migration:
 
-1. [ ] `cargo tree -d` in both `c:\github\etalon` and `c:\github\qualiaDB` shows **zero** duplicate `naga`, `etalon`, or `wgpu` crates.
+1. [ ] `cargo tree -d` in both `c:\github\etalon` and `c:\github\qualiaDB` shows **zero** duplicate `prism`, `etalon`, or `wgpu` crates.
 2. [ ] All 6 bugs in [`01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md`](./01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md) have passing regression tests.
 3. [ ] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets` pass in both repositories.
 4. [ ] `cargo check -p etalon -p etalon-wasm --target wasm32-unknown-unknown --no-default-features --features std,webgpu,wgsl` succeeds.

@@ -29,7 +29,7 @@ etalon-wgsl-forge = { workspace = true, optional = true, features = ["cuda"] }
 etalon-agent = { workspace = true, optional = true }
 
 [dev-dependencies]
-naga = { workspace = true, features = ["wgsl-in"] }
+prism = { workspace = true, features = ["wgsl-in"] }
 
 [lints]
 workspace = true

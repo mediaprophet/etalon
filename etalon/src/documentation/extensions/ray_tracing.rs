@@ -2,7 +2,7 @@
 # 🧪Experimental🧪 Ray Tracing
 
 `etalon` supports an experimental version of ray tracing which is subject to change. The extensions allow for acceleration structures to be created and built (with
-[`Features::EXPERIMENTAL_RAY_QUERY`] enabled) and interacted with in shaders. Currently `naga` only supports ray queries
+[`Features::EXPERIMENTAL_RAY_QUERY`] enabled) and interacted with in shaders. Currently `prism` only supports ray queries
 (accessible with [`Features::EXPERIMENTAL_RAY_QUERY`] enabled in etalon).
 
 **Note**: The features documented here may have major bugs in them and are expected to be subject
@@ -127,9 +127,9 @@ queue.submit([encoder.finish()]);
 ```
 
 
-## `naga`'s raytracing API:
+## `prism`'s raytracing API:
 
-`naga` supports ray queries (also known as inline raytracing). To enable basic ray query functions you must add
+`prism` supports ray queries (also known as inline raytracing). To enable basic ray query functions you must add
 `enable etalon_ray_query` to the shader, ray queries and acceleration structures also support tags which require extra
 `enable` extensions (see Acceleration structure tags for more info). Ray tracing pipelines are currently in
 development. Naming is mostly taken from vulkan.

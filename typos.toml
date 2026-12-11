@@ -9,7 +9,7 @@ extend-exclude = [
     '*.spvasm',
     'etalon/src/documentation/images/big-picture.xml',
     # This test has weird pattern-derived variable names.
-    'naga/tests/in/wgsl/abstract-types-builtins.wgsl',
+    'prism/tests/in/wgsl/abstract-types-builtins.wgsl',
     '*.excalidraw',
 ]
 

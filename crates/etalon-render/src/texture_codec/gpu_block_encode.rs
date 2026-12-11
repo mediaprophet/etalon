@@ -1,4 +1,4 @@
-//! Original native Naga-validated WGSL compute block encoders (`BC3`, `BC5`, `ETC2 RGBA8`, `EAC RG11`).
+//! Original native Prism-validated WGSL compute block encoders (`BC3`, `BC5`, `ETC2 RGBA8`, `EAC RG11`).
 //!
 //! Copyright (c) 2026 Timothy Charles Holborn — CC BY-NC-ND 4.0.
 
@@ -1278,30 +1278,30 @@ mod tests {
 
     fn validate_wgsl_compute(format: GpuBlockEncodeFormat) {
         let src = format.wgsl_source();
-        let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|err| {
+        let module = prism::front::wgsl::parse_str(src).unwrap_or_else(|err| {
             panic!(
                 "{:?} WGSL failed to parse:\n{}",
                 format,
                 err.emit_to_string(src)
             )
         });
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::default(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::default(),
         );
         let _info = validator
             .validate(&module)
-            .unwrap_or_else(|err| panic!("{:?} WGSL failed Naga validation: {err:?}", format));
+            .unwrap_or_else(|err| panic!("{:?} WGSL failed Prism validation: {err:?}", format));
 
         assert_eq!(module.entry_points.len(), 1);
         let ep = &module.entry_points[0];
         assert_eq!(ep.name, format.entry_point());
-        assert_eq!(ep.stage, naga::ShaderStage::Compute);
+        assert_eq!(ep.stage, prism::ShaderStage::Compute);
         assert_eq!(ep.workgroup_size, [8, 8, 1]);
     }
 
     #[test]
-    fn all_four_compute_block_encoders_parse_and_validate_with_naga() {
+    fn all_four_compute_block_encoders_parse_and_validate_with_prism() {
         validate_wgsl_compute(GpuBlockEncodeFormat::Bc3RgbaUnorm);
         validate_wgsl_compute(GpuBlockEncodeFormat::Bc5RgUnorm);
         validate_wgsl_compute(GpuBlockEncodeFormat::Etc2Rgba8Unorm);

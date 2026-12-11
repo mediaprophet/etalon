@@ -176,7 +176,7 @@ impl EtalonContext {
             .await
             .unwrap();
 
-        // Our shader, kindly compiled with Naga.
+        // Our shader, kindly compiled with Prism.
         let shader = device.create_shader_module(etalon::include_wgsl!("shader.wgsl"));
 
         // This is where the GPU will read from and write to.

@@ -44,12 +44,12 @@ checks also pass.
 
 | Check                        | Observed result                                                                                                           | Limit                                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Naga library suite           | 151 passed, zero failures                                                                                                 | CPU shader-library tests; no Metal-device execution claim                                                                          |
+| Prism library suite           | 151 passed, zero failures                                                                                                 | CPU shader-library tests; no Metal-device execution claim                                                                          |
 | Focused native qualification | 94 nextest cases passed in 86.853 seconds                                                                                 | Includes unsupported-feature outcomes, expected failures and software adapters; not 94 hardware executions                         |
 | GL mapping correction        | Three synthetic flag checks pass, with GL mapping regressions passing in native qualification                             | Synthetic access/storage-flag separation does not by itself prove driver execution                                                 |
 | Trace player corpus          | DX12, GL and Vulkan execute successfully; Metal explicitly reports unavailable                                            | One adapter/instance reused per backend, fresh device per fixture; unavailable Metal is not Metal coverage                         |
 | Full Etalon suite            | Completed 2,475 cases: 2,464 passed, 11 failed, 24 skipped; `compile_fail` passed in 151.114 seconds                      | Historical full-run failure count; see the fresh repair batch below for subsequent results                                         |
-| Browser integration          | Two canonical Vibe CPU cases plus one Rust Etalon browser GPU case passed; GPU case performs 11 dispatch/readbacks        | Counts 1/63/64/65/257, repeated inputs, sparse-zero check; browser backend delegates to browser WebGPU, not native Etalon HAL/Naga |
+| Browser integration          | Two canonical Vibe CPU cases plus one Rust Etalon browser GPU case passed; GPU case performs 11 dispatch/readbacks        | Counts 1/63/64/65/257, repeated inputs, sparse-zero check; browser backend delegates to browser WebGPU, not native Etalon HAL/Prism |
 | Browser report and email UI  | Actual Run/Download remains passing; mocked file-share, cancellation, draft fallback and invalid-recipient rejection pass | Share file bytes match JSON. No email sent; OS mail delivery is untested                                                           |
 | Plain LAN HTTP diagnostic    | Two CPU cases pass; GPU unsupported, zero GPU/NPU passes; download matches UI; unrelated document returns 403             | Assets explicitly unverified over insecure HTTP. LAN server subsequently stopped; HTTPS Pages/email is the requested delivery path |
 | NPU evidence parser          | Six pure GNU-target tests pass, including fallback/incomplete evidence rejection                                          | No actual NPU execution; MSVC execution/provider matrix remains pending CI                                                         |
@@ -59,7 +59,7 @@ checks also pass.
 
 The subsequent fresh repair batch runs 438 cases: 436 pass and two Intel DX12
 multiview cases fail. Vulkan's original and added MSAA regressions, unsafe opt-in
-validation, Naga's six previously tool-blocked cases and diagnostic-caret test now
+validation, Prism's six previously tool-blocked cases and diagnostic-caret test now
 pass. The separate `etalon-types` run passes all 54 tests. These targeted results
 do not replace a successful full-suite re-run.
 
@@ -104,7 +104,7 @@ Receipts below are ignored workspace artifacts, deliberately not committed links
 They must be retained or exported with their source/build identities for review;
 a fresh clone will not contain them.
 
-- Etalon `target/naga-library-tests-retry.log`,
+- Etalon `target/prism-library-tests-retry.log`,
   `target/modernization-focused-final.log`, `target/modernization-full-final.log`;
   the earlier failing run is `target/modernization-full-rust-tests.log`.
 - Fresh repair and types results: `target/modernization-repair-batch.log` and

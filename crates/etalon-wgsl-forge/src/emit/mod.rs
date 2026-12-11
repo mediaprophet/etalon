@@ -93,7 +93,7 @@ pub fn emit_shader(
             "PTX emission requires compiling CUDA-C with a CUDA compiler".to_string(),
         )),
         TargetBackend::Spirv => Err(ForgeError::Emission(
-            "SPIR-V binary emission requires runtime naga spv-out pass".to_string(),
+            "SPIR-V binary emission requires runtime prism spv-out pass".to_string(),
         )),
     }
 }

@@ -38,7 +38,7 @@ pub(crate) struct ImmediateState {
     pub(crate) immediates_dirty: bool,
     /// A bitmask, tracking which 4-byte slots have been written via `set_immediates`.
     /// Checked against the pipeline's required slots before each draw call.
-    pub(crate) immediate_slots_set: naga::valid::ImmediateSlots,
+    pub(crate) immediate_slots_set: prism::valid::ImmediateSlots,
 }
 
 impl ImmediateState {
@@ -75,7 +75,7 @@ impl ImmediateState {
         self.immediates[offset_bytes_usize / size_per_elem..end_offset_bytes / size_per_elem]
             .copy_from_slice(data);
         self.immediate_slots_set |=
-            naga::valid::ImmediateSlots::from_range(offset_bytes, size_bytes.try_into().unwrap())
+            prism::valid::ImmediateSlots::from_range(offset_bytes, size_bytes.try_into().unwrap())
                 .expect("maxImmediateSize should not exceed 256");
         self.immediates_dirty = true;
 

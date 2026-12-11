@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn slice_wgsl_validates() {
-        let report = validate_wgsl(&slice_wgsl(64)).expect("naga validate");
+        let report = validate_wgsl(&slice_wgsl(64)).expect("prism validate");
         assert!(report.entry_points.iter().any(|e| e == SLICE_ENTRY));
     }
 

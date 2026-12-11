@@ -19,7 +19,7 @@ etalon = { workspace = true, optional = true }
 etalon-types = { workspace = true, optional = true }
 bytemuck = { workspace = true, features = ["derive"] }
 log = { workspace = true }
-naga = { workspace = true, features = ["wgsl-in", "glsl-out", "spv-out"] }
+prism = { workspace = true, features = ["wgsl-in", "glsl-out", "spv-out"] }
 serde = { workspace = true, features = ["derive", "std"] }
 thiserror = "2.0.21"
 

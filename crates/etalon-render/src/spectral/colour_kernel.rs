@@ -417,22 +417,22 @@ mod tests {
     }
 
     #[test]
-    fn gpu_colour_kernel_wgsl_parses_and_validates_with_naga() {
-        let module = naga::front::wgsl::parse_str(GPU_COLOUR_KERNEL_WGSL).unwrap_or_else(|err| {
+    fn gpu_colour_kernel_wgsl_parses_and_validates_with_prism() {
+        let module = prism::front::wgsl::parse_str(GPU_COLOUR_KERNEL_WGSL).unwrap_or_else(|err| {
             panic!(
                 "GPU_COLOUR_KERNEL_WGSL failed to parse:\n{}",
                 err.emit_to_string(GPU_COLOUR_KERNEL_WGSL)
             )
         });
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         );
         let _info = validator
             .validate(&module)
-            .unwrap_or_else(|err| panic!("GPU_COLOUR_KERNEL_WGSL failed naga validation: {err:?}"));
+            .unwrap_or_else(|err| panic!("GPU_COLOUR_KERNEL_WGSL failed prism validation: {err:?}"));
         assert_eq!(module.entry_points.len(), 1);
         assert_eq!(module.entry_points[0].name, "main");
-        assert_eq!(module.entry_points[0].stage, naga::ShaderStage::Compute);
+        assert_eq!(module.entry_points[0].stage, prism::ShaderStage::Compute);
     }
 }

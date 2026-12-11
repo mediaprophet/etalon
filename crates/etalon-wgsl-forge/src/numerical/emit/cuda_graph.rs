@@ -32,7 +32,7 @@
 //! executor (the CUDA twin of the wgpu [`executor`](crate::numerical::graph_ops::executor),
 //! keeping intermediates device-side across nodes) is a separate, later deliverable; this
 //! module is the **codegen** half. The emitted CUDA-C for every supported node is
-//! NVRTC-compile-validated (the CUDA analogue of naga-validate).
+//! NVRTC-compile-validated (the CUDA analogue of prism-validate).
 
 use std::fmt::Write;
 
@@ -605,7 +605,7 @@ mod cuda_tests {
     }
 
     /// NVRTC-compile every CudaCLowerer-emitted kit kernel (elementwise arities, each reduce
-    /// kind, broadcast, gemv) — the CUDA analogue of the WGSL kit's naga-validate. Proves the
+    /// kind, broadcast, gemv) — the CUDA analogue of the WGSL kit's prism-validate. Proves the
     /// emitted CUDA-C is valid (compiles to PTX) for the full node coverage, independent of a
     /// multi-node executor.
     #[test]

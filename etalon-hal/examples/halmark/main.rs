@@ -163,20 +163,20 @@ impl<A: hal::Api> Example<A> {
             surface.configure(&device, &surface_config).unwrap();
         };
 
-        let naga_shader = {
+        let prism_shader = {
             let shader_file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("examples")
                 .join("halmark")
                 .join("shader.wgsl");
             let source = std::fs::read_to_string(shader_file).unwrap();
-            let module = naga::front::wgsl::Frontend::new().parse(&source).unwrap();
-            let info = naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::empty(),
+            let module = prism::front::wgsl::Frontend::new().parse(&source).unwrap();
+            let info = prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::empty(),
             )
             .validate(&module)
             .unwrap();
-            hal::NagaShader {
+            hal::PrismShader {
                 module: Cow::Owned(module),
                 info,
                 debug_source: None,
@@ -188,7 +188,7 @@ impl<A: hal::Api> Example<A> {
         };
         let shader = unsafe {
             device
-                .create_shader_module(&shader_desc, hal::ShaderInput::Naga(naga_shader))
+                .create_shader_module(&shader_desc, hal::ShaderInput::Prism(prism_shader))
                 .unwrap()
         };
 
@@ -259,7 +259,7 @@ impl<A: hal::Api> Example<A> {
                 .unwrap()
         };
 
-        let constants = naga::back::PipelineConstants::default();
+        let constants = prism::back::PipelineConstants::default();
         let pipeline_desc = hal::RenderPipelineDescriptor {
             label: None,
             layout: &pipeline_layout,

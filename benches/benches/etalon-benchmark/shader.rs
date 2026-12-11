@@ -1,17 +1,17 @@
 use etalon_benchmark::{iter_auto, BenchmarkContext, SubBenchResult};
 use std::{fs, process::Command};
 
-const DIR_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../naga/tests/in");
+const DIR_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../prism/tests/in");
 
-use naga_test::*;
+use prism_test::*;
 
 struct InputWithInfo {
     inner: Input,
     data: Vec<u8>,
     string: Option<String>,
     options: Parameters,
-    module: Option<naga::Module>,
-    module_info: Option<naga::valid::ModuleInfo>,
+    module: Option<prism::Module>,
+    module_info: Option<prism::valid::ModuleInfo>,
 }
 impl From<Input> for InputWithInfo {
     fn from(value: Input) -> Self {
@@ -78,7 +78,7 @@ impl Inputs {
     fn parse(&mut self) {
         self.load_utf8();
 
-        let mut parser = naga::front::wgsl::Frontend::new();
+        let mut parser = prism::front::wgsl::Frontend::new();
         for input in &mut self.inner {
             if input.module.is_some() {
                 continue;
@@ -93,10 +93,10 @@ impl Inputs {
     fn validate(&mut self) {
         self.parse();
 
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
             // Note, this is empty, to let all backends work.
-            naga::valid::Capabilities::empty(),
+            prism::valid::Capabilities::empty(),
         );
 
         for input in &mut self.inner {
@@ -115,9 +115,9 @@ impl Inputs {
     }
 }
 
-fn parse_glsl(stage: naga::ShaderStage, inputs: &Inputs) {
-    let mut parser = naga::front::glsl::Frontend::default();
-    let options = naga::front::glsl::Options {
+fn parse_glsl(stage: prism::ShaderStage, inputs: &Inputs) {
+    let mut parser = prism::front::glsl::Frontend::default();
+    let options = prism::front::glsl::Options {
         stage,
         defines: Default::default(),
     };
@@ -168,7 +168,7 @@ pub fn frontends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
         inputs_wgsl.bytes() as u32,
         move || {
             for input in inputs_bin.iter() {
-                bincode::serde::decode_from_slice::<naga::Module, _>(
+                bincode::serde::decode_from_slice::<prism::Module, _>(
                     input,
                     bincode::config::standard(),
                 )
@@ -177,7 +177,7 @@ pub fn frontends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
         },
     ));
 
-    let mut frontend = naga::front::wgsl::Frontend::new();
+    let mut frontend = prism::front::wgsl::Frontend::new();
 
     results.push(iter_auto(
         &ctx,
@@ -243,9 +243,9 @@ pub fn frontends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
                     adjust_coordinate_space,
                 } = params.spv_in;
 
-                let parser = naga::front::spv::Frontend::new(
+                let parser = prism::front::spv::Frontend::new(
                     input.iter().cloned(),
-                    &naga::front::spv::Options {
+                    &prism::front::spv::Options {
                         adjust_coordinate_space,
                         strict_capabilities: true,
                         ..Default::default()
@@ -273,9 +273,9 @@ pub fn frontends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
         "bytes",
         (inputs_vertex.bytes() + inputs_fragment.bytes() + inputs_compute.bytes()) as u32,
         || {
-            parse_glsl(naga::ShaderStage::Vertex, &inputs_vertex);
-            parse_glsl(naga::ShaderStage::Fragment, &inputs_fragment);
-            parse_glsl(naga::ShaderStage::Compute, &inputs_compute);
+            parse_glsl(prism::ShaderStage::Vertex, &inputs_vertex);
+            parse_glsl(prism::ShaderStage::Fragment, &inputs_fragment);
+            parse_glsl(prism::ShaderStage::Compute, &inputs_compute);
         },
     ));
 
@@ -289,13 +289,13 @@ pub fn validation(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> 
 
     inputs.parse();
 
-    let mut validator = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
+    let mut validator = prism::valid::Validator::new(
+        prism::valid::ValidationFlags::all(),
+        prism::valid::Capabilities::all(),
     );
     validator
-        .subgroup_stages(naga::valid::ShaderStages::all())
-        .subgroup_operations(naga::valid::SubgroupOperationSet::all());
+        .subgroup_stages(prism::valid::ShaderStages::all())
+        .subgroup_operations(prism::valid::SubgroupOperationSet::all());
 
     results.push(iter_auto(
         &ctx,
@@ -313,7 +313,7 @@ pub fn validation(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> 
 }
 
 pub fn compact(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
-    use naga::compact::{compact, KeepUnused};
+    use prism::compact::{compact, KeepUnused};
 
     let mut results = Vec::new();
 
@@ -352,7 +352,7 @@ pub fn backends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
         for input in &inputs.inner {
             if input.options.targets.unwrap().contains(Targets::WGSL) {
                 let mut writer =
-                    naga::back::wgsl::Writer::new(&mut string, (&input.options.wgsl).into());
+                    prism::back::wgsl::Writer::new(&mut string, (&input.options.wgsl).into());
                 let _ = writer.write(
                     input.module.as_ref().unwrap(),
                     input.module_info.as_ref().unwrap(),
@@ -364,7 +364,7 @@ pub fn backends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
 
     results.push(iter_auto(&ctx, "spv", "bytes", total_bytes, || {
         let mut data = Vec::new();
-        let mut writer = naga::back::spv::Writer::new(&Default::default()).unwrap();
+        let mut writer = prism::back::spv::Writer::new(&Default::default()).unwrap();
         for input in &inputs.inner {
             let shared_info = WriterSharedOptions {
                 mesh_output_validation: input.options.mesh_output_validation,
@@ -397,16 +397,16 @@ pub fn backends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
         total_bytes,
         || {
             let mut data = Vec::new();
-            let options = naga::back::spv::Options::default();
+            let options = prism::back::spv::Options::default();
             for input in &inputs.inner {
                 if input.options.targets.unwrap().contains(Targets::SPIRV) {
                     if input.filename().contains("pointer-function-arg") {
                         continue;
                     }
-                    let mut writer = naga::back::spv::Writer::new(&options).unwrap();
+                    let mut writer = prism::back::spv::Writer::new(&options).unwrap();
                     let module = input.module.as_ref().unwrap();
                     for ep in module.entry_points.iter() {
-                        let pipeline_options = naga::back::spv::PipelineOptions {
+                        let pipeline_options = prism::back::spv::PipelineOptions {
                             shader_stage: ep.stage,
                             entry_point: ep.name.clone(),
                         };
@@ -426,11 +426,11 @@ pub fn backends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
 
     results.push(iter_auto(&ctx, "msl", "bytes", total_bytes, || {
         let mut string = String::new();
-        let options = naga::back::msl::Options::default();
+        let options = prism::back::msl::Options::default();
         for input in &inputs.inner {
             if input.options.targets.unwrap().contains(Targets::METAL) {
-                let pipeline_options = naga::back::msl::PipelineOptions::default();
-                let mut writer = naga::back::msl::Writer::new(&mut string);
+                let pipeline_options = prism::back::msl::PipelineOptions::default();
+                let mut writer = prism::back::msl::Writer::new(&mut string);
                 let _ = writer.write(
                     input.module.as_ref().unwrap(),
                     input.module_info.as_ref().unwrap(),
@@ -443,13 +443,13 @@ pub fn backends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
     }));
 
     results.push(iter_auto(&ctx, "hlsl", "bytes", total_bytes, || {
-        let options = naga::back::hlsl::Options::default();
+        let options = prism::back::hlsl::Options::default();
         let mut string = String::new();
         for input in &inputs.inner {
             if input.options.targets.unwrap().contains(Targets::HLSL) {
                 let pipeline_options = Default::default();
                 let mut writer =
-                    naga::back::hlsl::Writer::new(&mut string, &options, &pipeline_options);
+                    prism::back::hlsl::Writer::new(&mut string, &options, &pipeline_options);
                 let _ = writer.write(
                     input.module.as_ref().unwrap(),
                     input.module_info.as_ref().unwrap(),
@@ -467,9 +467,9 @@ pub fn backends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
         total_bytes,
         || {
             let mut string = String::new();
-            let options = naga::back::glsl::Options {
-                version: naga::back::glsl::Version::new_gles(320),
-                writer_flags: naga::back::glsl::WriterFlags::empty(),
+            let options = prism::back::glsl::Options {
+                version: prism::back::glsl::Version::new_gles(320),
+                writer_flags: prism::back::glsl::WriterFlags::empty(),
                 binding_map: Default::default(),
                 zero_initialize_workgroup_memory: true,
                 emulate_readonly_storage_with_textures: false,
@@ -481,19 +481,19 @@ pub fn backends(ctx: BenchmarkContext) -> anyhow::Result<Vec<SubBenchResult>> {
                 let module = input.module.as_ref().unwrap();
                 let info = input.module_info.as_ref().unwrap();
                 for ep in module.entry_points.iter() {
-                    let pipeline_options = naga::back::glsl::PipelineOptions {
+                    let pipeline_options = prism::back::glsl::PipelineOptions {
                         shader_stage: ep.stage,
                         entry_point: ep.name.clone(),
                         multiview: None,
                     };
 
-                    if let Ok(mut writer) = naga::back::glsl::Writer::new(
+                    if let Ok(mut writer) = prism::back::glsl::Writer::new(
                         &mut string,
                         module,
                         info,
                         &options,
                         &pipeline_options,
-                        naga::proc::BoundsCheckPolicies::default(),
+                        prism::proc::BoundsCheckPolicies::default(),
                     ) {
                         let _ = writer.write();
                     }

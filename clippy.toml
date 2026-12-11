@@ -6,9 +6,9 @@ disallowed-types = [
 ]
 
 # This relatively small stack frame limit is set to avoid problems in several deeply
-# recursive functions in naga. If your function has a genuine need for a larger stack frame,
+# recursive functions in prism. If your function has a genuine need for a larger stack frame,
 # and is not at risk of deep recursion based on shader structure, it is okay to waive the
 # associated `clippy::large_stack_frames` lint.
 # The 40_960 stack-size threshold is intentionally set to protect against deep recursion
-# in Naga shader translation passes while admitting legitimate bounded stack frames.
+# in Prism shader translation passes while admitting legitimate bounded stack frames.
 stack-size-threshold = 40_960

@@ -1024,26 +1024,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sun_shadow_and_sggx_shaders_validate_with_naga_and_webgl2_budget() {
-        let sun_module = naga::front::wgsl::parse_str(crate::shaders::SUN_SHADOW_WGSL)
+    fn sun_shadow_and_sggx_shaders_validate_with_prism_and_webgl2_budget() {
+        let sun_module = prism::front::wgsl::parse_str(crate::shaders::SUN_SHADOW_WGSL)
             .expect("SUN_SHADOW_WGSL must parse");
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         )
         .validate(&sun_module)
         .expect("SUN_SHADOW_WGSL must validate");
 
         for (ep, stage) in [
-            ("shadow_vertex_near", naga::ShaderStage::Vertex),
-            ("shadow_vertex_far", naga::ShaderStage::Vertex),
-            ("shadow_mask_fragment", naga::ShaderStage::Fragment),
+            ("shadow_vertex_near", prism::ShaderStage::Vertex),
+            ("shadow_vertex_far", prism::ShaderStage::Vertex),
+            ("shadow_mask_fragment", prism::ShaderStage::Fragment),
         ] {
-            let sanitized = crate::naga_webgl2::sanitize(&sun_module, ep, stage)
+            let sanitized = crate::prism_webgl2::sanitize(&sun_module, ep, stage)
                 .expect("SUN_SHADOW_WGSL entry point must pass WebGL2 sanitizer");
             assert!(
                 sanitized.combined_texture_units
-                    <= crate::naga_webgl2::MAX_WEBGL2_COMBINED_TEXTURE_UNITS
+                    <= crate::prism_webgl2::MAX_WEBGL2_COMBINED_TEXTURE_UNITS
             );
         }
 
@@ -1051,42 +1051,42 @@ mod tests {
             "{}\n@fragment\nfn fs_canopy_shadow_probe(@location(0) args: vec4<f32>) -> @location(0) vec4<f32> {{\n    let t0 = eval_canopy_optical_transmittance(args.x, args.y, args.z);\n    let t1 = march_heightfield_canopy_shadow_4step(args, 8.0, 0.085);\n    return vec4<f32>(t0, t1, 0.0, 1.0);\n}}\n",
             crate::shaders::SUN_SHADOW_WGSL
         );
-        let sun_glsl = crate::naga_webgl2::compile_wgsl_to_glsl_es300(
+        let sun_glsl = crate::prism_webgl2::compile_wgsl_to_glsl_es300(
             &sun_helper_probe,
             "fs_canopy_shadow_probe",
-            naga::ShaderStage::Fragment,
+            prism::ShaderStage::Fragment,
         )
         .expect("SUN_SHADOW_WGSL canopy helpers must compile to GLSL ES 300");
         assert!(sun_glsl.source.contains("#version 300 es"));
 
-        let sggx_module = naga::front::wgsl::parse_str(crate::shaders::SGGX_MICROFLAKE_WGSL)
+        let sggx_module = prism::front::wgsl::parse_str(crate::shaders::SGGX_MICROFLAKE_WGSL)
             .expect("SGGX_MICROFLAKE_WGSL must parse");
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         )
         .validate(&sggx_module)
         .expect("SGGX_MICROFLAKE_WGSL must validate");
 
-        let sggx_sanitized = crate::naga_webgl2::sanitize(
+        let sggx_sanitized = crate::prism_webgl2::sanitize(
             &sggx_module,
             "evaluate_sggx_ground_brdf",
-            naga::ShaderStage::Fragment,
+            prism::ShaderStage::Fragment,
         )
         .expect("SGGX_MICROFLAKE_WGSL must pass WebGL2 sanitizer");
         assert!(
             sggx_sanitized.combined_texture_units
-                <= crate::naga_webgl2::MAX_WEBGL2_COMBINED_TEXTURE_UNITS
+                <= crate::prism_webgl2::MAX_WEBGL2_COMBINED_TEXTURE_UNITS
         );
 
         let sggx_probe = format!(
             "{}\n@fragment\nfn fs_sggx_go_probe(@location(0) world_pos: vec3<f32>) -> @location(0) vec4<f32> {{\n    let brdf = evaluate_sggx_ground_brdf(world_pos, vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.12, 0.28, 0.09));\n    let gap = evaluate_nilson_kuusk_gap_probability(4.5, 0.85, 0.8);\n    let go = evaluate_spectral_go_crown_transmittance(4.5, 0.85, 0.8, vec3<f32>(0.12, 0.88, 0.45));\n    return vec4<f32>(brdf * go, gap);\n}}\n",
             crate::shaders::SGGX_MICROFLAKE_WGSL
         );
-        let sggx_glsl = crate::naga_webgl2::compile_wgsl_to_glsl_es300(
+        let sggx_glsl = crate::prism_webgl2::compile_wgsl_to_glsl_es300(
             &sggx_probe,
             "fs_sggx_go_probe",
-            naga::ShaderStage::Fragment,
+            prism::ShaderStage::Fragment,
         )
         .expect("SGGX_MICROFLAKE_WGSL helpers must compile to GLSL ES 300");
         assert!(sggx_glsl.source.contains("#version 300 es"));

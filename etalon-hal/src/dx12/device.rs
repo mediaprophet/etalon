@@ -34,8 +34,8 @@ use crate::{
     AccelerationStructureEntries, TlasInstance,
 };
 
-// this has to match Naga's HLSL backend, and also needs to be null-terminated
-const NAGA_LOCATION_SEMANTIC: &[u8] = c"LOC".to_bytes();
+// this has to match Prism's HLSL backend, and also needs to be null-terminated
+const PRISM_LOCATION_SEMANTIC: &[u8] = c"LOC".to_bytes();
 
 impl super::Device {
     #[allow(clippy::too_many_arguments)]
@@ -294,29 +294,29 @@ impl super::Device {
         &self,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
         layout: &super::PipelineLayout,
-        naga_stage: naga::ShaderStage,
+        prism_stage: prism::ShaderStage,
         fragment_stage: Option<&crate::ProgrammableStage<super::ShaderModule>>,
     ) -> Result<super::CompiledShader, crate::PipelineError> {
-        let stage_bit = auxil::map_naga_stage(naga_stage);
+        let stage_bit = auxil::map_prism_stage(prism_stage);
 
         let needs_temp_options = stage.zero_initialize_workgroup_memory
-            != layout.naga_options.zero_initialize_workgroup_memory
-            || stage.module.runtime_checks.bounds_checks != layout.naga_options.restrict_indexing
+            != layout.prism_options.zero_initialize_workgroup_memory
+            || stage.module.runtime_checks.bounds_checks != layout.prism_options.restrict_indexing
             || !stage.module.runtime_checks.task_shader_dispatch_tracking
             || !stage
                 .module
                 .runtime_checks
                 .mesh_shader_primitive_indices_clamp
             || stage.module.runtime_checks.force_loop_bounding
-                != layout.naga_options.force_loop_bounding
+                != layout.prism_options.force_loop_bounding
             || stage
                 .module
                 .runtime_checks
                 .ray_query_initialization_tracking
-                != layout.naga_options.ray_query_initialization_tracking;
+                != layout.prism_options.ray_query_initialization_tracking;
         let mut temp_options;
-        let naga_options = if needs_temp_options {
-            temp_options = layout.naga_options.clone();
+        let prism_options = if needs_temp_options {
+            temp_options = layout.prism_options.clone();
             temp_options.zero_initialize_workgroup_memory = stage.zero_initialize_workgroup_memory;
             temp_options.restrict_indexing = stage.module.runtime_checks.bounds_checks;
             temp_options.force_loop_bounding = stage.module.runtime_checks.force_loop_bounding;
@@ -333,34 +333,34 @@ impl super::Device {
                 .ray_query_initialization_tracking;
             &temp_options
         } else {
-            &layout.naga_options
+            &layout.prism_options
         };
 
         let key = match &stage.module.source {
-            super::ShaderModuleSource::Naga(naga_shader) => {
-                use naga::back::hlsl;
+            super::ShaderModuleSource::Prism(prism_shader) => {
+                use prism::back::hlsl;
 
                 let frag_ep = match fragment_stage {
                     Some(crate::ProgrammableStage {
                         module:
                             super::ShaderModule {
-                                source: super::ShaderModuleSource::Naga(naga_shader),
+                                source: super::ShaderModuleSource::Prism(prism_shader),
                                 ..
                             },
                         entry_point,
                         ..
                     }) => Some(
-                        hlsl::FragmentEntryPoint::new(&naga_shader.module, entry_point).ok_or(
-                            crate::PipelineError::EntryPoint(naga::ShaderStage::Fragment),
+                        hlsl::FragmentEntryPoint::new(&prism_shader.module, entry_point).ok_or(
+                            crate::PipelineError::EntryPoint(prism::ShaderStage::Fragment),
                         ),
                     ),
                     _ => None,
                 }
                 .transpose()?;
-                let (module, info) = naga::back::pipeline_constants::process_overrides(
-                    &naga_shader.module,
-                    &naga_shader.info,
-                    Some((naga_stage, stage.entry_point)),
+                let (module, info) = prism::back::pipeline_constants::process_overrides(
+                    &prism_shader.module,
+                    &prism_shader.info,
+                    Some((prism_stage, stage.entry_point)),
                     stage.constants,
                 )
                 .map_err(|e| {
@@ -368,16 +368,16 @@ impl super::Device {
                 })?;
 
                 let pipeline_options = hlsl::PipelineOptions {
-                    entry_point: Some((naga_stage, stage.entry_point.to_string())),
+                    entry_point: Some((prism_stage, stage.entry_point.to_string())),
                 };
 
-                // Source translation via Naga HLSL writer
+                // Source translation via Prism HLSL writer
                 let (source, entry_point) = {
                     let mut source = String::new();
                     let mut writer =
-                        hlsl::Writer::new(&mut source, naga_options, &pipeline_options);
+                        hlsl::Writer::new(&mut source, prism_options, &pipeline_options);
 
-                    profiling::scope!("naga::back::hlsl::write");
+                    profiling::scope!("prism::back::hlsl::write");
                     let mut reflection_info = writer
                         .write(&module, &info, frag_ep.as_ref())
                         .map_err(|e| {
@@ -395,22 +395,22 @@ impl super::Device {
                     (source, entry_point)
                 };
                 log::debug!(
-                    "Naga generated shader for {entry_point:?} at {naga_stage:?}:\n{source}"
+                    "Prism generated shader for {entry_point:?} at {prism_stage:?}:\n{source}"
                 );
 
                 ShaderCacheKey {
                     source,
                     entry_point,
-                    stage: naga_stage,
-                    shader_model: naga_options.shader_model,
+                    stage: prism_stage,
+                    shader_model: prism_options.shader_model,
                     ieee_strict_math: stage.module.runtime_checks.ieee_strict_math,
                 }
             }
             super::ShaderModuleSource::HlslPassthrough(passthrough) => ShaderCacheKey {
                 source: passthrough.shader.clone(),
                 entry_point: stage.entry_point.to_string(),
-                stage: naga_stage,
-                shader_model: naga_options.shader_model,
+                stage: prism_stage,
+                shader_model: prism_options.shader_model,
                 ieee_strict_math: stage.module.runtime_checks.ieee_strict_math,
             },
             super::ShaderModuleSource::DxilPassthrough(passthrough) => {
@@ -433,7 +433,7 @@ impl super::Device {
 
         let full_stage = format!(
             "{}_{}",
-            naga::back::hlsl::shader_stage_to_hlsl_str(naga_stage),
+            prism::back::hlsl::shader_stage_to_hlsl_str(prism_stage),
             key.shader_model.to_str()
         );
 
@@ -984,7 +984,7 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::PipelineLayoutDescriptor<super::BindGroupLayout>,
     ) -> Result<super::PipelineLayout, crate::DeviceError> {
-        use naga::back::hlsl;
+        use prism::back::hlsl;
         // Pipeline layouts are implemented as RootSignature for D3D12.
         //
         // Immediates are implemented as root constants.
@@ -1166,7 +1166,7 @@ impl crate::Device for super::Device {
                         },
                     };
                     external_texture_binding_map.insert(
-                        naga::ResourceBinding {
+                        prism::ResourceBinding {
                             group: index as u32,
                             binding: entry.binding,
                         },
@@ -1227,7 +1227,7 @@ impl crate::Device for super::Device {
                     };
 
                     binding_map.insert(
-                        naga::ResourceBinding {
+                        prism::ResourceBinding {
                             group: index as u32,
                             binding: entry.binding,
                         },
@@ -1253,12 +1253,12 @@ impl crate::Device for super::Device {
             for entry in bgl.entries.iter() {
                 if let wgt::BindingType::Sampler(_) = entry.ty {
                     binding_map.insert(
-                        naga::ResourceBinding {
+                        prism::ResourceBinding {
                             group: index as u32,
                             binding: entry.binding,
                         },
                         hlsl::BindTarget {
-                            // Naga does not use the space field for samplers
+                            // Prism does not use the space field for samplers
                             space: 255,
                             register: sampler_index_within_bind_group,
                             binding_array_size: None,
@@ -1316,7 +1316,7 @@ impl crate::Device for super::Device {
                 };
 
                 binding_map.insert(
-                    naga::ResourceBinding {
+                    prism::ResourceBinding {
                         group: index as u32,
                         binding: entry.binding,
                     },
@@ -1562,7 +1562,7 @@ impl crate::Device for super::Device {
                 sampler_heap_root_index,
             },
             bind_group_infos,
-            naga_options: hlsl::Options {
+            prism_options: hlsl::Options {
                 shader_model: self.shared.private_caps.shader_model,
                 force_vertex_view_index: self
                     .shared
@@ -1580,7 +1580,7 @@ impl crate::Device for super::Device {
                 sampler_buffer_binding_map,
                 external_texture_binding_map,
                 force_loop_bounding: true,
-                task_dispatch_limits: Some(naga::back::TaskDispatchLimits {
+                task_dispatch_limits: Some(prism::back::TaskDispatchLimits {
                     max_mesh_workgroups_per_dim: self.limits.max_mesh_workgroups_per_dimension,
                     max_mesh_workgroups_total: self.limits.max_mesh_workgroup_total_count,
                 }),
@@ -1964,8 +1964,8 @@ impl crate::Device for super::Device {
             .label
             .and_then(|label| alloc::ffi::CString::new(label).ok());
         match shader {
-            crate::ShaderInput::Naga(naga) => Ok(super::ShaderModule {
-                source: super::ShaderModuleSource::Naga(naga),
+            crate::ShaderInput::Prism(prism) => Ok(super::ShaderModule {
+                source: super::ShaderModuleSource::Prism(prism),
                 raw_name,
                 runtime_checks: desc.runtime_checks,
             }),
@@ -2048,7 +2048,7 @@ impl crate::Device for super::Device {
         let blob_fs = match desc.fragment_stage {
             Some(ref stage) => {
                 shader_stages |= wgt::ShaderStages::FRAGMENT;
-                Some(self.load_shader(stage, desc.layout, naga::ShaderStage::Fragment, None)?)
+                Some(self.load_shader(stage, desc.layout, prism::ShaderStage::Fragment, None)?)
             }
             None => None,
         };
@@ -2159,7 +2159,7 @@ impl crate::Device for super::Device {
                 blob_vs = Some(self.load_shader(
                     vertex_stage,
                     desc.layout,
-                    naga::ShaderStage::Vertex,
+                    prism::ShaderStage::Vertex,
                     desc.fragment_stage.as_ref(),
                 )?);
 
@@ -2187,7 +2187,7 @@ impl crate::Device for super::Device {
                             ));
                         }
                         input_element_descs.push(Direct3D12::D3D12_INPUT_ELEMENT_DESC {
-                            SemanticName: windows::core::PCSTR(NAGA_LOCATION_SEMANTIC.as_ptr()),
+                            SemanticName: windows::core::PCSTR(PRISM_LOCATION_SEMANTIC.as_ptr()),
                             SemanticIndex: attribute.shader_location,
                             Format: auxil::dxgi::conv::map_vertex_format(attribute.format),
                             InputSlot: i as u32,
@@ -2232,7 +2232,7 @@ impl crate::Device for super::Device {
                     Some(self.load_shader(
                         ts,
                         desc.layout,
-                        naga::ShaderStage::Task,
+                        prism::ShaderStage::Task,
                         desc.fragment_stage.as_ref(),
                     )?)
                 } else {
@@ -2247,7 +2247,7 @@ impl crate::Device for super::Device {
                 blob_ms = Some(self.load_shader(
                     mesh_stage,
                     desc.layout,
-                    naga::ShaderStage::Mesh,
+                    prism::ShaderStage::Mesh,
                     desc.fragment_stage.as_ref(),
                 )?);
                 stream_desc.task_shader = task_shader;
@@ -2302,7 +2302,7 @@ impl crate::Device for super::Device {
         >,
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
         let blob_cs =
-            self.load_shader(&desc.stage, desc.layout, naga::ShaderStage::Compute, None)?;
+            self.load_shader(&desc.stage, desc.layout, prism::ShaderStage::Compute, None)?;
 
         let pair = {
             profiling::scope!("ID3D12Device::CreateComputePipelineState");

@@ -166,16 +166,16 @@ mod probe {
 
         let stage = Instant::now();
         let validation = validate_wgsl(&generated.source).map_err(|e| (false, e.to_string()))?;
-        if !validation.naga_validated || validation.source_hash != generated.source_hash {
+        if !validation.prism_validated || validation.source_hash != generated.source_hash {
             return Err((
                 false,
-                "Naga validation evidence does not bind generated source".into(),
+                "Prism validation evidence does not bind generated source".into(),
             ));
         }
         report["stages"]
             .as_array_mut()
             .unwrap()
-            .push(json!({"stage":"naga_validated", "wall_ns":elapsed_ns(stage)}));
+            .push(json!({"stage":"prism_validated", "wall_ns":elapsed_ns(stage)}));
         write_json(dir, "validation.json", &json!(validation)).map_err(|e| (false, e))?;
 
         let stage = Instant::now();

@@ -7,7 +7,7 @@
 //! `0.0`); `Max` keeps the running maximum (slots init `f32::MIN`), so an untouched output slot
 //! reads back its identity on both the GPU and the CPU oracle.
 //!
-//! Certified the forge way: exact CPU oracle, naga validation, A2000 GPU differential.
+//! Certified the forge way: exact CPU oracle, prism validation, A2000 GPU differential.
 
 use crate::numerical::ir::graph::AccumKind;
 use crate::numerical::ForgeError;

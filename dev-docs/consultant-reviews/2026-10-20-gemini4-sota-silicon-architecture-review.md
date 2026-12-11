@@ -2,8 +2,8 @@
 
 - **Consultant Agent / Model:** Antigravity (Principal Systems Architect, GPU Compiler Engineer & Heterogeneous Compute Specialist)
 - **Review Date:** 2026-10-20
-- **Focus Domain(s):** Silicon Stewardship (`etalon-hal`, `etalon-agent`), Multi-Target Shader Compiler (`naga`, `etalon-wgsl-forge`), Zero-Heap Self-Directed Inference (`etalon-tensor`), 48-Byte Semantic Scan (`etalon-nquin`), N-Dimensional Volumetric Rendering (`etalon-render`), and Cross-Origin WASM Worker Topology (`etalon-wasm`)
-- **Target Crates:** `etalon-hal`, `etalon-core`, `etalon-types`, `naga`, `etalon`, `crates/etalon-agent`, `crates/etalon-wgsl-forge`, `crates/etalon-tensor`, `crates/etalon-nquin`, `crates/etalon-render`, `crates/etalon-wasm`
+- **Focus Domain(s):** Silicon Stewardship (`etalon-hal`, `etalon-agent`), Multi-Target Shader Compiler (`prism`, `etalon-wgsl-forge`), Zero-Heap Self-Directed Inference (`etalon-tensor`), 48-Byte Semantic Scan (`etalon-nquin`), N-Dimensional Volumetric Rendering (`etalon-render`), and Cross-Origin WASM Worker Topology (`etalon-wasm`)
+- **Target Crates:** `etalon-hal`, `etalon-core`, `etalon-types`, `prism`, `etalon`, `crates/etalon-agent`, `crates/etalon-wgsl-forge`, `crates/etalon-tensor`, `crates/etalon-nquin`, `crates/etalon-render`, `crates/etalon-wasm`
 - **Confidence & Rigor Tier:** Tier-1 Architectural Specification
 
 ---
@@ -64,7 +64,7 @@ To establish `etalon` as the premier Rust GPU compute and rendering engine, we r
 | Subsystem                     | QualiaDB Source Location                                                                | Etalon Target Location                                                                     | Forensic Gap Identified                                                                                                                                                                                                                                                                                                                                                                 |
 | :---------------------------- | :-------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Vulkan BDA & CoopMat**      | `crates/qualia-core-db/src/wgsl_forge/execute/wgpu.rs:34-94` (`find_coopmat_adapter`)   | `etalon-hal/src/vulkan/adapter.rs:618-645`, `1110-1121`, `1448-1452`, `3553-3675`          | `vulkan_memory_model_device_scope` is fixed at L641, but `khr::buffer_device_address` is gated on ray tracing at L968/L1448. `map_vk_component_type` (L3554) drops `SINT8`/`UINT8`/`BFLOAT16`, and `map_vk_cooperative_size` (L3565) drops `K=32`.                                                                                                                                      |
-| **Naga IR & Backends**        | `crates/qualia-core-db/src/wgsl_forge/emit/mod.rs:33-94` (`TargetBackend`)              | `naga/src/ir/mod.rs:306-346`, `551-554`, `864-869`; `naga/src/back/{spv,msl,hlsl}`         | `AddressSpace` (`naga/src/ir/mod.rs:306`) lacks `PhysicalStorageBuffer`. `CooperativeSize` (`L551`) only supports `8` and `16` (missing `32` for INT8 Tensor Cores). `TypeInner::CooperativeMatrix` (`L864`) assumes a single `scalar` rather than distinct `ab_scalar` (`f16`/`i8`) and `cr_scalar` (`f32`/`i32`).                                                                     |
+| **Prism IR & Backends**        | `crates/qualia-core-db/src/wgsl_forge/emit/mod.rs:33-94` (`TargetBackend`)              | `prism/src/ir/mod.rs:306-346`, `551-554`, `864-869`; `prism/src/back/{spv,msl,hlsl}`         | `AddressSpace` (`prism/src/ir/mod.rs:306`) lacks `PhysicalStorageBuffer`. `CooperativeSize` (`L551`) only supports `8` and `16` (missing `32` for INT8 Tensor Cores). `TypeInner::CooperativeMatrix` (`L864`) assumes a single `scalar` rather than distinct `ab_scalar` (`f16`/`i8`) and `cr_scalar` (`f32`/`i32`).                                                                     |
 | **DXC / HLSL Wave & Matrix**  | `crates/qualia-core-db/src/wgsl_forge/emit/dxc.rs:7-114`, `hlsl_wave.rs:1-262`          | `etalon-hal/src/dx12/adapter.rs:345-434` (`ShaderModel::V6_9`), `crates/etalon-wgsl-forge` | `etalon-hal` already probes up to `D3D_SHADER_MODEL_6_9` (`dx12/adapter.rs:347`), `WaveOps` (`L599`), and `Native16BitShaderOpsSupported` (`L583`), whereas `dxc.rs` shells out to `dxc.exe` with `-T cs_6_0` via disk temp files.                                                                                                                                                      |
 | **CUDA Graph Mega-Pass**      | `crates/qualia-core-db/src/inference/cuda_lane/{device.rs, mega_pass/mod.rs}`           | `crates/etalon-tensor/src/cuda_lane/`, `crates/etalon-agent`                               | `try_cuda_mega_pass_with_token` (`mega_pass/mod.rs:106-395`) captures 28 layers + RoPE + FlashAttention + ArgMax into a `CapturedCudaGraph` (`wgsl_forge/execute/cuda.rs:433-520`). Needs a first-class `ExecutionGraph` trait in `etalon-agent` that maps to `CUgraph` on CUDA and single-encoder `ResidentFullToken` (`gguf_bridge/resident_decode.rs:230-355`) on Vulkan/DX12/Metal. |
 | **Zero-Copy Slab & Mmap**     | `crates/qualia-core-db/src/wgsl_forge/execute/memory.rs:64-240` (`QualiaSlabAllocator`) | `crates/etalon-agent/src/memory.rs`, `etalon-hal/src/{vulkan,dx12,metal}`                  | `QualiaSlabAllocator` enforces 256-byte alignment and lap-counter protection, but `WgpuComputeContext` (`wgpu.rs:99-108`) splits memory into 3 `wgpu::Buffer`s to dodge WebGPU aliasing checks.                                                                                                                                                                                         |
@@ -204,13 +204,13 @@ pub trait ComputeLane: Send + Sync {
 
 ### Question 2: Buffer Device Address (BDA) & Zero-Copy Host Mmap Exposure
 
-#### Architectural Verdict: **First-Class `PhysicalStorageBuffer` in Naga + Host-Pinned `VK_EXT_external_memory_host` / `MTLBuffer(NoCopy)` + Warp-Transposed 48-Byte `NQuin` Access**
+#### Architectural Verdict: **First-Class `PhysicalStorageBuffer` in Prism + Host-Pinned `VK_EXT_external_memory_host` / `MTLBuffer(NoCopy)` + Warp-Transposed 48-Byte `NQuin` Access**
 
 Currently, QualiaDB's `WgpuComputeContext` (`wgsl_forge/execute/wgpu.rs:99-108`) suffers from the **3-Slab Split**: because WebGPU forbids binding the same `wgpu::Buffer` as both `storage, read` and `storage, read_write` in one dispatch, `WgpuComputeContext` allocates `slab`, `out_slab`, and `weight_slab` separately and copies activations between `out_slab` and `slab` (`copy_buffer_to_buffer` in `gguf_bridge/resident_decode.rs:285-315`).
 
 With BDA enabled on native backends (`Vulkan`, `DX12`, `Metal 3`, `CUDA`), **all buffer-to-buffer ping-pong copies disappear**: every tensor slice in the 2.5 GiB arena is simply a `u64` address passed via 128-byte Push Constants (`Features::IMMEDIATES`, already unconditionally enabled in `etalon-hal/src/vulkan/adapter.rs:678`!).
 
-#### 2.1 Unlocking BDA & Zero-Copy Host Mmap in `etalon-hal` and `naga`
+#### 2.1 Unlocking BDA & Zero-Copy Host Mmap in `etalon-hal` and `prism`
 
 1. **Decouple `VK_KHR_buffer_device_address` from Ray Tracing (`etalon-hal/src/vulkan/adapter.rs`):**
    - In `etalon-hal/src/vulkan/adapter.rs:965-969` and `1448-1452`, `khr::buffer_device_address::NAME` is currently enabled only when `EXPERIMENTAL_RAY_QUERY` is requested.
@@ -219,10 +219,10 @@ With BDA enabled on native backends (`Vulkan`, `DX12`, `Metal 3`, `CUDA`), **all
    - On **Metal 3** (`etalon-hal/src/metal/device.rs`), map `import_host_mapped_memory` to `MTLDevice::newBufferWithBytesNoCopy(host_ptr, size, MTLResourceOptions::StorageModeShared, deallocator: nil)` and return `mtl_buffer.gpuAddress()`.
    - On **DX12** (`etalon-hal/src/dx12/device.rs`), map `import_host_mapped_memory` to `ID3D12Device3::OpenExistingHeapFromAddress(host_ptr)` and return `resource.GetGPUVirtualAddress()`.
 
-2. **Add `AddressSpace::PhysicalStorageBuffer` to `naga` (`naga/src/ir/mod.rs:306`):**
-   - Extend `naga::ir::AddressSpace`:
+2. **Add `AddressSpace::PhysicalStorageBuffer` to `prism` (`prism/src/ir/mod.rs:306`):**
+   - Extend `prism::ir::AddressSpace`:
      ```rust
-     // Target: naga/src/ir/mod.rs
+     // Target: prism/src/ir/mod.rs
      pub enum AddressSpace {
          Function,
          Private,
@@ -241,7 +241,7 @@ With BDA enabled on native backends (`Vulkan`, `DX12`, `Metal 3`, `CUDA`), **all
          IncomingRayPayload,
      }
      ```
-   - In `naga/src/back/spv/writer.rs`: Emit `OpCapability PhysicalStorageBufferAddresses`, `OpExtension "SPV_KHR_physical_storage_buffer"`, `OpMemoryModel PhysicalStorageBuffer64 Vulkan`, `OpTypePointer PhysicalStorageBuffer`, and `OpBitcast` from `uvec2` / `uint64_t` in `Immediate` (Push Constants) to the physical pointer, with `Aligned(alignment)` memory operands on every `OpLoad` / `OpStore`.
+   - In `prism/src/back/spv/writer.rs`: Emit `OpCapability PhysicalStorageBufferAddresses`, `OpExtension "SPV_KHR_physical_storage_buffer"`, `OpMemoryModel PhysicalStorageBuffer64 Vulkan`, `OpTypePointer PhysicalStorageBuffer`, and `OpBitcast` from `uvec2` / `uint64_t` in `Immediate` (Push Constants) to the physical pointer, with `Aligned(alignment)` memory operands on every `OpLoad` / `OpStore`.
 
 3. **Zero-Cost Portable Lowering for WASM32 (`etalon-wgsl-forge` Dual-Addressing Macro):**
    - WebGPU in browsers will never allow raw 64-bit hardware memory pointers (`PhysicalStorageBuffer`) because untrusted shaders could read arbitrary VRAM.
@@ -317,14 +317,14 @@ fn scan_nquin_warp(@builtin(local_invocation_id) lid: vec3<u32>,
 
 ### Question 3: Cooperative Matrix / Tensor Core Standardization
 
-#### Architectural Verdict: **Mixed-Precision `TypeInner::CooperativeMatrix` in Naga + Dual-Regime Dispatch (`DP4A` for $M \le 4$ Decode, `CoopMat` for $M \ge 8$ Prefill/Verify) + In-Process `dxcompiler` DLL**
+#### Architectural Verdict: **Mixed-Precision `TypeInner::CooperativeMatrix` in Prism + Dual-Regime Dispatch (`DP4A` for $M \le 4$ Decode, `CoopMat` for $M \ge 8$ Prefill/Verify) + In-Process `dxcompiler` DLL**
 
-A forensic audit of `naga/src/ir/mod.rs:551-554, 864-869` and `etalon-hal/src/vulkan/adapter.rs:3553-3675` reveals three concrete limitations in Etalon's current experimental cooperative matrix implementation:
+A forensic audit of `prism/src/ir/mod.rs:551-554, 864-869` and `etalon-hal/src/vulkan/adapter.rs:3553-3675` reveals three concrete limitations in Etalon's current experimental cooperative matrix implementation:
 
-1. **Single-Scalar Limitation in `naga::ir::TypeInner::CooperativeMatrix` (`naga/src/ir/mod.rs:864-869`):**
+1. **Single-Scalar Limitation in `prism::ir::TypeInner::CooperativeMatrix` (`prism/src/ir/mod.rs:864-869`):**
    Currently, `CooperativeMatrix` has `columns: CooperativeSize`, `rows: CooperativeSize`, `scalar: Scalar`, `role: CooperativeRole`.
-   - This works when $A, B, C$ all use `f32` (`8x8` Metal) or when the shader declares `coop_mat16x16<f16, A>` and `coop_mat16x16<f32, C>` separately, **except** `CooperativeSize` (`naga/src/ir/mod.rs:551`) only allows `Eight = 8` and `Sixteen = 16`.
-   - On NVIDIA Ampere/Ada (`SM 8.6+`) and AMD RDNA3, `INT8` (`Q8_0`/`Q4_K` dequantized to `i8`) Cooperative Matrix uses **$M=16, N=16, K=32$** (`CooperativeSize::ThirtyTwo = 32`), which is currently rejected by both `naga/src/ir/mod.rs:551` and `etalon-hal/src/vulkan/adapter.rs:3565`!
+   - This works when $A, B, C$ all use `f32` (`8x8` Metal) or when the shader declares `coop_mat16x16<f16, A>` and `coop_mat16x16<f32, C>` separately, **except** `CooperativeSize` (`prism/src/ir/mod.rs:551`) only allows `Eight = 8` and `Sixteen = 16`.
+   - On NVIDIA Ampere/Ada (`SM 8.6+`) and AMD RDNA3, `INT8` (`Q8_0`/`Q4_K` dequantized to `i8`) Cooperative Matrix uses **$M=16, N=16, K=32$** (`CooperativeSize::ThirtyTwo = 32`), which is currently rejected by both `prism/src/ir/mod.rs:551` and `etalon-hal/src/vulkan/adapter.rs:3565`!
    - Furthermore, `map_vk_component_type` (`etalon-hal/src/vulkan/adapter.rs:3554`) drops `vk::ComponentTypeKHR::SINT8`, `UINT8`, and `FLOAT16`/`BFLOAT16` combinations where `K=32`.
 
 2. **The $93.75\%$ Wasted Tensor-Core Anti-Pattern in `Q4K_SOA_WMMA_GEMV_SRC` (`wgsl_forge/emit/cuda_c.rs:315-422`):**
@@ -339,19 +339,19 @@ A forensic audit of `naga/src/ir/mod.rs:551-554, 864-869` and `etalon-hal/src/vu
        This eliminates shared-memory staging of weights entirely, keeps $100\%$ of registers active, and saturates $85\%+$ of the $288\text{ GB/s}$ bus on RTX A2000.
 
 3. **Unifying `TypeInner::CooperativeMatrix` for $M \ge 8$ (Prefill, Prompt Ingestion, and Speculative Verification `verify_arena.rs`):**
-   When $M \ge 8$ (e.g., 8-token speculative verification tree or prompt prefill), operational intensity rises to $I(M=16) \approx 56.8\text{ FLOPs/byte}$, where Tensor Cores deliver a **4.2x speedup** over `DP4A` SIMT. We standardize `naga` across all 4 native backends:
+   When $M \ge 8$ (e.g., 8-token speculative verification tree or prompt prefill), operational intensity rises to $I(M=16) \approx 56.8\text{ FLOPs/byte}$, where Tensor Cores deliver a **4.2x speedup** over `DP4A` SIMT. We standardize `prism` across all 4 native backends:
 
-| Backend                              | Naga Lowering Target (`naga/src/back/*`)                                                                                                                                            | Supported Tile Shapes $(M \times N \times K)$                                                                                 | Accumulator Precision |
+| Backend                              | Prism Lowering Target (`prism/src/back/*`)                                                                                                                                            | Supported Tile Shapes $(M \times N \times K)$                                                                                 | Accumulator Precision |
 | :----------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :-------------------- |
-| **SPIR-V (Vulkan 1.3)**              | `OpTypeCooperativeMatrixKHR` + `OpCooperativeMatrixMulAddKHR` (`naga/src/back/spv/`)                                                                                                | `16x16x16` (`f16->f32`, `f16->f16`), `16x16x32` (`i8->i32`, `u8->u32`)                                                        | `f32`, `f16`, `i32`   |
-| **MSL (Metal 3+)**                   | `metal::simdgroup_half8x8` / `simdgroup_float8x8` + `simdgroup_multiply_accumulate` (`naga/src/back/msl/writer.rs:239-252`)                                                         | `8x8x8` (`f16->f32`, `f16->f16`, `f32->f32`) — tiled `2x2` per simdgroup to expose a virtual `16x16x16` tile to `wgsl_forge`! | `f32`, `f16`          |
+| **SPIR-V (Vulkan 1.3)**              | `OpTypeCooperativeMatrixKHR` + `OpCooperativeMatrixMulAddKHR` (`prism/src/back/spv/`)                                                                                                | `16x16x16` (`f16->f32`, `f16->f16`), `16x16x32` (`i8->i32`, `u8->u32`)                                                        | `f32`, `f16`, `i32`   |
+| **MSL (Metal 3+)**                   | `metal::simdgroup_half8x8` / `simdgroup_float8x8` + `simdgroup_multiply_accumulate` (`prism/src/back/msl/writer.rs:239-252`)                                                         | `8x8x8` (`f16->f32`, `f16->f16`, `f32->f32`) — tiled `2x2` per simdgroup to expose a virtual `16x16x16` tile to `wgsl_forge`! | `f32`, `f16`          |
 | **HLSL (DX12 SM 6.8/6.9)**           | `dx::linalg::InterpretedVector` / `WaveMatrixLeft` (`SM 6.8+`) compiled **in-process** via `dxcompiler.dll` (`IDxcCompiler3` COM API, eliminating `dxc.rs` subprocess & temp files) | `16x16x16` (`f16->f32`, `f16->f16`), `16x16x32` (`i8->i32`)                                                                   | `f32`, `f16`, `i32`   |
 | **CUDA / PTX (`etalon-wgsl-forge`)** | `mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32` (PTX ISA 8.0) with `ldmatrix.sync.aligned.m8n8.x4.shared.b16`                                                                   | `16x8x16` (`f16->f32`, `bf16->f32`), `16x8x32` (`s8->s32`, `s4->s32`)                                                         | `f32`, `i32`          |
 
-#### Exact Changes Required in `etalon-hal` and `naga`:
+#### Exact Changes Required in `etalon-hal` and `prism`:
 
 ```rust
-// 1. Target: naga/src/ir/mod.rs:551
+// 1. Target: prism/src/ir/mod.rs:551
 pub enum CooperativeSize {
     Eight = 8,
     Sixteen = 16,
@@ -521,10 +521,10 @@ impl EtalonSharedBridge {
 
 | #      | Hazard / Edge Trap                                                              | Exact Code Location                                                               | Microarchitectural Failure Mode                                                                                                                                                                                                                                       | Mandatory Mitigation & Verification Gate                                                                                                                                                                                                                                                                        |
 | :----- | :------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **R1** | **Subprocess `dxc.exe` & Unscoped Temp-File Race**                              | `qualiaDB/.../wgsl_forge/emit/dxc.rs:34-78`                                       | Writes `qualia_dxc_in_{pid}_{entry}.hlsl` into `std::env::temp_dir()`. Concurrent multi-thread compilation of the same entry name races on the same file, violates Rule 0-B, and adds ~25 ms spawn latency.                                                           | Replace `std::process::Command::new("dxc")` with in-memory `naga::back::hlsl` + in-process `dxcompiler.dll` (`IDxcCompiler3::Compile` on an in-memory buffer) or direct `naga::back::spv` subgroup emission (`Features::SUBGROUP` at `vulkan/adapter.rs:925`).                                                  |
+| **R1** | **Subprocess `dxc.exe` & Unscoped Temp-File Race**                              | `qualiaDB/.../wgsl_forge/emit/dxc.rs:34-78`                                       | Writes `qualia_dxc_in_{pid}_{entry}.hlsl` into `std::env::temp_dir()`. Concurrent multi-thread compilation of the same entry name races on the same file, violates Rule 0-B, and adds ~25 ms spawn latency.                                                           | Replace `std::process::Command::new("dxc")` with in-memory `prism::back::hlsl` + in-process `dxcompiler.dll` (`IDxcCompiler3::Compile` on an in-memory buffer) or direct `prism::back::spv` subgroup emission (`Features::SUBGROUP` at `vulkan/adapter.rs:925`).                                                  |
 | **R2** | **OS GPU Watchdog (TDR) Timeout on Mega-Pass Encoders**                         | `qualiaDB/.../gguf_bridge/resident_decode.rs:240` (`MC8_LAYERS_PER_ENCODER = 64`) | Windows WDDM kills any single command buffer submission exceeding `TdrDelay` (2.0 seconds default) with `VK_ERROR_DEVICE_LOST` / `DXGI_ERROR_DEVICE_REMOVED`. On integrated GPUs or during long prompt prefills ($L > 512$), a 64-layer single encoder exceeds 2.0 s. | Implement an **Adaptive Roofline Encoder Chunker** in `etalon-agent`: query `AdapterInfo::device_type` + calibrated GB/s from micro-bench at startup; cap `layers_per_encoder` dynamically so estimated execution time per submission is strictly $\le 250\text{ ms}$ ($8\times$ safety margin under WDDM TDR). |
 | **R3** | **48-Byte `NQuin` Shared-Memory 3-Way Bank Conflict & Uncoalesced L1 Loads**    | `qualiaDB/.../webizen.rs` (`NQuin`, 48 bytes)                                     | Thread $t$ reading `base + t * 48` touches `u32` bank `(t * 12) mod 32`, causing 4-way/3-way shared memory bank serialization and straddling 128-byte L1 cache lines.                                                                                                 | Enforce the **Warp-Transposed `uvec4` Tile Loader** with `smem_quin[32][13]` (+1 `u32` pad, $\gcd(13,32)=1$) specified in §3 Q2.2 across all `etalon-nquin` compute shaders.                                                                                                                                    |
-| **R4** | **Vulkan Cooperative Matrix Missing `SINT8` & `K=32` Shapes**                   | `etalon-hal/src/vulkan/adapter.rs:3554-3570` & `naga/src/ir/mod.rs:551`           | `map_vk_component_type` ignores `SINT8`/`UINT8`/`BFLOAT16_KHR` and `map_vk_cooperative_size` rejects `32`. All INT8 Tensor Core configurations (`16x16x32` `i8 -> i32`) on Ampere/Ada/RDNA3 are silently discarded!                                                   | Add `CooperativeSize::ThirtyTwo = 32` to `naga/src/ir/mod.rs:551` and extend `map_vk_component_type` / `map_vk_cooperative_size` in `vulkan/adapter.rs:3554-3570`.                                                                                                                                              |
+| **R4** | **Vulkan Cooperative Matrix Missing `SINT8` & `K=32` Shapes**                   | `etalon-hal/src/vulkan/adapter.rs:3554-3570` & `prism/src/ir/mod.rs:551`           | `map_vk_component_type` ignores `SINT8`/`UINT8`/`BFLOAT16_KHR` and `map_vk_cooperative_size` rejects `32`. All INT8 Tensor Core configurations (`16x16x32` `i8 -> i32`) on Ampere/Ada/RDNA3 are silently discarded!                                                   | Add `CooperativeSize::ThirtyTwo = 32` to `prism/src/ir/mod.rs:551` and extend `map_vk_component_type` / `map_vk_cooperative_size` in `vulkan/adapter.rs:3554-3570`.                                                                                                                                              |
 | **R5** | **PTX ISA Version Mismatch on Driver `< 550.xx`**                               | `qualiaDB/.../wgsl_forge/execute/cuda.rs:395-418` (`downgrade_ptx_isa`)           | CUDA 13.x NVRTC emits `.version 9.0` PTX headers; older production enterprise drivers reject `.version 9.0` with `CUDA_ERROR_UNSUPPORTED_PTX_VERSION (222)`.                                                                                                          | Preserve `downgrade_ptx_isa` in `etalon-wgsl-forge`, and query `cuDriverGetVersion()` at `CudaComputeLane` initialization to clamp the `.version` header to the exact maximum PTX ISA supported by the installed driver.                                                                                        |
 | **R6** | **WASM32 `mappedAtCreation` OOM & Sync-Poll Panics**                            | `qualiaDB/.../render/gpu/uniform_belt.rs:32-65`                                   | Allocating mappable staging buffers every frame on `wasm32` exhausts browser IPC shared-memory handles and triggers `RangeError: ArrayBuffer allocation failed`.                                                                                                      | Preserve `BeltInner::Direct` (`queue.write_buffer`) on `wasm32`, and route all LLM decode submissions through Worker 1 (`EtalonSharedBridge` in §3 Q4).                                                                                                                                                         |
 | **R7** | **`Q4_K` 144-Byte Super-Block Alignment vs. 256-Byte WebGPU Binding Alignment** | `qualiaDB/.../gguf_bridge/mod.rs` & `wgsl_forge/execute/memory.rs:14`             | A `Q4_K` super-block is `144 bytes` ($\gcd(144, 256) = 16$). Binding an individual row or tensor view via a dynamic storage buffer offset fails if the byte offset is not a multiple of `min_storage_buffer_offset_alignment` (up to 256 bytes).                      | Never bind individual tensor views via dynamic `BindGroup` offsets! Bind the entire `weight_slab` once at offset `0`, and pass the `u32` super-block or `u32`-word offset via Push Constants / Uniforms (`QualiaSlabAllocator` guarantees 256-byte alignment for tensor starts).                                |
@@ -533,19 +533,19 @@ impl EtalonSharedBridge {
 
 ## 5. Precision Execution Roadmap & Milestone Acceptance Criteria
 
-### Phase 0: Core `etalon-hal` & `naga` Silicon Unlocking (Days 1–3)
+### Phase 0: Core `etalon-hal` & `prism` Silicon Unlocking (Days 1–3)
 
 1. **Un-gate BDA & External Host Memory (`etalon-types`, `etalon-hal`):**
    - Add `Features::BUFFER_DEVICE_ADDRESS` and `Features::EXTERNAL_MEMORY_HOST` in `etalon-types/src/features.rs`.
    - Update `etalon-hal/src/vulkan/adapter.rs:965-975, 1448-1452, 3080-3086` to enable `khr::buffer_device_address::NAME` and `ext::external_memory_host::NAME` independently of ray-tracing extensions.
    - Expose `Buffer::device_address(&self) -> Option<u64>` in `etalon-hal` and `etalon`.
-2. **Expand Cooperative Matrix & Integer Dot Product in `naga` and `etalon-hal`:**
-   - Add `CooperativeSize::ThirtyTwo = 32` to `naga/src/ir/mod.rs:551`.
+2. **Expand Cooperative Matrix & Integer Dot Product in `prism` and `etalon-hal`:**
+   - Add `CooperativeSize::ThirtyTwo = 32` to `prism/src/ir/mod.rs:551`.
    - Add `I8`, `U8`, `BF16` to `CooperativeScalarType` and `map_vk_component_type` / `map_vk_cooperative_size` in `etalon-hal/src/vulkan/adapter.rs:3554-3570`.
-   - Expose WGSL built-in `dot4I8Packed` / `dot4U8Packed` in `naga/src/front/wgsl` and verify lowering in `naga/src/back/{spv,msl,hlsl}` (already part of the WGSL specification!).
+   - Expose WGSL built-in `dot4I8Packed` / `dot4U8Packed` in `prism/src/front/wgsl` and verify lowering in `prism/src/back/{spv,msl,hlsl}` (already part of the WGSL specification!).
 3. **Acceptance Gate:**
    - `cargo clippy --all-targets --all-features` passes with zero warnings.
-   - `cargo nextest run -E 'package(naga) | package(etalon-hal)'` passes.
+   - `cargo nextest run -E 'package(prism) | package(etalon-hal)'` passes.
    - `cargo xtask test -E 'test(cooperative_matrix)'` enumerates both `16x16x16` (`F16 -> F32`) and `16x16x32` (`I8 -> I32`) on Ampere/Ada/RDNA3.
 
 ---
@@ -558,7 +558,7 @@ impl EtalonSharedBridge {
    - Replace the 3-slab split (`slab`, `out_slab`, `weight_slab`) in `WgpuComputeContext` (`wgpu.rs:99-108`) with the unified BDA / single-slab offset model (§3 Q2.1).
 2. **Scaffold `crates/etalon-wgsl-forge` (Compiler & Autotuner):**
    - Migrate `wgsl_forge/{ir.rs, schedule.rs, emit/*, autotune.rs, certifier.rs, cost_model.rs, polyhedral.rs, egraph_opt.rs, cache.rs}`.
-   - **Eliminate `dxc.exe` subprocess hazard (`dxc.rs`):** Route HLSL wave kernels through `naga::back::hlsl` + in-memory `dxcompiler` or direct `naga::back::spv` subgroup emission.
+   - **Eliminate `dxc.exe` subprocess hazard (`dxc.rs`):** Route HLSL wave kernels through `prism::back::hlsl` + in-memory `dxcompiler` or direct `prism::back::spv` subgroup emission.
    - Update `emit/coopmat.rs:14-18`: Set `WGPU_COOPMAT_BLOCKED = false` (leveraging `etalon` 30.0.0's `vulkan_memory_model_device_scope` fix at `vulkan/adapter.rs:641`).
 3. **Acceptance Gate:**
    - Zero temp files created in `std::env::temp_dir()` during shader compilation (`Rule 0-B` compliance test).
@@ -594,14 +594,14 @@ impl EtalonSharedBridge {
 
 ---
 
-## 6. The Fork Dividend: 8 Previously Unsolvable Problems Unlocked by Owning `etalon` + `naga`
+## 6. The Fork Dividend: 8 Previously Unsolvable Problems Unlocked by Owning `etalon` + `prism`
 
-When `QualiaDB` was a downstream consumer of crates.io `wgpu`, it was trapped behind the **WebGPU lowest-common-denominator sandbox boundary** and `wgpu-core`'s closed internal resource trackers. Owning the full stack (`naga` + `etalon-types` + `etalon-hal` + `etalon-core` + `etalon`) is not merely a dependency cleanup—it unlocks **eight fundamental architectural breakthroughs** that were previously impossible to implement cleanly:
+When `QualiaDB` was a downstream consumer of crates.io `wgpu`, it was trapped behind the **WebGPU lowest-common-denominator sandbox boundary** and `wgpu-core`'s closed internal resource trackers. Owning the full stack (`prism` + `etalon-types` + `etalon-hal` + `etalon-core` + `etalon`) is not merely a dependency cleanup—it unlocks **eight fundamental architectural breakthroughs** that were previously impossible to implement cleanly:
 
 ### 6.1 Collapsing the "420-BindGroup + 256-Byte Uniform Slot Explosion" into Zero-BindGroup Push-Pointer Dispatch
 
 - **The Previously Unsolvable Problem:** Because stock WebGPU enforces `min_uniform_buffer_offset_alignment = 256` bytes and forbids aliasing read-only and read-write views of the same `Buffer` in a `BindGroup`, `resident_decode.rs`, `prefill_arena.rs:43-116`, and `verify_arena.rs:33-108` had to pre-allocate **14 to 15 separate `wgpu::BindGroup` objects per transformer layer** ($\sim 420$ `BindGroup`s for a 28-layer model!), rewrite a 256-byte-strided `param_arena` every call, and duplicate ~80% of ~3,000 lines of boilerplate across three files (explicitly noted at `verify_arena.rs:22`).
-- **The `etalon` Unlock:** Combining `Features::IMMEDIATES` (128-byte Push Constants, `vulkan/adapter.rs:678`) with `Features::BUFFER_DEVICE_ADDRESS` (`AddressSpace::PhysicalStorageBuffer` in `naga`) eliminates per-op `BindGroup`s and `param_arena` uniform buffers entirely. Every kernel in the transformer layer receives its `GpuAddress` pointers and dimensions directly in a 64-byte immediate push-constant struct (`pass.set_immediates(0, bytes)`), collapsing `resident_decode.rs`, `prefill_arena.rs`, and `verify_arena.rs` into **one unified, zero-allocation ~250-line forward pass**.
+- **The `etalon` Unlock:** Combining `Features::IMMEDIATES` (128-byte Push Constants, `vulkan/adapter.rs:678`) with `Features::BUFFER_DEVICE_ADDRESS` (`AddressSpace::PhysicalStorageBuffer` in `prism`) eliminates per-op `BindGroup`s and `param_arena` uniform buffers entirely. Every kernel in the transformer layer receives its `GpuAddress` pointers and dimensions directly in a 64-byte immediate push-constant struct (`pass.set_immediates(0, bytes)`), collapsing `resident_decode.rs`, `prefill_arena.rs`, and `verify_arena.rs` into **one unified, zero-allocation ~250-line forward pass**.
 
 ### 6.2 Reusable Multi-Submit Command Graphs (`ReusableComputeBundle`) on Vulkan, DX12, and Metal
 
@@ -631,7 +631,7 @@ When `QualiaDB` was a downstream consumer of crates.io `wgpu`, it was trapped be
 ### 6.7 In-Process Shader Compilation & Register-Only Subgroup Kernels (Retiring `dxc.rs` Subprocesses)
 
 - **The Previously Unsolvable Problem:** To access wave intrinsics (`WaveActiveSum`, `WaveGetLaneCount`), `wgsl_forge/emit/dxc.rs:34-78` had to write temporary `.hlsl` files to disk and spawn `dxc.exe` as an external OS process. Meanwhile, `prefill_arena.rs:21` had to use sequential/shared-memory reductions for `RMSNorm`.
-- **The `etalon` Unlock:** By exposing full subgroup arithmetic/shuffle (`subgroupAdd`, `subgroupShuffleXor`, `subgroupBallot`), `dot4I8Packed`, and `16x16x32` INT8 `CooperativeMatrix` directly in `naga`'s WGSL front-end and SPIR-V/MSL/HLSL backends, `etalon-wgsl-forge` compiles all wave and tensor-core kernels **100% in-process in $< 1\text{ ms}$ with zero temporary files** (`Rule 0-B` compliant).
+- **The `etalon` Unlock:** By exposing full subgroup arithmetic/shuffle (`subgroupAdd`, `subgroupShuffleXor`, `subgroupBallot`), `dot4I8Packed`, and `16x16x32` INT8 `CooperativeMatrix` directly in `prism`'s WGSL front-end and SPIR-V/MSL/HLSL backends, `etalon-wgsl-forge` compiles all wave and tensor-core kernels **100% in-process in $< 1\text{ ms}$ with zero temporary files** (`Rule 0-B` compliant).
 
 ### 6.8 Hardware Ray-Tracing Acceleration (`EXPERIMENTAL_RAY_QUERY`) for 10D Manifold kNN & `did:q42` Spatial Sieves
 

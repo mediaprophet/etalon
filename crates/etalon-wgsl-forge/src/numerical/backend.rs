@@ -23,7 +23,7 @@ use super::emit::TargetBackend;
 ///   the CUDA driver path (PTX is consumed by `cudarc`, not by a wgpu/SPIR-V
 ///   pipeline), so a failed CUDA init drops straight to the wgpu/WGSL path.
 /// - GPU-shading-language native (`Msl` / `Hlsl`) → SPIR-V → WGSL. These compile
-///   into a wgpu pipeline, so binary SPIR-V (emitted from the same WGSL via naga's
+///   into a wgpu pipeline, so binary SPIR-V (emitted from the same WGSL via prism's
 ///   `spv-out`) is a meaningful intermediate tier before the WGSL source fallback.
 /// - `Spirv` → WGSL.
 /// - `Wgsl` is already the universal fallback; its chain is just `[Wgsl]`.
@@ -55,7 +55,7 @@ fn fallback_chain(preferred: TargetBackend) -> &'static [TargetBackend] {
 /// - Otherwise walk `fallback_chain` to the first available tier and return
 ///   `(chosen, Some(note))`, where `note` explains the downgrade.
 /// - `Wgsl` is **always** considered available — it is the universal fallback and
-///   needs no native toolchain (naga compiles it in-process), so this function
+///   needs no native toolchain (prism compiles it in-process), so this function
 ///   never fails to resolve a backend. The predicate is therefore not consulted
 ///   for `Wgsl`; whatever it returns for `Wgsl` is ignored.
 ///

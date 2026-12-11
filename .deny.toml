@@ -8,7 +8,7 @@ exclude-dev = true
 multiple-versions = "deny"
 skip-tree = [{ name = "rustc-hash", version = "1.1.0" }]
 skip = [
-    # naga depends on hashbrown 0.16 directly, while naga -> indexmap pulls hashbrown 0.17
+    # prism depends on hashbrown 0.16 directly, while prism -> indexmap pulls hashbrown 0.17
     { name = "hashbrown", version = "0.16.1" },
     { name = "cpufeatures", version = "=0.2.17" },
     { name = "libloading", version = "=0.8.9" },

@@ -17,7 +17,7 @@ pub use admission::{
     SubgroupAdmission, CLUSTER_NODE_STRIDE_SCALARS, DF64_PAIR_STRIDE, GEOMETRY_PACKED_QUERY_STRIDE,
     MAX_FALLBACKS, OCCUPANCY_NOTE, PORTABLE_MAX_SHARED_BYTES,
 };
-pub use wgsl::{lower_contract, BindingDecl, EmitterKind, LoweredWgsl, NagaStep, MAX_BINDINGS};
+pub use wgsl::{lower_contract, BindingDecl, EmitterKind, LoweredWgsl, PrismStep, MAX_BINDINGS};
 
 use crate::ir::ForgeError;
 use crate::production_ir::ProductionContract;

@@ -842,25 +842,25 @@ impl super::Device {
     fn compile_stage(
         &self,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
-        naga_stage: naga::ShaderStage,
-        binding_map: &naga::back::spv::BindingMap,
+        prism_stage: prism::ShaderStage,
+        binding_map: &prism::back::spv::BindingMap,
     ) -> Result<CompiledStage, crate::PipelineError> {
-        let stage_flags = crate::auxil::map_naga_stage(naga_stage);
+        let stage_flags = crate::auxil::map_prism_stage(prism_stage);
         let vk_module = match *stage.module {
             super::ShaderModule::Raw(raw) => raw,
             super::ShaderModule::Intermediate {
-                ref naga_shader,
+                ref prism_shader,
                 runtime_checks,
             } => {
-                let pipeline_options = naga::back::spv::PipelineOptions {
+                let pipeline_options = prism::back::spv::PipelineOptions {
                     entry_point: stage.entry_point.to_owned(),
-                    shader_stage: naga_stage,
+                    shader_stage: prism_stage,
                 };
                 let needs_temp_options = !runtime_checks.bounds_checks
                     || !runtime_checks.force_loop_bounding
                     || !runtime_checks.ray_query_initialization_tracking
                     || !binding_map.is_empty()
-                    || naga_shader.debug_source.is_some()
+                    || prism_shader.debug_source.is_some()
                     || !stage.zero_initialize_workgroup_memory
                     || !runtime_checks.task_shader_dispatch_tracking
                     || !runtime_checks.mesh_shader_primitive_indices_clamp
@@ -869,13 +869,13 @@ impl super::Device {
 
                 let mut temp_options;
                 let options = if needs_temp_options {
-                    temp_options = self.naga_options.clone();
+                    temp_options = self.prism_options.clone();
                     if !runtime_checks.bounds_checks {
-                        temp_options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
-                            index: naga::proc::BoundsCheckPolicy::Unchecked,
-                            buffer: naga::proc::BoundsCheckPolicy::Unchecked,
-                            image_load: naga::proc::BoundsCheckPolicy::Unchecked,
-                            binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+                        temp_options.bounds_check_policies = prism::proc::BoundsCheckPolicies {
+                            index: prism::proc::BoundsCheckPolicy::Unchecked,
+                            buffer: prism::proc::BoundsCheckPolicy::Unchecked,
+                            image_load: prism::proc::BoundsCheckPolicy::Unchecked,
+                            binding_array: prism::proc::BoundsCheckPolicy::Unchecked,
                         };
                     }
                     if !runtime_checks.force_loop_bounding {
@@ -888,16 +888,16 @@ impl super::Device {
                         temp_options.binding_map = binding_map.clone();
                     }
 
-                    if let Some(ref debug) = naga_shader.debug_source {
-                        temp_options.debug_info = Some(naga::back::spv::DebugInfo {
+                    if let Some(ref debug) = prism_shader.debug_source {
+                        temp_options.debug_info = Some(prism::back::spv::DebugInfo {
                             source_code: &debug.source_code,
                             file_name: debug.file_name.as_ref(),
-                            language: naga::back::spv::SourceLanguage::WGSL,
+                            language: prism::back::spv::SourceLanguage::WGSL,
                         })
                     }
                     if !stage.zero_initialize_workgroup_memory {
                         temp_options.zero_initialize_workgroup_memory =
-                            naga::back::spv::ZeroInitializeWorkgroupMemoryMode::None;
+                            prism::back::spv::ZeroInitializeWorkgroupMemoryMode::None;
                     }
                     if !runtime_checks.task_shader_dispatch_tracking {
                         temp_options.task_dispatch_limits = None;
@@ -906,19 +906,19 @@ impl super::Device {
                         runtime_checks.mesh_shader_primitive_indices_clamp;
                     temp_options.emit_int_div_checks = runtime_checks.int_div_checks;
                     temp_options.flags.set(
-                        naga::back::spv::WriterFlags::IEEE_STRICT_MATH,
+                        prism::back::spv::WriterFlags::IEEE_STRICT_MATH,
                         runtime_checks.ieee_strict_math,
                     );
 
                     &temp_options
                 } else {
-                    &self.naga_options
+                    &self.prism_options
                 };
 
-                let (module, info) = naga::back::pipeline_constants::process_overrides(
-                    &naga_shader.module,
-                    &naga_shader.info,
-                    Some((naga_stage, stage.entry_point)),
+                let (module, info) = prism::back::pipeline_constants::process_overrides(
+                    &prism_shader.module,
+                    &prism_shader.info,
+                    Some((prism_stage, stage.entry_point)),
                     stage.constants,
                 )
                 .map_err(|e| {
@@ -926,8 +926,8 @@ impl super::Device {
                 })?;
 
                 let spv = {
-                    profiling::scope!("naga::spv::write_vec");
-                    naga::back::spv::write_vec(&module, &info, options, Some(&pipeline_options))
+                    profiling::scope!("prism::spv::write_vec");
+                    prism::back::spv::write_vec(&module, &info, options, Some(&pipeline_options))
                 }
                 .map_err(|e| crate::PipelineError::Linkage(stage_flags, format!("{e}")))?;
                 self.create_shader_module_impl(&spv, &None)?
@@ -1889,11 +1889,11 @@ impl crate::Device for super::Device {
 
             for &(binding, binding_info) in &layout.binding_map {
                 binding_map.insert(
-                    naga::ResourceBinding {
+                    prism::ResourceBinding {
                         group: group as u32,
                         binding,
                     },
-                    naga::back::spv::BindingInfo {
+                    prism::back::spv::BindingInfo {
                         descriptor_set: group as u32,
                         binding: binding_info.binding,
                         binding_array_size: binding_info.binding_array_size.map(NonZeroU32::get),
@@ -2189,45 +2189,45 @@ impl crate::Device for super::Device {
         shader: crate::ShaderInput,
     ) -> Result<super::ShaderModule, crate::ShaderError> {
         let shader_module = match shader {
-            crate::ShaderInput::Naga(naga_shader)
+            crate::ShaderInput::Prism(prism_shader)
                 if self
                     .shared
                     .workarounds
                     .contains(super::Workarounds::SEPARATE_ENTRY_POINTS)
-                    || !naga_shader.module.overrides.is_empty() =>
+                    || !prism_shader.module.overrides.is_empty() =>
             {
                 super::ShaderModule::Intermediate {
-                    naga_shader,
+                    prism_shader,
                     runtime_checks: desc.runtime_checks,
                 }
             }
-            crate::ShaderInput::Naga(naga_shader) => {
-                let mut naga_options = self.naga_options.clone();
-                naga_options.debug_info =
-                    naga_shader
+            crate::ShaderInput::Prism(prism_shader) => {
+                let mut prism_options = self.prism_options.clone();
+                prism_options.debug_info =
+                    prism_shader
                         .debug_source
                         .as_ref()
-                        .map(|d| naga::back::spv::DebugInfo {
+                        .map(|d| prism::back::spv::DebugInfo {
                             source_code: d.source_code.as_ref(),
                             file_name: d.file_name.as_ref(),
-                            language: naga::back::spv::SourceLanguage::WGSL,
+                            language: prism::back::spv::SourceLanguage::WGSL,
                         });
                 if !desc.runtime_checks.bounds_checks {
-                    naga_options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
-                        index: naga::proc::BoundsCheckPolicy::Unchecked,
-                        buffer: naga::proc::BoundsCheckPolicy::Unchecked,
-                        image_load: naga::proc::BoundsCheckPolicy::Unchecked,
-                        binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+                    prism_options.bounds_check_policies = prism::proc::BoundsCheckPolicies {
+                        index: prism::proc::BoundsCheckPolicy::Unchecked,
+                        buffer: prism::proc::BoundsCheckPolicy::Unchecked,
+                        image_load: prism::proc::BoundsCheckPolicy::Unchecked,
+                        binding_array: prism::proc::BoundsCheckPolicy::Unchecked,
                     };
                 }
-                naga_options.flags.set(
-                    naga::back::spv::WriterFlags::IEEE_STRICT_MATH,
+                prism_options.flags.set(
+                    prism::back::spv::WriterFlags::IEEE_STRICT_MATH,
                     desc.runtime_checks.ieee_strict_math,
                 );
-                let spv = naga::back::spv::write_vec(
-                    &naga_shader.module,
-                    &naga_shader.info,
-                    &naga_options,
+                let spv = prism::back::spv::write_vec(
+                    &prism_shader.module,
+                    &prism_shader.info,
+                    &prism_options,
                     None,
                 )
                 .map_err(|e| crate::ShaderError::Compilation(format!("{e}")))?;
@@ -2329,7 +2329,7 @@ impl crate::Device for super::Device {
             } => {
                 compiled_vs = Some(self.compile_stage(
                     vertex_stage,
-                    naga::ShaderStage::Vertex,
+                    prism::ShaderStage::Vertex,
                     &desc.layout.binding_map,
                 )?);
                 stages.push(compiled_vs.as_ref().unwrap().create_info);
@@ -2341,14 +2341,14 @@ impl crate::Device for super::Device {
                 if let Some(t) = task_stage.as_ref() {
                     compiled_ts = Some(self.compile_stage(
                         t,
-                        naga::ShaderStage::Task,
+                        prism::ShaderStage::Task,
                         &desc.layout.binding_map,
                     )?);
                     stages.push(compiled_ts.as_ref().unwrap().create_info);
                 }
                 compiled_ms = Some(self.compile_stage(
                     mesh_stage,
-                    naga::ShaderStage::Mesh,
+                    prism::ShaderStage::Mesh,
                     &desc.layout.binding_map,
                 )?);
                 stages.push(compiled_ms.as_ref().unwrap().create_info);
@@ -2358,7 +2358,7 @@ impl crate::Device for super::Device {
             Some(ref stage) => {
                 let compiled = self.compile_stage(
                     stage,
-                    naga::ShaderStage::Fragment,
+                    prism::ShaderStage::Fragment,
                     &desc.layout.binding_map,
                 )?;
                 stages.push(compiled.create_info);
@@ -2580,7 +2580,7 @@ impl crate::Device for super::Device {
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
         let compiled = self.compile_stage(
             &desc.stage,
-            naga::ShaderStage::Compute,
+            prism::ShaderStage::Compute,
             &desc.layout.binding_map,
         )?;
 
@@ -2638,7 +2638,7 @@ impl crate::Device for super::Device {
 
         let compiled_ray_gen = self.compile_stage(
             &desc.ray_generation,
-            naga::ShaderStage::RayGeneration,
+            prism::ShaderStage::RayGeneration,
             &desc.layout.binding_map,
         )?;
 
@@ -2655,7 +2655,7 @@ impl crate::Device for super::Device {
 
         let compiled_miss = self.compile_stage(
             &desc.miss,
-            naga::ShaderStage::Miss,
+            prism::ShaderStage::Miss,
             &desc.layout.binding_map,
         )?;
 
@@ -2677,7 +2677,7 @@ impl crate::Device for super::Device {
         for group in desc.intersection {
             let compiled_closest_hits = self.compile_stage(
                 &group.closest_hit,
-                naga::ShaderStage::ClosestHit,
+                prism::ShaderStage::ClosestHit,
                 &desc.layout.binding_map,
             )?;
 
@@ -2698,7 +2698,7 @@ impl crate::Device for super::Device {
             if let Some(any_hit) = &group.any_hit {
                 let compiled_any_hit = self.compile_stage(
                     any_hit,
-                    naga::ShaderStage::AnyHit,
+                    prism::ShaderStage::AnyHit,
                     &desc.layout.binding_map,
                 )?;
 

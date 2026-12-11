@@ -191,7 +191,7 @@ pub fn evaluate_affine<C: OracleContext>(
 
 /// Differential-oracle evaluation of the cooperative-matrix (tensor-core) 8x8
 /// GEMM tile `C = A * B` against [`matmul_cpu`]. All-f32 — the only coopmat
-/// configuration wgpu/naga 29 implements (see [`crate::numerical::emit::coopmat`]).
+/// configuration wgpu/prism 29 implements (see [`crate::numerical::emit::coopmat`]).
 /// One subgroup (32-lane NVIDIA warp) cooperatively computes the tile; the
 /// row-major loads/store reproduce the row-major CPU reference, so agreement is
 /// to f32 precision (a tiny tolerance covers tensor-core accumulation order).
@@ -349,7 +349,7 @@ pub fn evaluate_topk_cuda(length: usize, k: usize) -> Result<ComparisonReport, F
 /// 16x16x16) on the CUDA backend via the `nvcuda::wmma` fragment API, compiled by
 /// NVRTC for the device's compute capability, and checks it against the row-major
 /// CPU reference. This is the *reduced-precision* tensor-core path (f16 A/B inputs,
-/// f32 accumulator) that wgpu/naga 29's cooperative-matrix backend cannot express
+/// f32 accumulator) that wgpu/prism 29's cooperative-matrix backend cannot express
 /// — 29 implements only all-f32 8x8x8, and even that multiply is non-functional on
 /// the 29.0.3 execution path (no published fix; see [`crate::numerical::emit::coopmat`]).
 /// Requires a CUDA device with compute capability >= 7.0 (Volta+).
@@ -443,7 +443,7 @@ pub fn certify_builtin(
         forge_schema_version: crate::numerical::FORGE_SCHEMA_VERSION,
         crate_version: env!("CARGO_PKG_VERSION").to_string(),
         wgpu_api_version: crate::numerical::WGPU_API_VERSION.to_string(),
-        naga_api_version: crate::numerical::NAGA_API_VERSION.to_string(),
+        prism_api_version: crate::numerical::PRISM_API_VERSION.to_string(),
         kernel_id: generated.kernel_id,
         semantic_hash: generated.semantic_hash,
         source_hash: generated.source_hash,

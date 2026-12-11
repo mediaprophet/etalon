@@ -2,10 +2,10 @@
 
 etalon is a GPU API written in pure rust. Changes of any significance need to apply across the stack.
 
-- `naga` is our shader translator. It is responsible for consuming and translating untrusted shaders to trusted shader code.
+- `prism` is our shader translator. It is responsible for consuming and translating untrusted shaders to trusted shader code.
 - `etalon-types` are the common types used on both Native and WASM.
-- `naga-types` holds the shader-language types, such as target versions and binding maps, that `naga` and `etalon-core` both use.
-- `etalon-naga-bridge` converts between `naga` and `etalon-types`. It maps etalon features and downlevel flags to naga validation capabilities.
+- `prism-types` holds the shader-language types, such as target versions and binding maps, that `prism` and `etalon-core` both use.
+- `etalon-prism-bridge` converts between `prism` and `etalon-types`. It maps etalon features and downlevel flags to prism validation capabilities.
 - `etalon-sync` are the common synchronization primitives that abstract over platform differences.
 - `etalon-hal` does not provide the validation required for safety. Its callers must satisfy its safety contracts.
 - `etalon-core` does all the validation and provides a coherent interface.
@@ -13,7 +13,7 @@ etalon is a GPU API written in pure rust. Changes of any significance need to ap
 - `etalon-core-remote-types` holds the IPC types that `etalon-core-remote` sends between the untrusted content process and the trusted GPU process. They are defined separately from the `etalon-core` types, so untrusted content cannot express non-standard features.
 - `etalon` is an ergonomic Rust interface to `etalon-core`
 
-`etalon-core-remote`, `etalon-core`, `etalon-hal`, `etalon-types` and `naga` are used by Firefox and Servo to implement WebGPU. These crates process untrusted API and shader input. Preserve validation at the safe boundary, and do not rely on `etalon-hal` to reject invalid input. Touching these crates requires the most consideration of potential side effects.
+`etalon-core-remote`, `etalon-core`, `etalon-hal`, `etalon-types` and `prism` are used by Firefox and Servo to implement WebGPU. These crates process untrusted API and shader input. Preserve validation at the safe boundary, and do not rely on `etalon-hal` to reject invalid input. Touching these crates requires the most consideration of potential side effects.
 
 Safe `etalon` APIs must not cause undefined behavior unless the user first accepted that risk through an unsafe API, such as enabling experimental features.
 

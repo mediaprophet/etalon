@@ -7,7 +7,7 @@
 //! memory, and thread 0 writes the scalar result to `output[0]`. This is the RMSNorm
 //! variance (`Sum` of squares → `L2`/`Mean`) and softmax (`Max`, `Sum`) primitive.
 //!
-//! Certified the forge way: an exact CPU oracle ([`reduce_cpu`]), naga validation, and a
+//! Certified the forge way: an exact CPU oracle ([`reduce_cpu`]), prism validation, and a
 //! GPU differential test on the A2000 ([`reduce_gpu`] vs the oracle within f32 tolerance).
 
 use crate::numerical::ir::graph::RedKind;
@@ -183,7 +183,7 @@ mod tests {
     fn reduce_wgsl_validates_each_kind() {
         for op in [RedKind::Sum, RedKind::Mean, RedKind::Max, RedKind::L2] {
             let src = reduce_wgsl(op, 256);
-            let report = validate_wgsl(&src).expect("reduce WGSL must naga-validate");
+            let report = validate_wgsl(&src).expect("reduce WGSL must prism-validate");
             assert!(report.entry_points.iter().any(|e| e == REDUCE_ENTRY));
         }
     }

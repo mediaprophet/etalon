@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: ${{github.event_name == 'pull_request'}}
 
 jobs:
-  naga-validate-windows:
+  prism-validate-windows:
     name: "Validate: HLSL"
     runs-on: windows-latest
     permissions: {}
@@ -58,11 +58,11 @@ jobs:
 
           dxc --version
 
-          cd naga
+          cd prism
           cargo xtask validate hlsl dxc
           cargo xtask validate hlsl fxc
 
-  naga-validate-macos:
+  prism-validate-macos:
     name: "Validate: MSL"
     runs-on: macos-26
     permissions: {}
@@ -92,10 +92,10 @@ jobs:
         run: sudo xcodebuild -downloadComponent MetalToolchain
 
       - run: |
-          cd naga
+          cd prism
           cargo xtask validate msl
 
-  naga-validate-linux:
+  prism-validate-linux:
     name: "Validate: SPIR-V/GLSL/DOT/WGSL"
     runs-on: ubuntu-24.04
     permissions: {}
@@ -125,10 +125,10 @@ jobs:
           env-vars: ImageVersion
           save-if: ${{ github.ref == 'refs/heads/trunk' }}
 
-      - run: cd naga; cargo xtask validate spv
+      - run: cd prism; cargo xtask validate spv
 
-      - run: cd naga; cargo xtask validate glsl
+      - run: cd prism; cargo xtask validate glsl
 
-      - run: cd naga; cargo xtask validate dot
+      - run: cd prism; cargo xtask validate dot
 
-      - run: cd naga; cargo xtask validate wgsl
+      - run: cd prism; cargo xtask validate wgsl

@@ -193,9 +193,11 @@ impl ModelHyperparams {
         // ARCH_GRANITE_HYBRID: SSM causal-conv + GatedDeltaNet path implemented in
         // `gguf_bridge::ssm_forward`.  Full attention layers in the hybrid model still
         // use the standard attention path.  No longer hard-rejected.
-        if self.architecture != ARCH_GEMMA4
-            && ((self.arch_flags & ARCH_FLAG_HAS_PLE) != 0
-                || (self.arch_flags & ARCH_FLAG_HAS_SHARED_KV) != 0)
+        // Note: ARCH_GEMMA4 MUST be refused by the generic Llama-shaped decode path;
+        // dedicated Gemma 4 execution is admitted explicitly through `P64ModelRegistry` (`Gemma4Family`).
+        if self.architecture == ARCH_GEMMA4
+            || (self.arch_flags & ARCH_FLAG_HAS_PLE) != 0
+            || (self.arch_flags & ARCH_FLAG_HAS_SHARED_KV) != 0
         {
             let mut missing = Vec::new();
             if (self.arch_flags & ARCH_FLAG_HAS_PLE) != 0 {

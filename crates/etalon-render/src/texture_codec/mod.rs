@@ -1,5 +1,5 @@
 //! Zero-heap texture codec, KTX2 container inspection, CPU mip reduction, streaming planners,
-//! cross-ISA SIMD block encoders, Naga compute shaders, and `EmfObserverStandpoint` projection.
+//! cross-ISA SIMD block encoders, Prism compute shaders, and `EmfObserverStandpoint` projection.
 //!
 //! Copyright (c) 2026 Timothy Charles Holborn — CC BY-NC-ND 4.0.
 

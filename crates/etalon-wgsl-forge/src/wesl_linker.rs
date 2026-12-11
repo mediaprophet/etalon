@@ -1,4 +1,4 @@
-//! Deterministic WESL-compatible modular shader linker and multi-backend Naga validator.
+//! Deterministic WESL-compatible modular shader linker and multi-backend Prism validator.
 //!
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
 //!
@@ -1461,7 +1461,7 @@ fn rewrite_qualified_paths_and_aliases(
 }
 
 /// Configuration for [`validate_linked_multi_backend`].
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiBackendValidationConfig {
     pub validate_spirv: bool,
@@ -1469,11 +1469,11 @@ pub struct MultiBackendValidationConfig {
     pub emulate_readonly_storage_with_textures: bool,
     pub adjust_coordinate_space: bool,
     pub spirv_version: (u8, u8),
-    pub validation_flags: naga::valid::ValidationFlags,
-    pub capabilities: naga::valid::Capabilities,
+    pub validation_flags: prism::valid::ValidationFlags,
+    pub capabilities: prism::valid::Capabilities,
 }
 
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 impl Default for MultiBackendValidationConfig {
     fn default() -> Self {
         Self {
@@ -1482,23 +1482,23 @@ impl Default for MultiBackendValidationConfig {
             emulate_readonly_storage_with_textures: true,
             adjust_coordinate_space: true,
             spirv_version: (1, 0),
-            validation_flags: naga::valid::ValidationFlags::all(),
-            capabilities: naga::valid::Capabilities::all(),
+            validation_flags: prism::valid::ValidationFlags::all(),
+            capabilities: prism::valid::Capabilities::all(),
         }
     }
 }
 
 /// Generated GLSL ES 300 output for a single non-compute entry point.
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlslEntryPointOutput {
     pub entry_point: String,
-    pub stage: naga::ShaderStage,
+    pub stage: prism::ShaderStage,
     pub source: String,
 }
 
-/// Multi-backend validation results across WGSL, Naga IR, SPIR-V, and GLSL ES 300.
-#[cfg(feature = "naga-validate")]
+/// Multi-backend validation results across WGSL, Prism IR, SPIR-V, and GLSL ES 300.
+#[cfg(feature = "prism-validate")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiBackendValidationReport {
     pub source_hash: String,
@@ -1508,27 +1508,27 @@ pub struct MultiBackendValidationReport {
     pub glsl_es300_sources: Vec<GlslEntryPointOutput>,
 }
 
-/// Validates a linked WGSL shader across Naga's WGSL parser, IR validator, SPIR-V backend,
+/// Validates a linked WGSL shader across Prism's WGSL parser, IR validator, SPIR-V backend,
 /// and WebGL2 GLSL ES 300 backend (for non-compute entry points).
-#[cfg(feature = "naga-validate")]
+#[cfg(feature = "prism-validate")]
 pub fn validate_linked_multi_backend(
     linked_wgsl: &str,
     config: &MultiBackendValidationConfig,
 ) -> Result<MultiBackendValidationReport, WeslError> {
-    let module = naga::front::wgsl::parse_str(linked_wgsl)
+    let module = prism::front::wgsl::parse_str(linked_wgsl)
         .map_err(|err| WeslError::WgslParse(err.emit_to_string(linked_wgsl)))?;
 
-    let mut validator = naga::valid::Validator::new(config.validation_flags, config.capabilities);
+    let mut validator = prism::valid::Validator::new(config.validation_flags, config.capabilities);
     let module_info = validator
         .validate(&module)
         .map_err(|err| WeslError::WgslValidation(format!("{err:?}")))?;
 
     let spirv_words = if config.validate_spirv {
-        let spv_options = naga::back::spv::Options {
+        let spv_options = prism::back::spv::Options {
             lang_version: config.spirv_version,
-            ..naga::back::spv::Options::default()
+            ..prism::back::spv::Options::default()
         };
-        let words = naga::back::spv::write_vec(&module, &module_info, &spv_options, None)
+        let words = prism::back::spv::write_vec(&module, &module_info, &spv_options, None)
             .map_err(|err| WeslError::SpirvEmit(err.to_string()))?;
         Some(words)
     } else {
@@ -1537,17 +1537,17 @@ pub fn validate_linked_multi_backend(
 
     let mut glsl_es300_sources = Vec::new();
     if config.validate_glsl_es300 {
-        let mut writer_flags = naga::back::glsl::WriterFlags::empty();
+        let mut writer_flags = prism::back::glsl::WriterFlags::empty();
         if config.adjust_coordinate_space {
-            writer_flags |= naga::back::glsl::WriterFlags::ADJUST_COORDINATE_SPACE;
+            writer_flags |= prism::back::glsl::WriterFlags::ADJUST_COORDINATE_SPACE;
         }
-        let glsl_options = naga::back::glsl::Options {
-            version: naga::back::glsl::Version::Embedded {
+        let glsl_options = prism::back::glsl::Options {
+            version: prism::back::glsl::Version::Embedded {
                 version: 300,
                 is_webgl: true,
             },
             writer_flags,
-            binding_map: naga::back::glsl::BindingMap::default(),
+            binding_map: prism::back::glsl::BindingMap::default(),
             zero_initialize_workgroup_memory: false,
             emulate_readonly_storage_with_textures: config.emulate_readonly_storage_with_textures,
         };
@@ -1556,19 +1556,19 @@ pub fn validate_linked_multi_backend(
             if ep.stage.compute_like() {
                 continue;
             }
-            let pipeline_options = naga::back::glsl::PipelineOptions {
+            let pipeline_options = prism::back::glsl::PipelineOptions {
                 shader_stage: ep.stage,
                 entry_point: ep.name.clone(),
                 multiview: None,
             };
             let mut glsl_source = String::new();
-            let mut writer = naga::back::glsl::Writer::new(
+            let mut writer = prism::back::glsl::Writer::new(
                 &mut glsl_source,
                 &module,
                 &module_info,
                 &glsl_options,
                 &pipeline_options,
-                naga::proc::BoundsCheckPolicies::default(),
+                prism::proc::BoundsCheckPolicies::default(),
             )
             .map_err(|err| WeslError::GlslEmit {
                 entry_point: ep.name.clone(),
@@ -1808,9 +1808,9 @@ fn main() {
         assert!(matches!(err, WeslError::InvalidDirective { .. }));
     }
 
-    #[cfg(feature = "naga-validate")]
+    #[cfg(feature = "prism-validate")]
     #[test]
-    fn multi_backend_naga_validation_passes_wgsl_spirv_and_webgl2_glsl_es300() {
+    fn multi_backend_prism_validation_passes_wgsl_spirv_and_webgl2_glsl_es300() {
         let mut pkg = WeslPackage::new("qualia");
         pkg.register(
             "qualia::spectral::cmf",
@@ -1881,7 +1881,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         );
     }
 
-    #[cfg(feature = "naga-validate")]
+    #[cfg(feature = "prism-validate")]
     #[test]
     fn multi_backend_validation_rejects_writable_storage_in_webgl2_fragment() {
         let wgsl = r#"
@@ -1909,7 +1909,7 @@ fn fs_main() -> @location(0) vec4<f32> {
         assert!(report.glsl_es300_sources.is_empty());
     }
 
-    #[cfg(feature = "naga-validate")]
+    #[cfg(feature = "prism-validate")]
     #[test]
     fn multi_backend_validation_handles_compute_shaders_without_failing_glsl_es300() {
         let mut reg = WeslModuleRegistry::new();

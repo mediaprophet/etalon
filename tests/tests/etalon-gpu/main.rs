@@ -46,7 +46,7 @@ mod instance;
 mod life_cycle;
 mod mesh_shader;
 mod multiview;
-mod naga_capabilities;
+mod prism_capabilities;
 mod occlusion_query;
 mod oob_indexing;
 mod oom;
@@ -183,7 +183,7 @@ fn all_tests() -> Vec<etalon_test::GpuTestInitializer> {
     vertex_state::all_tests(&mut tests);
     write_texture::all_tests(&mut tests);
     zero_init::all_tests(&mut tests);
-    naga_capabilities::all_tests(&mut tests);
+    prism_capabilities::all_tests(&mut tests);
 
     tests
 }

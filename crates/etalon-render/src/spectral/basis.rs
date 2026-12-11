@@ -563,8 +563,8 @@ pub fn evaluate_volumetric_cross_sections_simd4(lambdas_nm: [f32; 4]) -> Atmosph
 }
 
 #[cfg(test)]
-pub(crate) mod test_naga_eval {
-    use naga::{
+pub(crate) mod test_prism_eval {
+    use prism::{
         Arena, BinaryOperator, Block, Expression, Handle, Literal, MathFunction, Module,
         ScalarKind, Statement, TypeInner, UnaryOperator,
     };
@@ -743,7 +743,7 @@ pub(crate) mod test_naga_eval {
 
     fn eval_fn_expr(
         module: &Module,
-        func: &naga::Function,
+        func: &prism::Function,
         handle: Handle<Expression>,
         args: &[Val],
         locals: &[Val],
@@ -851,7 +851,7 @@ pub(crate) mod test_naga_eval {
 
     fn exec_block(
         module: &Module,
-        func: &naga::Function,
+        func: &prism::Function,
         block: &Block,
         args: &[Val],
         locals: &mut [Val],
@@ -917,7 +917,7 @@ pub(crate) mod test_naga_eval {
 
     pub(crate) fn eval_function_handle(
         module: &Module,
-        handle: Handle<naga::Function>,
+        handle: Handle<prism::Function>,
         args: &[Val],
     ) -> Option<Val> {
         let func = &module.functions[handle];
@@ -935,11 +935,11 @@ pub(crate) mod test_naga_eval {
     }
 
     pub(crate) fn parse_validate_and_eval(wgsl_src: &str, fn_name: &str, args: &[Val]) -> Val {
-        let module = naga::front::wgsl::parse_str(wgsl_src)
+        let module = prism::front::wgsl::parse_str(wgsl_src)
             .unwrap_or_else(|e| panic!("WGSL parse failed:\n{}", e.emit_to_string(wgsl_src)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::default(),
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::default(),
         )
         .validate(&module)
         .unwrap_or_else(|e| panic!("WGSL validation failed: {e:?}"));
@@ -955,7 +955,7 @@ pub(crate) mod test_naga_eval {
 
 #[cfg(test)]
 mod tests {
-    use super::test_naga_eval::{parse_validate_and_eval, Val};
+    use super::test_prism_eval::{parse_validate_and_eval, Val};
     use super::*;
 
     #[test]

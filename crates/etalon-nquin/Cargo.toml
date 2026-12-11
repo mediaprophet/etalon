@@ -21,7 +21,7 @@ thiserror = "2.0.21"
 etalon = { workspace = true, optional = true }
 
 [dev-dependencies]
-naga = { workspace = true, features = ["wgsl-in"] }
+prism = { workspace = true, features = ["wgsl-in"] }
 
 [lints]
 workspace = true
