@@ -2,7 +2,9 @@
 
 pub mod aqua;
 pub mod buoyancy;
+pub mod emf_env;
 pub mod gerstner;
+pub mod obstacles;
 pub mod optics;
 pub mod ripple;
 pub mod shoreline;
@@ -10,7 +12,9 @@ pub mod spatial;
 
 pub use aqua::*;
 pub use buoyancy::*;
+pub use emf_env::*;
 pub use gerstner::*;
+pub use obstacles::*;
 pub use optics::*;
 pub use ripple::*;
 pub use shoreline::{

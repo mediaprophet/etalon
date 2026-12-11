@@ -514,4 +514,91 @@ mod tests {
         assert!(vert.source.contains("#version 300 es"));
         assert!(frag.source.contains("#version 300 es"));
     }
+
+    #[test]
+    fn emf_dispersion_fizeau_drag_and_brewster_stokes_obey_maxwell_optics() {
+        use crate::water_surface::{
+            fizeau_drag_coefficient, fizeau_shifted_wavelength_nm, maxwell_fresnel_stokes,
+            quan_fry_water_ior, AquaEnvironmentUniform, EmfSpectrumBand,
+        };
+
+        // Normal dispersion: blue IOR > green IOR > red IOR, and seawater IOR > freshwater IOR.
+        let n_red_fresh = quan_fry_water_ior(650.0, 20.0, 0.0);
+        let n_green_fresh = quan_fry_water_ior(532.0, 20.0, 0.0);
+        let n_blue_fresh = quan_fry_water_ior(425.0, 20.0, 0.0);
+        let n_green_sea = quan_fry_water_ior(532.0, 20.0, 35.0);
+        assert!(n_blue_fresh > n_green_fresh && n_green_fresh > n_red_fresh);
+        assert!(n_green_sea > n_green_fresh);
+
+        // Fizeau moving-fluid drag coefficient for water is ~0.44..0.46 (> 0) and shifts wavelength oppositely for +/- flow.
+        let alpha_f = fizeau_drag_coefficient(532.0, 18.0, 0.0);
+        assert!(alpha_f > 0.42 && alpha_f < 0.49, "alpha_f={alpha_f}");
+        let l_with = fizeau_shifted_wavelength_nm(532.0, 18.0, 0.0, 4.0, 1.0e6);
+        let l_against = fizeau_shifted_wavelength_nm(532.0, 18.0, 0.0, -4.0, 1.0e6);
+        assert!(l_with < 532.0 && l_against > 532.0);
+
+        // Brewster's angle theta_B = atan(n_water / n_env): TM reflectance R_p vanishes and Stokes polarization Q == I.
+        let n_env = 1.000_293;
+        let theta_b = (n_green_fresh / n_env).atan();
+        let (r_s, r_p, stokes) = maxwell_fresnel_stokes(theta_b.cos(), n_env, n_green_fresh);
+        assert!(r_p < 1.0e-5, "R_p at Brewster angle must vanish: {r_p}");
+        assert!(
+            r_s > 0.07,
+            "R_s at Brewster angle must remain positive: {r_s}"
+        );
+        assert!((stokes[0] - stokes[1]).abs() < 1.0e-5);
+
+        let env = AquaEnvironmentUniform::eucalyptus_blackwater()
+            .with_emf_band(EmfSpectrumBand::ThermalInfrared, 0.8, 0.5)
+            .unwrap()
+            .with_weather(0.7, 8.0, 0.5, 1.0)
+            .unwrap()
+            .with_cascade(1.2, -2.5, 4.0)
+            .unwrap();
+        assert_eq!(core::mem::size_of_val(&env), 256);
+    }
+
+    #[test]
+    fn rocks_bridge_piers_and_submerged_boulders_deflect_flow_and_shed_wakes() {
+        use crate::water_surface::{
+            evaluate_obstacle_hydrodynamics, AquaDynamicsUniform, AquaObstacle, AquaWake,
+        };
+
+        let mut dyn_u = AquaDynamicsUniform::default();
+        let pier = AquaObstacle::bridge_pier([0.0, 0.0], 2.0, 0.8, 2.4, [1.0, 0.0]).unwrap();
+        let submerged_rock = AquaObstacle::boulder([10.0, 0.0], -0.25, 1.0).unwrap();
+        dyn_u.set_obstacles(&[pier, submerged_rock]);
+        let wake = AquaWake::kelvin_wake([-4.0, 2.0], [2.5, 0.0], 0.6, 0.08, 1.0).unwrap();
+        dyn_u.set_wakes(&[wake]);
+        assert_eq!(core::mem::size_of_val(&dyn_u), 512);
+
+        // Upstream nose of bridge pier: positive Bernoulli bow-wave rise and reduced normal flow.
+        let upstream = evaluate_obstacle_hydrodynamics(&dyn_u, [-2.6, 0.0], 0.0, [3.0, 0.0], 1.0);
+        assert!(
+            upstream.surface_elevation_delta_m > 0.01,
+            "upstream bow wave must rise: {}",
+            upstream.surface_elevation_delta_m
+        );
+
+        // Lateral shoulder of bridge pier: Venturi tangential speedup > ambient 3.0 m/s.
+        let shoulder = evaluate_obstacle_hydrodynamics(&dyn_u, [0.0, 1.05], 0.0, [3.0, 0.0], 1.0);
+        assert!(
+            shoulder.deflected_velocity_xz[0] > 3.15,
+            "pier flank must accelerate via potential-flow Venturi effect: {:?}",
+            shoulder.deflected_velocity_xz
+        );
+
+        // Downstream wake behind bridge pier: aerated vortex wake foam generated.
+        let lee = evaluate_obstacle_hydrodynamics(&dyn_u, [3.2, 0.15], 0.0, [3.0, 0.0], 1.0);
+        assert!(
+            lee.foam_generation > 0.05,
+            "downstream wake foam={}",
+            lee.foam_generation
+        );
+
+        // Submerged boulder crown: water-pillow dome elevation > 0 while flow continues over top.
+        let crown = evaluate_obstacle_hydrodynamics(&dyn_u, [10.0, 0.0], 0.0, [3.0, 0.0], 1.0);
+        assert!(crown.surface_elevation_delta_m > 0.02);
+        assert!(crown.deflected_velocity_xz[0] > 1.0);
+    }
 }
