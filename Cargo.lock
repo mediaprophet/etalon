@@ -148,12 +148,12 @@ dependencies = [
 [[package]]
 name = "anvil-core"
 version = "0.1.0"
-source = "git+https://github.com/mediaprophet/anvil.git?rev=10a0d68b6da66c6caa2eb1c4bc107f11034bf67c#10a0d68b6da66c6caa2eb1c4bc107f11034bf67c"
+source = "git+https://github.com/mediaprophet/anvil.git?rev=1280ad7640b85444279f9ce16eb7c94c6635b820#1280ad7640b85444279f9ce16eb7c94c6635b820"
 
 [[package]]
 name = "anvil-gpu"
 version = "0.1.0"
-source = "git+https://github.com/mediaprophet/anvil.git?rev=10a0d68b6da66c6caa2eb1c4bc107f11034bf67c#10a0d68b6da66c6caa2eb1c4bc107f11034bf67c"
+source = "git+https://github.com/mediaprophet/anvil.git?rev=1280ad7640b85444279f9ce16eb7c94c6635b820#1280ad7640b85444279f9ce16eb7c94c6635b820"
 dependencies = [
  "anvil-core",
 ]

@@ -491,14 +491,26 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         / max(4.0 * ndotv * ndotl, 1e-4);
     let diffuse = (vec3<f32>(1.0) - fresnel) * base * ((1.0 - metallic) / 3.14159265);
     let ambient = base * (1.0 - metallic) * amb_int * ambient_visibility;
-    var foliage_scatter = vec3<f32>(0.0);
-    if ((material.flags.z & 1u) != 0u) {
-        let back_l = max(dot(view_dir, -key), 0.0);
-        let trans = pow(back_l, 3.0) * (0.35 + 0.65 * (1.0 - ndotl));
-        let velvet_rim = pow(1.0 - ndotv, 2.5) * (0.28 + 0.52 * ndotl);
-        let leaf_tint = base * vec3<f32>(1.08, 1.18, 0.82);
-        foliage_scatter = leaf_tint * ((trans * 0.42 + velvet_rim * 0.22) * sun_int * (0.35 + 0.65 * sun_visibility));
-    }
+    // Branchless 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
+    // ([0.445, 0.545, 0.610, 0.675] um) + SGGX cuticular wax microflake velvet sheen.
+    let foliage_mask = select(0.0, 1.0, (material.flags.z & 1u) != 0u);
+    let back_l = max(dot(view_dir, -key), 0.0);
+    let leaf_path = 0.38 / max(ndotv, 0.28);
+    let chl_sigma4 = vec4<f32>(3.15, 0.52, 1.60, 2.90);
+    let prospect_tau4 = exp(-chl_sigma4 * leaf_path);
+    let lambda_um4 = vec4<f32>(0.445, 0.545, 0.610, 0.675);
+    let wax_ior4 = vec4<f32>(1.44) + vec4<f32>(0.0048) / (lambda_um4 * lambda_um4);
+    let wax_f0_4 = ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)))
+        * ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)));
+    let sggx_velvet = (pow(1.0 - ndotv, 2.4) / max(ndotv + roughness, 0.22)) * (0.24 + 0.52 * ndotl);
+    let trans_phase = pow(back_l, 2.8) * (0.35 + 0.65 * (1.0 - ndotl));
+    let foliar_rad4 = prospect_tau4 * (trans_phase * 0.52) + (wax_f0_4 * 6.5 + prospect_tau4 * 0.35) * (sggx_velvet * 0.22);
+    let foliar_tristimulus = vec3<f32>(
+        dot(foliar_rad4, vec4<f32>(0.04, 0.18, 0.52, 0.26)),
+        dot(foliar_rad4, vec4<f32>(0.05, 0.72, 0.19, 0.04)),
+        dot(foliar_rad4, vec4<f32>(0.84, 0.14, 0.02, 0.00))
+    );
+    let foliage_scatter = base * foliar_tristimulus * (foliage_mask * 2.15 * sun_int * (0.35 + 0.65 * sun_visibility));
     let col = environment_radiance
         + ambient + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + foliage_scatter + emissive;
     return vec4<f32>(apply_atmosphere(col, input.world_position), alpha);
