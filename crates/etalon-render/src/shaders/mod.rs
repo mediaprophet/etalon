@@ -52,6 +52,26 @@ pub const FOLIAGE_LOD_WGSL: &str = include_str!("foliage_lod.wgsl");
 pub const TEMPORAL_WARP_WGSL: &str = include_str!("temporal_warp.wgsl");
 pub const TILE_COMPACTION_WGSL: &str = include_str!("tile_compaction.wgsl");
 pub const INSTANCE_CULL_INDIRECT_WGSL: &str = include_str!("instance_cull_indirect.wgsl");
+pub const MIP_GENERATE_WGSL: &str = include_str!("mip_generate.wgsl");
+pub const HOLOGRAPHIC_STANDALONE_WGSL: &str = include_str!("holographic_standalone.wgsl");
+pub const VBD_SPATIAL_FILTER_WGSL: &str = include_str!("vbd_spatial_filter.wgsl");
+pub const EMF_OPPONENT_DECODE_WGSL: &str = include_str!("emf_opponent_decode.wgsl");
+pub const SAUVOLA_RETINEX_WGSL: &str = include_str!("sauvola_retinex.wgsl");
+pub const FOURIER_MELLIN_SYNC_WGSL: &str = include_str!("fourier_mellin_sync.wgsl");
+pub const TPS_DEWARP_D4_WGSL: &str = include_str!("tps_dewarp_d4.wgsl");
+pub const HUBER_SCRATCH_ERASURE_WGSL: &str = include_str!("huber_scratch_erasure.wgsl");
+
+pub fn etalon_render_wesl_registry(
+) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
+    let mut reg = etalon_wgsl_forge::WeslModuleRegistry::new();
+    etalon_wgsl_forge::wesl_stdlib::showcase::register_showcase_modules(&mut reg)?;
+    reg.register_or_replace("etalon::render::spectral", SPECTRAL_WGSL)?;
+    reg.register_or_replace("etalon::render::output_transform", OUTPUT_TRANSFORM_WGSL)?;
+    reg.register_or_replace("etalon::render::sky", SKY_WGSL)?;
+    reg.register_or_replace("etalon::render::epistemic", EPISTEMIC_WGSL)?;
+    reg.register_or_replace("etalon::render::sggx_microflake", SGGX_MICROFLAKE_WGSL)?;
+    Ok(reg)
+}
 
 #[cfg(test)]
 mod emf_tests {
@@ -80,4 +100,241 @@ mod emf_tests {
             }
         }
     }
+
+    #[test]
+    fn all_render_and_wesl_shaders_validate_cleanly_via_prism() {
+        let catalog: &[(&str, &str)] = &[
+            ("spectral", super::SPECTRAL_WGSL),
+            ("ambient", super::AMBIENT_WGSL),
+            ("projector", super::PROJECTOR_WGSL),
+            ("shadow_receiver", super::SHADOW_RECEIVER_WGSL),
+            ("mesh", super::MESH_WGSL),
+            ("water", super::WATER_WGSL),
+            ("hydrologic_optics", super::HYDROLOGIC_OPTICS_WGSL),
+            ("sun_shadow", super::SUN_SHADOW_WGSL),
+            ("ao_prepass", super::AO_PREPASS_WGSL),
+            ("ao_generate", super::AO_GENERATE_WGSL),
+            ("sky", super::SKY_WGSL),
+            ("output_transform", super::OUTPUT_TRANSFORM_WGSL),
+            ("output_composite", super::OUTPUT_WGSL),
+            ("temporal_resolve", super::TEMPORAL_RESOLVE_WGSL),
+            ("temporal_depth", super::TEMPORAL_DEPTH_WGSL),
+            ("temporal_output", super::TEMPORAL_OUTPUT_WGSL),
+            ("temporal_motion", super::TEMPORAL_MOTION_WGSL),
+            ("temporal_reactive", super::TEMPORAL_REACTIVE_WGSL),
+            ("bloom", super::BLOOM_WGSL),
+            ("epistemic", super::EPISTEMIC_WGSL),
+            ("screen", super::SCREEN_WGSL),
+            ("emf_volumetric", super::EMF_VOLUMETRIC_WGSL),
+            ("surfel_instanced", super::SURFEL_INSTANCED_WGSL),
+            ("acoustic_voxel_cone", super::ACOUSTIC_VOXEL_CONE_WGSL),
+            ("deferred_resolve", super::DEFERRED_RESOLVE_WGSL),
+            ("holographic", super::HOLOGRAPHIC_WGSL),
+            ("holographic_standalone", super::HOLOGRAPHIC_STANDALONE_WGSL),
+            ("swe_solver", super::SWE_SOLVER_WGSL),
+            ("precipitation", super::PRECIPITATION_WGSL),
+            ("cluster_light", super::CLUSTER_LIGHT_WGSL),
+            ("sggx_microflake", super::SGGX_MICROFLAKE_WGSL),
+            ("foliage_lod", super::FOLIAGE_LOD_WGSL),
+            ("temporal_warp", super::TEMPORAL_WARP_WGSL),
+            ("tile_compaction", super::TILE_COMPACTION_WGSL),
+            ("instance_cull_indirect", super::INSTANCE_CULL_INDIRECT_WGSL),
+            ("mip_generate", super::MIP_GENERATE_WGSL),
+            ("vbd_spatial_filter", super::VBD_SPATIAL_FILTER_WGSL),
+            ("emf_opponent_decode", super::EMF_OPPONENT_DECODE_WGSL),
+            ("sauvola_retinex", super::SAUVOLA_RETINEX_WGSL),
+            ("fourier_mellin_sync", super::FOURIER_MELLIN_SYNC_WGSL),
+            ("tps_dewarp_d4", super::TPS_DEWARP_D4_WGSL),
+            ("huber_scratch_erasure", super::HUBER_SCRATCH_ERASURE_WGSL),
+        ];
+
+        for (name, src) in catalog {
+            let module = prism::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("WGSL parse failed for `{name}`:\n{}", e.emit_to_string(src)));
+            prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("Prism validation failed for `{name}`: {e:?}"));
+        }
+
+        let reg = super::etalon_render_wesl_registry().expect("WESL registry must initialize");
+        assert!(reg.len() >= 18);
+    }
+
+    #[test]
+    fn all_wesl_emf_desktop_and_mobile_shaders_pass_prism_webgl2_es300_sanitizer() {
+        use std::collections::BTreeMap;
+        use crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300;
+        use etalon_wgsl_forge::wesl_stdlib::emf_sinks::EmfConsumerSinkMode;
+        use etalon_wgsl_forge::wesl_stdlib::link_with_etalon_stdlib;
+        use etalon_wgsl_forge::wesl_stdlib::showcase::build_validated_showcase_bundle;
+
+        let bundle = build_validated_showcase_bundle(None, &BTreeMap::new())
+            .expect("WESL EMF showcase bundle must link");
+        assert_eq!(bundle.len(), 6);
+
+        for entry in &bundle {
+            for (profile_label, wgsl_src) in [
+                ("desktop_webgl2", entry.wgsl.as_str()),
+                ("mobile_webgl2", entry.mobile_wgsl.as_str()),
+            ] {
+                let vs = compile_wgsl_to_glsl_es300(wgsl_src, "vs_main", prism::ShaderStage::Vertex)
+                    .unwrap_or_else(|e| panic!("{}/{profile_label} VS failed prism_webgl2: {e}", entry.slug));
+                let fs = compile_wgsl_to_glsl_es300(wgsl_src, "fs_main", prism::ShaderStage::Fragment)
+                    .unwrap_or_else(|e| panic!("{}/{profile_label} FS failed prism_webgl2: {e}", entry.slug));
+                assert!(vs.source.starts_with("#version 300 es"));
+                assert!(fs.source.starts_with("#version 300 es"));
+                assert!(fs.source.contains("precision highp float;"));
+                assert!(fs.emulated_storage_bindings.len() <= 14);
+            }
+        }
+
+        // Verify Mobile WebGL2 Sink 1 Ecological Agent Fragment-FBO Pass (RGBA32UI usampler2D + Log2-RGBA8)
+        let sink1_mobile_src = r#"
+import etalon::anvil::overrides;
+import etalon::std::containers::{EmfSurfaceSpectrum64};
+import etalon::std::math::{fullscreen_triangle_ndc};
+import etalon::std::emf_core::{emf_stratified_hero_wavelengths4, emf_eval_multiband_reflectance4};
+import etalon::std::emf_shifts::{emf_planck_spectral_radiance4};
+import etalon::std::emf_observer::{
+    emf_collapse_ecological_band_flux16,
+    emf_pack_ecological_flux_rgba8
+};
+
+@group(0) @binding(0) var<storage, read> surfaces: array<EmfSurfaceSpectrum64>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(fullscreen_triangle_ndc(vid), 0.0, 1.0);
 }
+
+@fragment
+fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let surf = surfaces[u32(max(frag_pos.x, 0.0))];
+    let wl = emf_stratified_hero_wavelengths4(0u, frag_pos.xy, 0.0, 0.0);
+    let refl4 = emf_eval_multiband_reflectance4(surf.e0_visible_basis, surf.e1_bio_optical, wl);
+    let flux16 = emf_collapse_ecological_band_flux16(refl4 * emf_planck_spectral_radiance4(wl, 5778.0, 5778.0), wl, 3.14159265);
+    return emf_pack_ecological_flux_rgba8(flux16);
+}
+"#;
+        let mut flags = BTreeMap::new();
+        EmfConsumerSinkMode::EcologicalBandIntegrals.populate_wesl_flags(&mut flags, true);
+        let linked = link_with_etalon_stdlib("etalon::render::mobile_sink1_fbo", sink1_mobile_src, &flags)
+            .expect("mobile Sink 1 FBO WESL must link");
+        let fs_sink1 = compile_wgsl_to_glsl_es300(&linked.wgsl, "fs_main", prism::ShaderStage::Fragment)
+            .expect("mobile Sink 1 FBO must pass prism_webgl2 sanitizer");
+        assert_eq!(fs_sink1.emulated_storage_bindings.len(), 1);
+        assert!(fs_sink1.emulated_storage_bindings[0].texture_unit < 14);
+        assert!(fs_sink1.source.contains("usampler2D"));
+    }
+
+    #[test]
+    fn all_product_render_atlas_and_qualiaportal_passes_compile_to_webgl2_es300() {
+        use std::collections::BTreeMap;
+        use crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300;
+        use etalon_wgsl_forge::wesl_stdlib::link_with_etalon_stdlib;
+
+        // 1. Certify core etalon-render production vertex/fragment passes under SanitizeProfile::WebGl2Es300
+        let product_passes: &[(&str, &str)] = &[
+            ("sky", super::SKY_WGSL),
+            ("water", super::WATER_WGSL),
+            ("epistemic", super::EPISTEMIC_WGSL),
+            ("screen", super::SCREEN_WGSL),
+            ("output_composite", super::OUTPUT_WGSL),
+            ("temporal_resolve", super::TEMPORAL_RESOLVE_WGSL),
+            ("temporal_output", super::TEMPORAL_OUTPUT_WGSL),
+            ("emf_volumetric", super::EMF_VOLUMETRIC_WGSL),
+            ("holographic_standalone", super::HOLOGRAPHIC_STANDALONE_WGSL),
+            ("ambient", super::AMBIENT_WGSL),
+            ("projector", super::PROJECTOR_WGSL),
+            ("mesh", super::MESH_WGSL),
+            ("sun_shadow", super::SUN_SHADOW_WGSL),
+            ("ao_prepass", super::AO_PREPASS_WGSL),
+            ("ao_generate", super::AO_GENERATE_WGSL),
+        ];
+        for (label, wgsl) in product_passes {
+            let module = prism::front::wgsl::parse_str(wgsl)
+                .unwrap_or_else(|e| panic!("{label} parse failed: {e}"));
+            let mut checked = 0usize;
+            for ep in &module.entry_points {
+                if ep.stage == prism::ShaderStage::Vertex || ep.stage == prism::ShaderStage::Fragment {
+                    let compiled = compile_wgsl_to_glsl_es300(wgsl, &ep.name, ep.stage)
+                        .unwrap_or_else(|e| panic!("product pass `{label}` {:?} `{}` failed WebGL2 ES300: {e}", ep.stage, ep.name));
+                    assert!(compiled.source.starts_with("#version 300 es"));
+                    assert!(compiled.emulated_storage_bindings.len() <= 14);
+                    checked += 1;
+                }
+            }
+            assert!(checked >= 1, "`{label}` must contain at least one VS/FS entry point");
+        }
+
+        // 2. Certify OUT-06 Single-Texture-Unit (1-TU) Morton Compat Atlas WESL Shader
+        let out06_src = r#"
+import etalon::anvil::overrides;
+import etalon::std::math::{fullscreen_triangle_ndc, fullscreen_triangle_uv};
+import etalon::std::emf_core::{emf_jakob_hanika_reflectance4};
+import etalon::std::emf_observer::{emf_collapse_tristimulus_rgba16f, emf_pack_hdr_rgbm8};
+import etalon::out::webgl2_single_tu_compat_atlas::{sample_webgl2_single_tu_atlas};
+
+@group(0) @binding(0) var u_atlas_tex: texture_2d<f32>;
+@group(0) @binding(1) var u_atlas_samp: sampler;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
+    var o: VsOut;
+    o.pos = vec4<f32>(fullscreen_triangle_ndc(vid), 0.0, 1.0);
+    o.uv = fullscreen_triangle_uv(vid);
+    return o;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let s = sample_webgl2_single_tu_atlas(u_atlas_tex, u_atlas_samp, in.uv, 3u, 4u);
+    let wl = vec4<f32>(650.0, 555.0, 485.0, 425.0);
+    let refl4 = emf_jakob_hanika_reflectance4(s.emf_basis_c012, wl);
+    let ndotl = max(dot(s.normal, normalize(vec3<f32>(0.4, 0.8, 0.3))), 0.08);
+    let hdr = emf_collapse_tristimulus_rgba16f(refl4 * ndotl * s.ao, wl, vec4<f32>(1.0));
+    let profile_gain = select(1.0, 0.999999, ANVIL_HW_PROFILE == 0u);
+    return emf_pack_hdr_rgbm8(hdr.xyz * profile_gain);
+}
+"#;
+        let linked_out06 = link_with_etalon_stdlib("etalon::render::out06_test", out06_src, &BTreeMap::new())
+            .expect("OUT-06 1-TU Morton atlas must link");
+        let fs_out06 = compile_wgsl_to_glsl_es300(&linked_out06.wgsl, "fs_main", prism::ShaderStage::Fragment)
+            .expect("OUT-06 1-TU Morton atlas must compile to WebGL2 GLSL ES 3.00");
+        assert_eq!(fs_out06.emulated_storage_bindings.len(), 0);
+        assert!(fs_out06.source.starts_with("#version 300 es"));
+
+        // 3. Certify QualiaPortal world-host shaders if sibling repository is present
+        let portal_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../webizen-website/native/world-host/src");
+        let tile_p = portal_root.join("shaders/etalon_tile_emf_v1_1.wgsl");
+        let holo_p = portal_root.join("runtime/plenum_holo_raymarch.wgsl");
+        if tile_p.exists() && holo_p.exists() {
+            let tile_wgsl = std::fs::read_to_string(&tile_p).unwrap();
+            let tile_vs = compile_wgsl_to_glsl_es300(&tile_wgsl, "vs_main", prism::ShaderStage::Vertex)
+                .expect("QualiaPortal etalon_tile_emf_v1_1 VS must pass WebGL2 ES 3.00");
+            let tile_fs = compile_wgsl_to_glsl_es300(&tile_wgsl, "fs_main", prism::ShaderStage::Fragment)
+                .expect("QualiaPortal etalon_tile_emf_v1_1 FS must pass WebGL2 ES 3.00");
+            assert!(tile_vs.source.starts_with("#version 300 es"));
+            assert!(tile_fs.source.starts_with("#version 300 es"));
+
+            let holo_wgsl = std::fs::read_to_string(&holo_p).unwrap();
+            let holo_vs = compile_wgsl_to_glsl_es300(&holo_wgsl, "vs_holo_proxy", prism::ShaderStage::Vertex)
+                .expect("QualiaPortal plenum_holo_raymarch VS must pass WebGL2 ES 3.00");
+            let holo_fs = compile_wgsl_to_glsl_es300(&holo_wgsl, "fs_holo_raymarch", prism::ShaderStage::Fragment)
+                .expect("QualiaPortal plenum_holo_raymarch FS must pass WebGL2 ES 3.00");
+            assert!(holo_vs.source.starts_with("#version 300 es"));
+            assert!(holo_fs.source.starts_with("#version 300 es"));
+            assert!(holo_fs.source.contains("gl_FragDepth"));
+        }
+    }
+}
+

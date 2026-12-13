@@ -163,22 +163,37 @@ fn pilot_pattern_bipolar(chip_idx: u32, state_idx: u32, topology: u32) -> f32 {
     return 0.0;
 }
 
-@compute @workgroup_size(8, 1, 1)
+var<workgroup> wg_chip_partials: array<f32, 64>;
+
+@compute @workgroup_size(64, 1, 1)
 fn cs_d4_sync_correlate(@builtin(local_invocation_id) lid: vec3<u32>) {
-    let state_idx = lid.x;
-    var score = 0.0;
+    let lane = lid.x;
+    let state_idx = lane >> 3u;
+    let pair_idx = lane & 7u;
 
-    for (var chip_idx = 0u; chip_idx < 16u; chip_idx = chip_idx + 1u) {
-        let raw_s = pilot_samples[chip_idx];
-        let s = select(0.0, raw_s, is_finite_f32(raw_s));
-        let p = pilot_pattern_bipolar(chip_idx, state_idx, params.sync_topology);
-        score = score + s * p;
-    }
+    let c0 = pair_idx * 2u;
+    let c1 = c0 + 1u;
+    let raw0 = pilot_samples[c0];
+    let raw1 = pilot_samples[c1];
+    let s0_val = select(0.0, raw0, is_finite_f32(raw0));
+    let s1_val = select(0.0, raw1, is_finite_f32(raw1));
+    let p0 = pilot_pattern_bipolar(c0, state_idx, params.sync_topology);
+    let p1 = pilot_pattern_bipolar(c1, state_idx, params.sync_topology);
 
-    wg_scores[state_idx] = score;
+    wg_chip_partials[lane] = fma(s0_val, p0, s1_val * p1);
     workgroupBarrier();
 
-    if (state_idx == 0u) {
+    if (pair_idx == 0u) {
+        let base = state_idx * 8u;
+        var sum_state = 0.0;
+        for (var k = 0u; k < 8u; k = k + 1u) {
+            sum_state += wg_chip_partials[base + k];
+        }
+        wg_scores[state_idx] = sum_state;
+    }
+    workgroupBarrier();
+
+    if (lane == 0u) {
         let s0 = wg_scores[0];
         let s1 = wg_scores[1];
         let s2 = wg_scores[2];

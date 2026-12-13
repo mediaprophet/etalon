@@ -97,6 +97,7 @@ pub mod control;
 pub mod frame_lock;
 pub mod frame_quality;
 pub mod geo_viewport;
+pub mod gpu_timestamp_profiler;
 pub mod ibl_cubemap;
 pub mod live_presence;
 pub mod prism_webgl2;
@@ -115,3 +116,11 @@ pub use frame_lock::{
     CompanionDeviceRole, CompanionSyncMessage, ConicalDomeWedge, FrameLockPacket, FrustumWedge,
     FRAME_LOCK_MAGIC, FRAME_LOCK_VERSION,
 };
+pub use gpu_timestamp_profiler::{
+    decode_timestamp_pairs_to_report, GpuFrameTimingReport, GpuPassTimingSample,
+    TARGET_FRAME_BUDGET_MS,
+};
+#[cfg(feature = "gpu")]
+pub use gpu_timestamp_profiler::GpuTimestampProfiler;
+
+

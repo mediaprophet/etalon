@@ -20,6 +20,7 @@ etalon-types = { workspace = true, optional = true }
 bytemuck = { workspace = true, features = ["derive"] }
 log = { workspace = true }
 prism = { workspace = true, features = ["wgsl-in", "glsl-out", "spv-out"] }
+etalon-wgsl-forge = { path = "../etalon-wgsl-forge", default-features = false, features = ["std", "wgsl", "prism-validate"] }
 serde = { workspace = true, features = ["derive", "std"] }
 thiserror = "2.0.21"
 

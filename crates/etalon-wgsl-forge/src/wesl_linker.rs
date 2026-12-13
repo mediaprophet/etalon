@@ -1523,12 +1523,28 @@ pub fn validate_linked_multi_backend(
         .validate(&module)
         .map_err(|err| WeslError::WgslValidation(format!("{err:?}")))?;
 
+    let empty_constants = prism::back::PipelineConstants::default();
+    let (spv_module, spv_info) = if !module.overrides.is_empty() {
+        prism::back::pipeline_constants::process_overrides(
+            &module,
+            &module_info,
+            None,
+            &empty_constants,
+        )
+        .map_err(|err| WeslError::WgslValidation(format!("override lowering failed: {err}")))?
+    } else {
+        (
+            std::borrow::Cow::Borrowed(&module),
+            std::borrow::Cow::Borrowed(&module_info),
+        )
+    };
+
     let spirv_words = if config.validate_spirv {
         let spv_options = prism::back::spv::Options {
             lang_version: config.spirv_version,
             ..prism::back::spv::Options::default()
         };
-        let words = prism::back::spv::write_vec(&module, &module_info, &spv_options, None)
+        let words = prism::back::spv::write_vec(&spv_module, &spv_info, &spv_options, None)
             .map_err(|err| WeslError::SpirvEmit(err.to_string()))?;
         Some(words)
     } else {
@@ -1556,6 +1572,24 @@ pub fn validate_linked_multi_backend(
             if ep.stage.compute_like() {
                 continue;
             }
+            let (ep_module, ep_info) = if !module.overrides.is_empty() {
+                prism::back::pipeline_constants::process_overrides(
+                    &module,
+                    &module_info,
+                    Some((ep.stage, ep.name.as_str())),
+                    &empty_constants,
+                )
+                .map_err(|err| WeslError::GlslEmit {
+                    entry_point: ep.name.clone(),
+                    stage: format!("{:?}", ep.stage),
+                    reason: format!("override lowering failed: {err}"),
+                })?
+            } else {
+                (
+                    std::borrow::Cow::Borrowed(&module),
+                    std::borrow::Cow::Borrowed(&module_info),
+                )
+            };
             let pipeline_options = prism::back::glsl::PipelineOptions {
                 shader_stage: ep.stage,
                 entry_point: ep.name.clone(),
@@ -1564,8 +1598,8 @@ pub fn validate_linked_multi_backend(
             let mut glsl_source = String::new();
             let mut writer = prism::back::glsl::Writer::new(
                 &mut glsl_source,
-                &module,
-                &module_info,
+                &ep_module,
+                &ep_info,
                 &glsl_options,
                 &pipeline_options,
                 prism::proc::BoundsCheckPolicies::default(),

@@ -98,14 +98,12 @@ fn evaluate_sggx_ground_brdf(
     let turgor = sggx.view_pos.w;
     let matted = sggx.fiber_tangent.w;
 
-    var effective_tangent = sggx.fiber_tangent.xyz;
-    if (matted > 0.2) {
-        // Flattened horizontally by vehicle/feet
-        effective_tangent = normalize(vec3<f32>(effective_tangent.x, 0.05, effective_tangent.z));
-    } else if (turgor < 0.25) {
-        // Wilted droop: isotropic spread
-        effective_tangent = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.7, 0.1, 0.7), 1.0 - turgor * 4.0));
-    }
+    let base_tangent = normalize(max(abs(sggx.fiber_tangent.xyz), vec3<f32>(1.0e-4, 1.0e-4, 1.0e-4)) * sign(sggx.fiber_tangent.xyz + vec3<f32>(1.0e-6)));
+    let wilt_weight = 1.0 - smoothstep(0.05, 0.30, turgor);
+    let trample_weight = smoothstep(0.15, 0.35, matted);
+    let wilted_tangent = normalize(mix(base_tangent, vec3<f32>(0.7, 0.1, 0.7), wilt_weight));
+    let flattened_tangent = normalize(vec3<f32>(base_tangent.x, 0.05, base_tangent.z));
+    let effective_tangent = normalize(mix(wilted_tangent, flattened_tangent, trample_weight));
 
     let sigma_v = sggx.roughness.x; // e.g. 0.15 (smooth along blade)
     let sigma_t = sggx.roughness.y; // e.g. 0.55 (rough across blade)

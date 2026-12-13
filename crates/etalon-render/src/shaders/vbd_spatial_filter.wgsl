@@ -136,11 +136,11 @@ fn collect_contacts(@builtin(global_invocation_id) invocation: vec3<u32>) {
             }
             let slot = index - capacity;
             if (slot < primitive_count) {
-                let target = leaf_ids[source_offset + slot];
-                let incident = topology[source_offset + target];
+                let candidate = leaf_ids[source_offset + slot];
+                let incident = topology[source_offset + candidate];
                 var valid = source != incident.x && source != incident.y && source != incident.z;
                 if edge_query {
-                    valid = target > source && all(subject != vec2<u32>(incident.x)) && all(subject != vec2<u32>(incident.y));
+                    valid = candidate > source && all(subject != vec2<u32>(incident.x)) && all(subject != vec2<u32>(incident.y));
                 }
                 if valid {
                     if (accepted == cfg.row_capacity) {
@@ -148,7 +148,7 @@ fn collect_contacts(@builtin(global_invocation_id) invocation: vec3<u32>) {
                         return;
                     }
                     accepted += 1u;
-                    rows[row + accepted] = target;
+                    rows[row + accepted] = candidate;
                 }
             }
         }

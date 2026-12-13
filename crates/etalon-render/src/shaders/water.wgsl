@@ -211,15 +211,29 @@ fn aqua_regime_profile(regime_id: u32) -> AquaProfile {
     return AquaProfile(0.65, 1.30, 0.30, 0.32, 0.14, 0.62, 0.35, 0.15);
 }
 
+fn water_pcg2d(p_in: vec2<f32>) -> vec2<u32> {
+    let u = bitcast<vec2<u32>>(vec2<i32>(floor(p_in)));
+    var v = vec3<u32>(u.x, u.y, u.x ^ (u.y * 0x9E3779B9u)) * 1664525u + vec3<u32>(1013904223u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v = v ^ (v >> vec3<u32>(16u));
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    return v.xy;
+}
+
 fn water_hash21(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(123.34, 456.21));
-    let d = dot(q, q + vec2<f32>(45.32, 45.32));
-    return fract((q.x + q.y) * d);
+    let h = water_pcg2d(p);
+    return f32(h.x & 0x00FFFFFFu) * (1.0 / 16777215.0);
 }
 
 fn water_hash22(p: vec2<f32>) -> vec2<f32> {
-    let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
-    return fract(sin(q) * 43758.5453);
+    let h = water_pcg2d(p);
+    return vec2<f32>(
+        f32(h.x & 0x00FFFFFFu) * (1.0 / 16777215.0),
+        f32(h.y & 0x00FFFFFFu) * (1.0 / 16777215.0),
+    );
 }
 
 fn water_noise(p: vec2<f32>) -> f32 {
@@ -300,20 +314,21 @@ fn integrate_hero4_to_linear_srgb(lambdas_nm: vec4<f32>, spectrum: vec4<f32>) ->
 }
 
 // Quan & Fry (1995) dispersive refractive index of water n_w(lambda, T, S) across 4 hero wavelengths.
+// Evaluated in micrometers (l_um = l_nm * 1e-3) so all intermediates remain < 16.0 on mobile WebGL2 GPUs.
 fn quan_fry_ior4(lambdas_nm: vec4<f32>, temp_c: f32, salinity_psu: f32) -> vec4<f32> {
-    let l = clamp(lambdas_nm, vec4<f32>(350.0), vec4<f32>(800.0));
+    let l_um = clamp(lambdas_nm * 1.0e-3, vec4<f32>(0.35), vec4<f32>(0.80));
     let t = clamp(temp_c, -2.0, 40.0);
     let s = clamp(salinity_psu, 0.0, 45.0);
     let t2 = t * t;
-    let inv_l = vec4<f32>(1.0) / l;
-    let inv_l2 = inv_l * inv_l;
-    let inv_l3 = inv_l2 * inv_l;
+    let inv_lu = vec4<f32>(1.0) / l_um;
+    let inv_lu2 = inv_lu * inv_lu;
+    let inv_lu3 = inv_lu2 * inv_lu;
     let base = 1.31405 + (0.0001779 - 0.00000105 * t + 0.000000016 * t2) * s - 0.00000202 * t2;
-    let c1 = 15.868 + 0.01155 * s - 0.00423 * t;
-    return vec4<f32>(base) + inv_l * c1 - inv_l2 * 4382.0 + inv_l3 * 1145500.0;
+    let c1_um = 0.015868 + 0.00001155 * s - 0.00000423 * t;
+    return vec4<f32>(base) + inv_lu * c1_um - inv_lu2 * 0.004382 + inv_lu3 * 0.0011455;
 }
 
-// Fresnel-Fizeau moving-fluid wavelength shift across 4 hero wavelengths.
+// Fresnel-Fizeau moving-fluid wavelength shift across 4 hero wavelengths (micrometer-scaled).
 fn fizeau_shift_lambdas4(
     lambdas_nm: vec4<f32>,
     ior4: vec4<f32>,
@@ -322,16 +337,17 @@ fn fizeau_shift_lambdas4(
     flow_dot_ray: f32,
     drag_gain: f32,
 ) -> vec4<f32> {
-    let l = clamp(lambdas_nm, vec4<f32>(380.0), vec4<f32>(750.0));
-    let inv_l2 = vec4<f32>(1.0) / (l * l);
-    let inv_l3 = inv_l2 / l;
-    let inv_l4 = inv_l2 * inv_l2;
-    let c1 = 15.868 + 0.01155 * clamp(salinity_psu, 0.0, 45.0) - 0.00423 * clamp(temp_c, -2.0, 40.0);
-    let dn_dl = -inv_l2 * c1 + inv_l3 * 8764.0 - inv_l4 * 3436500.0;
-    let alpha_f = vec4<f32>(1.0) - vec4<f32>(1.0) / (ior4 * ior4) - (l / ior4) * dn_dl;
-    let v_eff = WATER_C_LIGHT / ior4;
-    let shift = clamp(-(alpha_f * (flow_dot_ray * drag_gain)) / v_eff, vec4<f32>(-0.14), vec4<f32>(0.14));
-    return clamp(l * (vec4<f32>(1.0) + shift), vec4<f32>(380.0), vec4<f32>(750.0));
+    let l_um = clamp(lambdas_nm * 1.0e-3, vec4<f32>(0.38), vec4<f32>(0.75));
+    let inv_lu2 = vec4<f32>(1.0) / (l_um * l_um);
+    let inv_lu3 = inv_lu2 / l_um;
+    let inv_lu4 = inv_lu2 * inv_lu2;
+    let c1_um = 0.015868 + 0.00001155 * clamp(salinity_psu, 0.0, 45.0) - 0.00000423 * clamp(temp_c, -2.0, 40.0);
+    let l_dn_dl = l_um * (-inv_lu2 * c1_um + inv_lu3 * 0.008764 - inv_lu4 * 0.0034365);
+    let alpha_f = vec4<f32>(1.0) - vec4<f32>(1.0) / (ior4 * ior4) - l_dn_dl / ior4;
+    // Scale drag_gain by 1e-6 against c_Mm_per_s = 299.792458 to keep intermediates < 1000.0
+    let v_eff_mm = vec4<f32>(299.792458) / ior4;
+    let shift = clamp(-(alpha_f * (flow_dot_ray * (drag_gain * 1.0e-6))) / v_eff_mm, vec4<f32>(-0.14), vec4<f32>(0.14));
+    return clamp(lambdas_nm * (vec4<f32>(1.0) + shift), vec4<f32>(380.0), vec4<f32>(750.0));
 }
 
 // Exact Maxwell s/p Fresnel reflectance with Stokes polarization analyzer across 4 hero wavelengths.

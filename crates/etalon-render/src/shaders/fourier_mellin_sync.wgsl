@@ -123,25 +123,34 @@ fn cs_log_polar_spectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
     log_polar_spectrum[out_idx] = vec4<f32>(power, re / norm, im / norm, radial_freq);
 }
 
-@compute @workgroup_size(1, 1, 1)
-fn cs_estimate_lattice_stretch(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x > 0u || gid.y > 0u || gid.z > 0u) {
+var<workgroup> wg_best_score: array<f32, 64>;
+var<workgroup> wg_best_theta: array<u32, 64>;
+var<workgroup> wg_best_fwarp: array<f32, 64>;
+var<workgroup> wg_best_fweft: array<f32, 64>;
+var<workgroup> wg_energy_sum: array<f32, 64>;
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_estimate_lattice_stretch(
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>
+) {
+    if (wid.x > 0u || wid.y > 0u || wid.z > 0u) {
         return;
     }
 
+    let lane = lid.x;
     let n_theta = max(params.num_theta, 2u);
     let n_rho = max(params.num_rho, 1u);
     let half_theta = max(n_theta / 2u, 1u);
 
-    var best_score = -1.0;
-    var best_theta_idx = 0u;
-    var best_f_warp = params.ref_lattice_freq;
-    var best_f_weft = params.ref_lattice_freq;
-    var total_energy = 0.0;
+    var lane_score = -1.0;
+    var lane_theta = 0u;
+    var lane_fwarp = params.ref_lattice_freq;
+    var lane_fweft = params.ref_lattice_freq;
+    var lane_energy = 0.0;
 
-    for (var t = 0u; t < half_theta; t = t + 1u) {
+    for (var t = lane; t < half_theta; t = t + 64u) {
         let t_ortho = (t + half_theta) % n_theta;
-
         var warp_peak = -1.0;
         var warp_freq = params.ref_lattice_freq;
         var weft_peak = -1.0;
@@ -150,39 +159,60 @@ fn cs_estimate_lattice_stretch(@builtin(global_invocation_id) gid: vec3<u32>) {
         for (var r = 0u; r < n_rho; r = r + 1u) {
             let sw = log_polar_spectrum[t * n_rho + r];
             let so = log_polar_spectrum[t_ortho * n_rho + r];
-            total_energy = total_energy + sw.x + so.x;
+            lane_energy = lane_energy + sw.x + so.x;
 
-            if (sw.x > warp_peak) {
-                warp_peak = sw.x;
-                warp_freq = max(sw.w, 1.0e-4);
-            }
-            if (so.x > weft_peak) {
-                weft_peak = so.x;
-                weft_freq = max(so.w, 1.0e-4);
-            }
+            let take_w = sw.x > warp_peak;
+            warp_peak = select(warp_peak, sw.x, take_w);
+            warp_freq = select(warp_freq, max(sw.w, 1.0e-4), take_w);
+
+            let take_o = so.x > weft_peak;
+            weft_peak = select(weft_peak, so.x, take_o);
+            weft_freq = select(weft_freq, max(so.w, 1.0e-4), take_o);
         }
 
-        // Geometric harmonic score enforces paired orthogonal weft/warp lattice peaks.
         let pair_score = sqrt(max(warp_peak, 0.0) * max(weft_peak, 0.0));
-        if (pair_score > best_score) {
-            best_score = pair_score;
-            best_theta_idx = t;
-            best_f_warp = warp_freq;
-            best_f_weft = weft_freq;
-        }
+        let better = pair_score > lane_score;
+        lane_score = select(lane_score, pair_score, better);
+        lane_theta = select(lane_theta, t, better);
+        lane_fwarp = select(lane_fwarp, warp_freq, better);
+        lane_fweft = select(lane_fweft, weft_freq, better);
     }
 
-    let ref_f = max(params.ref_lattice_freq, 1.0e-4);
-    let scale_warp = ref_f / max(best_f_warp, 1.0e-4);
-    let scale_weft = ref_f / max(best_f_weft, 1.0e-4);
-    let mean_scale = sqrt(scale_warp * scale_weft);
-    let anisotropy_ratio = scale_warp / max(scale_weft, 1.0e-5);
-    let rotation_rad = (f32(best_theta_idx) / f32(n_theta)) * PI;
-    let avg_energy = total_energy / f32(max(n_theta * n_rho, 1u));
-    let confidence = clamp(best_score / (avg_energy + 1.0e-6), 0.0, 100.0);
+    wg_best_score[lane] = lane_score;
+    wg_best_theta[lane] = lane_theta;
+    wg_best_fwarp[lane] = lane_fwarp;
+    wg_best_fweft[lane] = lane_fweft;
+    wg_energy_sum[lane] = lane_energy;
+    workgroupBarrier();
 
-    // Output[0]: (scale_warp, scale_weft, rotation_rad, anisotropy_ratio)
-    lattice_estimate_out[0] = vec4<f32>(scale_warp, scale_weft, rotation_rad, anisotropy_ratio);
-    // Output[1]: (mean_scale, best_score, confidence, log(mean_scale))
-    lattice_estimate_out[1] = vec4<f32>(mean_scale, best_score, confidence, log(max(mean_scale, 1.0e-5)));
+    if (lane == 0u) {
+        var best_score = -1.0;
+        var best_theta_idx = 0u;
+        var best_f_warp = params.ref_lattice_freq;
+        var best_f_weft = params.ref_lattice_freq;
+        var total_energy = 0.0;
+
+        for (var k = 0u; k < 64u; k = k + 1u) {
+            total_energy += wg_energy_sum[k];
+            let sc = wg_best_score[k];
+            let th = wg_best_theta[k];
+            let better = (sc > best_score) || (sc == best_score && th < best_theta_idx);
+            best_score = select(best_score, sc, better);
+            best_theta_idx = select(best_theta_idx, th, better);
+            best_f_warp = select(best_f_warp, wg_best_fwarp[k], better);
+            best_f_weft = select(best_f_weft, wg_best_fweft[k], better);
+        }
+
+        let ref_f = max(params.ref_lattice_freq, 1.0e-4);
+        let scale_warp = ref_f / max(best_f_warp, 1.0e-4);
+        let scale_weft = ref_f / max(best_f_weft, 1.0e-4);
+        let mean_scale = sqrt(scale_warp * scale_weft);
+        let anisotropy_ratio = scale_warp / max(scale_weft, 1.0e-5);
+        let rotation_rad = (f32(best_theta_idx) / f32(n_theta)) * PI;
+        let avg_energy = total_energy / f32(max(n_theta * n_rho, 1u));
+        let confidence = clamp(best_score / (avg_energy + 1.0e-6), 0.0, 100.0);
+
+        lattice_estimate_out[0] = vec4<f32>(scale_warp, scale_weft, rotation_rad, anisotropy_ratio);
+        lattice_estimate_out[1] = vec4<f32>(mean_scale, best_score, confidence, log(max(mean_scale, 1.0e-5)));
+    }
 }

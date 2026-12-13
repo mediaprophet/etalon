@@ -243,13 +243,34 @@ fn compile_parsed_entry_point(
     stage: ShaderStage,
     profile: SanitizeProfile,
     binding_overrides: Option<&BTreeMap<ResourceBinding, u8>>,
+    pipeline_constants: Option<&prism::back::PipelineConstants>,
 ) -> Result<CompiledGlsl, CompileError> {
     let sanitized = sanitize_with_profile(module, entry_point, stage, profile)?;
 
+    // Build deterministic binding slots on the full module prior to entry-point
+    // override compaction so Vertex and Fragment stages share identical slot assignments.
     let binding_map = match binding_overrides {
         Some(explicit) => explicit.clone(),
         None => build_webgl2_binding_map(module),
     };
+
+    let empty_constants = prism::back::PipelineConstants::default();
+    let constants = pipeline_constants.unwrap_or(&empty_constants);
+    let (lowered_module, lowered_info) =
+        if !module.overrides.is_empty() || !constants.is_empty() {
+            prism::back::pipeline_constants::process_overrides(
+                module,
+                &sanitized.info,
+                Some((stage, entry_point)),
+                constants,
+            )
+            .map_err(|e| CompileError::GlslEmit(format!("pipeline override lowering failed: {e}")))?
+        } else {
+            (
+                std::borrow::Cow::Borrowed(module),
+                std::borrow::Cow::Borrowed(&sanitized.info),
+            )
+        };
 
     let options = Options {
         version: Version::Embedded {
@@ -270,8 +291,8 @@ fn compile_parsed_entry_point(
     let mut output = String::new();
     let mut writer = Writer::new(
         &mut output,
-        module,
-        &sanitized.info,
+        &lowered_module,
+        &lowered_info,
         &options,
         &pipeline,
         BoundsCheckPolicies::default(),
@@ -283,7 +304,7 @@ fn compile_parsed_entry_point(
         .map_err(|e| CompileError::GlslEmit(format!("{e}")))?;
 
     let emulated_storage_bindings =
-        collect_emulated_storage_bindings(module, &binding_map, &reflection);
+        collect_emulated_storage_bindings(&lowered_module, &binding_map, &reflection);
 
     Ok(CompiledGlsl {
         source: output,
@@ -296,8 +317,9 @@ fn compile_parsed_entry_point(
 
 /// Compile a WGSL shader to GLSL ES 300 for a specific entry point and stage.
 ///
-/// Enables read-only storage buffer emulation (`emulate_readonly_storage_with_textures: true`)
-/// and assigns deterministic WebGL2 binding slots via [`build_webgl2_binding_map`].
+/// Enables read-only storage buffer emulation (`emulate_readonly_storage_with_textures: true`),
+/// lowers WGSL `override` pipeline constants, and assigns deterministic WebGL2 binding slots
+/// via [`build_webgl2_binding_map`].
 pub fn compile_wgsl_to_glsl_es300(
     wgsl_src: &str,
     entry_point: &str,
@@ -309,6 +331,7 @@ pub fn compile_wgsl_to_glsl_es300(
         entry_point,
         stage,
         SanitizeProfile::WebGl2Es300,
+        None,
         None,
     )
 }
@@ -330,6 +353,26 @@ pub fn compile_wgsl_to_glsl_es300_with_bindings(
         stage,
         SanitizeProfile::WebGl2Es300,
         binding_overrides.as_ref(),
+        None,
+    )
+}
+
+/// Compile a WGSL shader to GLSL ES 300 with explicit Anvil `H0` pipeline override constants.
+pub fn compile_wgsl_to_glsl_es300_with_overrides(
+    wgsl_src: &str,
+    entry_point: &str,
+    stage: ShaderStage,
+    binding_overrides: Option<BTreeMap<ResourceBinding, u8>>,
+    pipeline_constants: &prism::back::PipelineConstants,
+) -> Result<CompiledGlsl, CompileError> {
+    let module = wgsl::parse_str(wgsl_src).map_err(|e| CompileError::WgslParse(format!("{e}")))?;
+    compile_parsed_entry_point(
+        &module,
+        entry_point,
+        stage,
+        SanitizeProfile::WebGl2Es300,
+        binding_overrides.as_ref(),
+        Some(pipeline_constants),
     )
 }
 
@@ -348,6 +391,7 @@ pub fn compile_all_entry_points(wgsl_src: &str) -> Result<Vec<CompiledGlsl>, Com
             ep.stage,
             SanitizeProfile::WebGl2Es300,
             Some(&binding_map),
+            None,
         )?);
     }
 
