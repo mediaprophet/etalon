@@ -491,8 +491,16 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         / max(4.0 * ndotv * ndotl, 1e-4);
     let diffuse = (vec3<f32>(1.0) - fresnel) * base * ((1.0 - metallic) / 3.14159265);
     let ambient = base * (1.0 - metallic) * amb_int * ambient_visibility;
+    var foliage_scatter = vec3<f32>(0.0);
+    if ((material.flags.z & 1u) != 0u) {
+        let back_l = max(dot(view_dir, -key), 0.0);
+        let trans = pow(back_l, 3.0) * (0.35 + 0.65 * (1.0 - ndotl));
+        let velvet_rim = pow(1.0 - ndotv, 2.5) * (0.28 + 0.52 * ndotl);
+        let leaf_tint = base * vec3<f32>(1.08, 1.18, 0.82);
+        foliage_scatter = leaf_tint * ((trans * 0.42 + velvet_rim * 0.22) * sun_int * (0.35 + 0.65 * sun_visibility));
+    }
     let col = environment_radiance
-        + ambient + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + emissive;
+        + ambient + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + foliage_scatter + emissive;
     return vec4<f32>(apply_atmosphere(col, input.world_position), alpha);
 }
 
