@@ -105,6 +105,7 @@ pub mod shaders;
 pub mod skeletal;
 pub mod spatial_math;
 pub mod spectral;
+pub mod studio_story;
 pub mod surface_frames;
 pub mod texture_codec;
 pub mod ui_canvas;

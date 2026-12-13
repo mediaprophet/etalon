@@ -23,6 +23,8 @@ extend-ignore-re = ['\b[0-9a-f]{9,40}\b', '(?m)^[*_]User prompt:.*$']
 
 [default.extend-words]
 # Things that aren't typos
+aci = "aci"
+aimd = "aimd"
 consts = "consts"
 lod = "lod"
 metalness = "metalness"
@@ -63,6 +65,8 @@ Healthire = "Healthire"
 REASY = "REASY"
 
 [default.extend-identifiers]
+aci = "aci"
+aimd = "aimd"
 FIEL = "FIEL"
 numer = "numer"
 thr = "thr"

@@ -1,3 +1,4 @@
+use super::archetype_table::ARCHETYPE_SPEC_AND_KERNEL_TABLE;
 use crate::FORGE_CACHE_MAGIC;
 
 pub const STRATUM_L0_CONTINUUM_FIELD: u8 = 1 << 0;
@@ -112,6 +113,8 @@ pub struct ArchetypeDescriptor {
     pub opcode_u8: u8,
     pub code: String,
     pub forge_name: String,
+    pub canonical_spec_name: &'static str,
+    pub wesl_kernel_fn: &'static str,
     pub wesl_module: &'static str,
     pub stratum: DomainStratum,
     pub l0_l6_mask: u8,
@@ -141,48 +144,24 @@ pub fn crc32c_castagnoli(bytes: &[u8]) -> u32 {
     !crc
 }
 
-fn classify_archetype_metadata(
+const fn classify_archetype_flags(
     stratum: DomainStratum,
     index_1based: usize,
-) -> (&'static str, u8, u8, bool, bool) {
+) -> (u8, u8, bool, bool) {
     match (stratum, index_1based) {
-        (DomainStratum::OutMastering, 1) => (
-            "aces_spectral_gamut_tonemap",
-            STRATUM_L0_CONTINUUM_FIELD,
-            SINK_MASK_DISPLAY_HDR0,
-            true,
-            false,
-        ),
-        (DomainStratum::OutMastering, 2) => (
-            "exhibition_fulldome_equirect_ledwall",
-            STRATUM_L0_CONTINUUM_FIELD,
-            SINK_MASK_DISPLAY_HDR0,
-            true,
-            false,
-        ),
         (DomainStratum::OutMastering, 3) => (
-            "plenoptic_5d_quilt_and_slm_cgh",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             false,
-            false,
-        ),
-        (DomainStratum::OutMastering, 4) => (
-            "temporal_upsample_foveated_xr",
-            STRATUM_L0_CONTINUUM_FIELD,
-            SINK_MASK_DISPLAY_HDR0,
-            true,
             false,
         ),
         (DomainStratum::OutMastering, 5) => (
-            "sensory_overload_duty_of_care_filter",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
             true,
         ),
         (DomainStratum::OutMastering, _) => (
-            "webgl2_single_tu_compat_atlas",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -190,28 +169,18 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::BioSanctuary, 1..=6) => (
-            "macromolecular_connolly_pb_fret",
             STRATUM_L3_MOLECULAR_CHEMICAL_KINETICS,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::BioSanctuary, 24..=25) => (
-            "viscohyperelastic_organ_tet_xpbd",
             STRATUM_L2_SOFT_BODY_FLUID_CONTINUUM | STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
             SINK_MASK_DISPLAY_HDR0,
             true,
             true,
         ),
-        (DomainStratum::BioSanctuary, 30) => (
-            "natural_person_sanctuary_shield",
-            STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
-            SINK_MASK_DISPLAY_HDR0,
-            true,
-            true,
-        ),
         (DomainStratum::BioSanctuary, _) => (
-            "cellular_tissue_clinical_tomography_emf",
             STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -219,35 +188,30 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::FaunaUmwelt, 1 | 3 | 5 | 10..=12) => (
-            "pga_featherstone_exoskeleton_kinetics",
             STRATUM_L1_RIGID_ARTICULATED_KINETICS,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::FaunaUmwelt, 2 | 4 | 6..=9 | 13..=14) => (
-            "muscular_hydrostat_cosserat_undulatory",
             STRATUM_L2_SOFT_BODY_FLUID_CONTINUUM,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::FaunaUmwelt, 32) => (
-            "avian_cryptochrome_radical_pair_compass",
             STRATUM_L6_QUANTUM_PHYSICS | STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
             SINK_MASK_ECOLOGICAL_AGENTS1,
             true,
             false,
         ),
         (DomainStratum::FaunaUmwelt, 27..=34) => (
-            "sink1_ecological_sensory_umwelt",
             STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
             SINK_MASK_ECOLOGICAL_AGENTS1 | SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::FaunaUmwelt, _) => (
-            "marschner_groom_bouligand_stokes_emf",
             STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -255,28 +219,24 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::FloraCanopy, 5 | 7 | 15 | 27) => (
-            "sink1_farquhar_foliar_photosynthesis",
             STRATUM_L3_MOLECULAR_CHEMICAL_KINETICS | STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
             SINK_MASK_ECOLOGICAL_AGENTS1,
             true,
             false,
         ),
         (DomainStratum::FloraCanopy, 8..=10 | 25 | 28) => (
-            "sink1_canopy_radiative_cdag_surf_impo",
             STRATUM_L5_ECOLOGICAL_GEOMORPHIC_PLANETARY,
             SINK_MASK_ECOLOGICAL_AGENTS1 | SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::FloraCanopy, 11..=14) => (
-            "anelastic_vogel_branch_wind_sway",
             STRATUM_L2_SOFT_BODY_FLUID_CONTINUUM,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::FloraCanopy, _) => (
-            "prospect_d_foliar_multiband_emf_bsdf",
             STRATUM_L4_CELLULAR_TISSUE_MORPHOGENESIS,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -284,21 +244,18 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::EcoPlenum, 1..=3 | 16..=22 | 29..=32) => (
-            "df64_atmosphere_sky_qac64_wavefield",
             STRATUM_L0_CONTINUUM_FIELD | STRATUM_L5_ECOLOGICAL_GEOMORPHIC_PLANETARY,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::EcoPlenum, 28) => (
-            "sink1_planck_wildfire_radiative_flux",
             STRATUM_L2_SOFT_BODY_FLUID_CONTINUUM | STRATUM_L5_ECOLOGICAL_GEOMORPHIC_PLANETARY,
             SINK_MASK_ECOLOGICAL_AGENTS1 | SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::EcoPlenum, _) => (
-            "vadose_shields_swe_jonswap_hydrology",
             STRATUM_L2_SOFT_BODY_FLUID_CONTINUUM | STRATUM_L5_ECOLOGICAL_GEOMORPHIC_PLANETARY,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -306,28 +263,24 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::CosmosRelativistic, 1..=4) => (
-            "symplectic_barnes_hut_orbital_kinetics",
             STRATUM_L1_RIGID_ARTICULATED_KINETICS,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::CosmosRelativistic, 5..=6) => (
-            "mhd_solar_corona_planetary_fluid",
             STRATUM_L2_SOFT_BODY_FLUID_CONTINUUM,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::CosmosRelativistic, 10..=11) => (
-            "galactic_filament_planetary_ring_lod",
             STRATUM_L5_ECOLOGICAL_GEOMORPHIC_PLANETARY,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::CosmosRelativistic, _) => (
-            "kerr_newman_geodesic_doppler_stokes_emf",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -335,28 +288,18 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::SenseMetrological, 4) => (
-            "sink2_hyperspectral_enmap_aviris_unmix",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_SCIENTIFIC_CUBE2,
             false,
             false,
         ),
-        (DomainStratum::SenseMetrological, 12) => (
-            "sanctuary_selfhood_early_z_spatial_veil",
-            STRATUM_L0_CONTINUUM_FIELD,
-            SINK_MASK_DISPLAY_HDR0,
-            true,
-            true,
-        ),
-        (DomainStratum::SenseMetrological, 13..=14) => (
-            "epistemic_josang_gum_kulisch_superacc",
+        (DomainStratum::SenseMetrological, 12..=14) => (
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
             true,
         ),
         (DomainStratum::SenseMetrological, _) => (
-            "lidar_sar_gpr_dvs_gorkov_anchor92",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -364,7 +307,6 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::QuantumL6, _) => (
-            "gto_obara_saika_elf_tdse_wigner_zeeman",
             STRATUM_L6_QUANTUM_PHYSICS,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -372,28 +314,24 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::PoiesisMadeWorld, 8) => (
-            "sink1_uv_photodegradation_galvanic_aging",
             STRATUM_L0_CONTINUUM_FIELD | STRATUM_L3_MOLECULAR_CHEMICAL_KINETICS,
             SINK_MASK_ECOLOGICAL_AGENTS1,
             true,
             false,
         ),
         (DomainStratum::PoiesisMadeWorld, 10..=12 | 16) => (
-            "bijective_brep_sdfb_engineering_cutaway",
             STRATUM_L1_RIGID_ARTICULATED_KINETICS,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::PoiesisMadeWorld, 4 | 9 | 13..=15 | 21..=22) => (
-            "woven_cloth_fea_kirchhoff_lwir_stress",
             STRATUM_L2_SOFT_BODY_FLUID_CONTINUUM,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
         (DomainStratum::PoiesisMadeWorld, _) => (
-            "complex_ior_conductor_dispersive_glass_emf",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -401,50 +339,31 @@ fn classify_archetype_metadata(
         ),
 
         (DomainStratum::StudioStorytelling, 1..=4 | 9) => (
-            "skl2_rbf_52facs_rig_180deg_continuity",
             STRATUM_L1_RIGID_ARTICULATED_KINETICS,
             SINK_MASK_DISPLAY_HDR0,
             true,
             true,
         ),
-        (DomainStratum::StudioStorytelling, 5..=8) => (
-            "previs_6channel_aov_guide_sink0_mrt",
-            STRATUM_L0_CONTINUUM_FIELD,
-            SINK_MASK_DISPLAY_HDR0,
-            true,
-            false,
-        ),
         (DomainStratum::StudioStorytelling, 27) => (
-            "gate_story_v3_harding_3hz_flash_qc",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
             true,
         ),
         (DomainStratum::StudioStorytelling, _) => (
-            "rayquery_3dgs_deep_exr_oklab_continuity",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
             false,
         ),
 
-        (DomainStratum::VectorTypographyUi, 7..=8) => (
-            "hdr16f_acescg_vector_over_video_blend",
-            STRATUM_L0_CONTINUUM_FIELD,
-            SINK_MASK_DISPLAY_HDR0,
-            true,
-            false,
-        ),
         (DomainStratum::VectorTypographyUi, 24) => (
-            "c2pa_qecp_provenance_disclosure_aura",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
             true,
         ),
         (DomainStratum::VectorTypographyUi, _) => (
-            "bezier_oklab_coons_32script_msdf_charts",
             STRATUM_L0_CONTINUUM_FIELD,
             SINK_MASK_DISPLAY_HDR0,
             true,
@@ -459,19 +378,16 @@ pub fn canonical_256_archetype_catalog() -> Vec<ArchetypeDescriptor> {
     for stratum in ALL_DOMAIN_STRATA {
         let count = stratum.archetype_count();
         for idx in 1..=count {
-            let (
-                slug,
-                l0_l6_mask,
-                emf_sink_mask,
-                supports_mobile_webgl2_h0,
-                requires_sanctuary_gate,
-            ) = classify_archetype_metadata(stratum, idx);
+            let (l0_l6_mask, emf_sink_mask, supports_mobile_webgl2_h0, requires_sanctuary_gate) =
+                classify_archetype_flags(stratum, idx);
+            let (canonical_spec_name, wesl_kernel_fn) = ARCHETYPE_SPEC_AND_KERNEL_TABLE[opcode];
             let code = format!("{}-{idx:02}", stratum.prefix());
-            let forge_name = format!("{}.{slug}_{idx:02}", stratum.forge_namespace());
             out.push(ArchetypeDescriptor {
                 opcode_u8: opcode as u8,
                 code,
-                forge_name,
+                forge_name: canonical_spec_name.to_string(),
+                canonical_spec_name,
+                wesl_kernel_fn,
                 wesl_module: stratum.wesl_module(),
                 stratum,
                 l0_l6_mask,
@@ -488,12 +404,14 @@ pub fn canonical_256_archetype_catalog() -> Vec<ArchetypeDescriptor> {
 
 pub fn seal_domain_forge_certificate() -> ForgeDomainCertificate {
     let catalog = canonical_256_archetype_catalog();
-    let mut manifest_bytes = Vec::with_capacity(catalog.len() * 64);
+    let mut manifest_bytes = Vec::with_capacity(catalog.len() * 96);
     for entry in &catalog {
         manifest_bytes.push(entry.opcode_u8);
         manifest_bytes.extend_from_slice(entry.code.as_bytes());
         manifest_bytes.push(b':');
-        manifest_bytes.extend_from_slice(entry.forge_name.as_bytes());
+        manifest_bytes.extend_from_slice(entry.canonical_spec_name.as_bytes());
+        manifest_bytes.push(b'@');
+        manifest_bytes.extend_from_slice(entry.wesl_kernel_fn.as_bytes());
         manifest_bytes.push(entry.l0_l6_mask);
         manifest_bytes.push(entry.emf_sink_mask);
     }

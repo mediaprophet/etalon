@@ -1,3 +1,4 @@
+pub mod archetype_table;
 pub mod catalog;
 pub mod oracles;
 
@@ -64,13 +65,83 @@ pub fn link_with_etalon_domains(
 
 #[cfg(all(test, feature = "prism-validate"))]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::catalog::{
-        canonical_256_archetype_catalog, seal_domain_forge_certificate, STRATUM_L6_QUANTUM_PHYSICS,
+        canonical_256_archetype_catalog, seal_domain_forge_certificate, ALL_DOMAIN_STRATA,
+        STRATUM_L6_QUANTUM_PHYSICS,
     };
     use super::oracles::run_all_stage4_domain_oracles;
     use super::*;
     use crate::wesl_linker::{validate_linked_multi_backend, MultiBackendValidationConfig};
     use crate::FORGE_CACHE_MAGIC;
+
+    fn parse_fn_signature(module_src: &str, fn_name: &str) -> (Vec<String>, String) {
+        let needle = format!("fn {fn_name}(");
+        let start = module_src
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing fn {fn_name} in domain module"));
+        let after_open = &module_src[start + needle.len()..];
+        let close_paren = after_open
+            .find(')')
+            .unwrap_or_else(|| panic!("malformed parameter list for {fn_name}"));
+        let params_raw = &after_open[..close_paren];
+        let mut param_types = Vec::new();
+        for raw in params_raw.split(',') {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let (_, ty) = trimmed
+                .split_once(':')
+                .unwrap_or_else(|| panic!("missing ':' in param {trimmed} of {fn_name}"));
+            param_types.push(ty.trim().to_string());
+        }
+        let after_close = &after_open[close_paren + 1..];
+        let arrow = after_close
+            .find("->")
+            .unwrap_or_else(|| panic!("missing return type on {fn_name}"));
+        let after_arrow = &after_close[arrow + 2..];
+        let brace = after_arrow
+            .find('{')
+            .unwrap_or_else(|| panic!("missing body brace on {fn_name}"));
+        let ret_ty = after_arrow[..brace].trim().to_string();
+        (param_types, ret_ty)
+    }
+
+    fn arg_expr_for_type(ty: &str) -> &'static str {
+        match ty {
+            "f32" => "0.42",
+            "i32" => "3",
+            "u32" => "3u",
+            "bool" => "true",
+            "vec2<f32>" => "in.uv",
+            "vec2<u32>" => "vec2<u32>(3u, 5u)",
+            "vec3<f32>" => "vec3<f32>(in.uv, 0.5)",
+            "vec3<u32>" => "vec3<u32>(1u, 2u, 3u)",
+            "vec4<f32>" => "vec4<f32>(640.0, 545.0, 475.0, 415.0)",
+            "EmfEcologicalFlux16" => "sink1",
+            other => panic!("unhandled WESL test argument type: {other}"),
+        }
+    }
+
+    fn reduce_return_expr(var_name: &str, ret_ty: &str) -> String {
+        match ret_ty {
+            "f32" => var_name.to_string(),
+            "u32" => format!("f32({var_name}) * 1.0e-4"),
+            "vec2<f32>" => format!("({var_name}.x + {var_name}.y)"),
+            "vec2<u32>" => format!("f32({var_name}.x + {var_name}.y) * 1.0e-4"),
+            "vec3<f32>" => format!("({var_name}.x + {var_name}.y + {var_name}.z)"),
+            "vec4<f32>" => format!("({var_name}.x + {var_name}.y + {var_name}.z + {var_name}.w)"),
+            "vec4<u32>" => format!("f32({var_name}.x + {var_name}.w) * 1.0e-4"),
+            "EmfEcologicalFlux16" => format!("{var_name}.uv_par_nir_lwir_wm2.x * 1.0e-3"),
+            "PrevisMrtAovOutput64" => format!("{var_name}.beauty_proxy_rgba.x"),
+            t if t.starts_with("array<vec2<f32>,") => format!("{var_name}[0].x"),
+            t if t.starts_with("array<vec3<f32>,") => format!("{var_name}[0].x"),
+            t if t.starts_with("array<vec4<f32>,") => format!("{var_name}[0].x"),
+            other => panic!("unhandled WESL test return type: {other}"),
+        }
+    }
 
     #[test]
     fn canonical_256_catalog_and_stage4_oracles_seal_deterministic_certificate() {
@@ -79,7 +150,28 @@ mod tests {
         assert_eq!(catalog.first().unwrap().opcode_u8, 0x00);
         assert_eq!(catalog.last().unwrap().opcode_u8, 0xFF);
         assert_eq!(catalog[0].code, "OUT-01");
+        assert_eq!(
+            catalog[0].canonical_spec_name,
+            "etalon.out.aces_spectral_gamut_tonemap"
+        );
         assert_eq!(catalog[255].code, "VEC-24");
+        assert_eq!(
+            catalog[255].canonical_spec_name,
+            "etalon.vec.epistemic_citation_aura_disclosure"
+        );
+
+        let unique_specs: BTreeSet<&str> = catalog.iter().map(|a| a.canonical_spec_name).collect();
+        let unique_kernels: BTreeSet<&str> = catalog.iter().map(|a| a.wesl_kernel_fn).collect();
+        assert_eq!(
+            unique_specs.len(),
+            256,
+            "all 256 canonical spec names must be distinct"
+        );
+        assert_eq!(
+            unique_kernels.len(),
+            256,
+            "all 256 WESL kernel functions must be 1:1 distinct"
+        );
 
         let qnt_count = catalog
             .iter()
@@ -106,6 +198,98 @@ mod tests {
         assert_eq!(summary.kulisch_permutation_bit_diff, 0);
         assert_eq!(summary.sanctuary_egress_leak_norm, 0.0);
         assert_eq!(summary.harding_post_clamp_violations, 0);
+    }
+
+    #[test]
+    fn all_256_archetype_wesl_kernels_individually_invoke_and_lower_to_spirv_and_webgl2_es300() {
+        let catalog = canonical_256_archetype_catalog();
+        let mut verified_count = 0usize;
+
+        for stratum in ALL_DOMAIN_STRATA {
+            let entries: Vec<_> = catalog.iter().filter(|e| e.stratum == stratum).collect();
+            assert_eq!(entries.len(), stratum.archetype_count());
+            let mod_path = stratum.wesl_module();
+            let mod_src = ALL_WESL_DOMAIN_MODULES
+                .iter()
+                .find(|(m, _)| *m == mod_path)
+                .map(|(_, s)| *s)
+                .expect("registered domain source");
+
+            let import_list = entries
+                .iter()
+                .map(|e| e.wesl_kernel_fn)
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            let mut calls_wgsl = String::new();
+            for (idx, entry) in entries.iter().enumerate() {
+                let (params, ret_ty) = parse_fn_signature(mod_src, entry.wesl_kernel_fn);
+                let args = params
+                    .iter()
+                    .map(|t| arg_expr_for_type(t))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let var_name = format!("r_{idx}");
+                calls_wgsl.push_str(&format!(
+                    "    let {var_name} = {}({args});\n",
+                    entry.wesl_kernel_fn
+                ));
+                let reduced = reduce_return_expr(&var_name, &ret_ty);
+                calls_wgsl.push_str(&format!("    acc = acc + ({reduced}) * 1.0e-4;\n"));
+                verified_count += 1;
+            }
+
+            let harness = format!(
+                r#"
+import etalon::std::math::{{fullscreen_triangle_ndc, fullscreen_triangle_uv}};
+import etalon::std::containers::{{EmfEcologicalFlux16}};
+import {mod_path}::{{{import_list}}};
+
+struct VsOut {{
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {{
+    var o: VsOut;
+    o.pos = vec4<f32>(fullscreen_triangle_ndc(vid), 0.0, 1.0);
+    o.uv = fullscreen_triangle_uv(vid);
+    return o;
+}}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {{
+    var sink1: EmfEcologicalFlux16;
+    sink1.uv_par_nir_lwir_wm2 = vec4<f32>(20.0, 310.0, 280.0, 340.0);
+    var acc: f32 = 0.0;
+{calls_wgsl}
+    return vec4<f32>(acc, acc * 0.5, acc * 0.25, 1.0);
+}}
+"#
+            );
+
+            let entry_name = format!(
+                "etalon::test::domain_256_{}",
+                stratum.prefix().to_lowercase()
+            );
+            let linked = link_with_etalon_domains(&entry_name, &harness, &BTreeMap::new())
+                .unwrap_or_else(|e| panic!("failed to link {}: {e}", stratum.prefix()));
+            let cfg = MultiBackendValidationConfig::default();
+            let report = validate_linked_multi_backend(&linked.wgsl, &cfg).unwrap_or_else(|e| {
+                panic!(
+                    "failed WGSL/SPIR-V/WebGL2 GLSL ES 3.00 validation for {}: {e}",
+                    stratum.prefix()
+                )
+            });
+            assert_eq!(report.entry_points.len(), 2);
+            assert_eq!(report.glsl_es300_sources.len(), 2);
+            for glsl in &report.glsl_es300_sources {
+                assert!(glsl.source.starts_with("#version 300 es"));
+            }
+        }
+
+        assert_eq!(verified_count, 256);
     }
 
     #[test]

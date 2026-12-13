@@ -1,7 +1,13 @@
 import etalon::anvil::overrides::{ANVIL_HW_PROFILE, SANCTUARY_VIS_ONLY_GATE};
 import etalon::std::math::{ETALON_TAU, safe_normalize3};
+import etalon::std::color::{tonemap_agx_punchy};
+import etalon::std::emf_observer::{emf_xyz_to_rec2020};
 
-// OUT-02: Planetarium fulldome equidistant fisheye ray (fov_rad typically 3.14159 for 180-deg dome, 6.28318 for 360-deg)
+fn out01_aces_rec2020_agx_tonemap(cie_xyz: vec3<f32>, exposure_ev: f32) -> vec3<f32> {
+    let rec2020 = max(emf_xyz_to_rec2020(cie_xyz) * exp2(clamp(exposure_ev, -12.0, 12.0)), vec3<f32>(0.0));
+    return tonemap_agx_punchy(rec2020);
+}
+
 fn out02_fulldome_fisheye_ray(ndc_xy: vec2<f32>, fov_rad: f32) -> vec4<f32> {
     let r = length(ndc_xy);
     let inside_dome = step(r, 1.0);
@@ -12,7 +18,6 @@ fn out02_fulldome_fisheye_ray(ndc_xy: vec2<f32>, fov_rad: f32) -> vec4<f32> {
     return vec4<f32>(dir, inside_dome);
 }
 
-// OUT-02: Off-axis ICVFX LED-volume inner-frustum UV projection with edge feathering
 fn out02_icvfx_frustum_uv(wall_uv: vec2<f32>, tracker_offset_uv: vec2<f32>, frustum_scale: vec2<f32>) -> vec3<f32> {
     let shifted = (wall_uv - vec2<f32>(0.5) - tracker_offset_uv) * max(frustum_scale, vec2<f32>(0.05)) + vec2<f32>(0.5);
     let edge_x = smoothstep(0.0, 0.04, shifted.x) * (1.0 - smoothstep(0.96, 1.0, shifted.x));
@@ -20,7 +25,6 @@ fn out02_icvfx_frustum_uv(wall_uv: vec2<f32>, tracker_offset_uv: vec2<f32>, frus
     return vec3<f32>(clamp(shifted, vec2<f32>(0.0), vec2<f32>(1.0)), edge_x * edge_y);
 }
 
-// OUT-03: 5D Plenoptic multi-view lenticular quilt UV + view-cone azimuth offset
 fn out03_plenoptic_quilt_uv(quilt_uv: vec2<f32>, cols: u32, rows: u32, view_cone_rad: f32) -> vec3<f32> {
     let c = max(f32(cols), 1.0);
     let r = max(f32(rows), 1.0);
@@ -33,7 +37,6 @@ fn out03_plenoptic_quilt_uv(quilt_uv: vec2<f32>, cols: u32, rows: u32, view_cone
     return vec3<f32>(local_uv, view_norm * view_cone_rad);
 }
 
-// OUT-03: Spatial Light Modulator (SLM) Angular-Spectrum propagation phase (micrometer-scaled, < 15,000 ALU)
 fn out03_cgh_angular_spectrum_phase(fx_per_um: f32, fy_per_um: f32, lambda_nm: f32, z_mm: f32) -> f32 {
     let wl_um = max(lambda_nm * 0.001, 0.25);
     let u = fx_per_um * wl_um;
@@ -44,7 +47,6 @@ fn out03_cgh_angular_spectrum_phase(fx_per_um: f32, fy_per_um: f32, lambda_nm: f
     return cycles * ETALON_TAU;
 }
 
-// OUT-04: OpenXR eye-tracked radial foveated UV density remap (bijective inverse-smooth radial warp)
 fn out04_foveated_xr_remap(uv: vec2<f32>, gaze_uv: vec2<f32>, inner_radius: f32, periphery_compression: f32) -> vec2<f32> {
     let delta = uv - gaze_uv;
     let dist = length(delta);
@@ -54,7 +56,6 @@ fn out04_foveated_xr_remap(uv: vec2<f32>, gaze_uv: vec2<f32>, inner_radius: f32,
     return clamp(gaze_uv + dir * warped_r, vec2<f32>(0.0), vec2<f32>(1.0));
 }
 
-// OUT-05: ITU-R BT.1702 / Harding (< 3.0 Hz, <= 0.10 relative luminance delta per frame) photosensitive flash clamp
 fn out05_harding_flash_duty_of_care_clamp(
     curr_linear_rgb: vec3<f32>,
     prev_linear_rgb: vec3<f32>,
@@ -73,7 +74,6 @@ fn out05_harding_flash_duty_of_care_clamp(
     return select(curr_linear_rgb, regulated, needs_clamp);
 }
 
-// OUT-05: Neurodivergent / Trauma-Safe peripheral vestibular optical-flow shear damper
 fn out05_vestibular_shear_damper(
     curr_linear_rgb: vec3<f32>,
     history_linear_rgb: vec3<f32>,
@@ -88,4 +88,14 @@ fn out05_vestibular_shear_damper(
     let calmed = mix(history_linear_rgb, calm_luma, 0.25 * blend);
     let hw_scale = select(1.0, 0.95, (ANVIL_HW_PROFILE == 0u) && SANCTUARY_VIS_ONLY_GATE);
     return mix(curr_linear_rgb, calmed, blend * hw_scale);
+}
+
+fn out06_webgl2_single_tu_atlas_uv(local_uv: vec2<f32>, slot_idx: u32, grid_dim: u32, guard_uv: f32) -> vec2<f32> {
+    let g = max(grid_dim, 1u);
+    let gx = f32(slot_idx % g);
+    let gy = f32((slot_idx / g) % g);
+    let inv_g = 1.0 / f32(g);
+    let pad = clamp(guard_uv, 0.0, 0.25);
+    let safe_local = mix(vec2<f32>(pad), vec2<f32>(1.0 - pad), clamp(local_uv, vec2<f32>(0.0), vec2<f32>(1.0)));
+    return (vec2<f32>(gx, gy) + safe_local) * inv_g;
 }
