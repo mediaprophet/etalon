@@ -47,6 +47,7 @@ toi = "toi"
 matric = "matric"
 MOR = "MOR"
 thi = "thi"
+mis = "mis"
 
 # A DXC command line argument
 Fo = "Fo"
@@ -87,6 +88,7 @@ SEH = "SEH"
 CLL = "CLL"
 Healthire = "Healthire"
 REASY = "REASY"
+mis = "mis"
 
 [type.rust.extend-identifiers]
 ba = "ba"
