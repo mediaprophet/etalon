@@ -1077,9 +1077,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let fresnel4 = maxwell_fresnel_stokes4(n_dot_v, n_env, ior4, pol_gain, pol_angle);
     let calm_eddy_mask = clamp(1.0 - local_speed * 0.45, 0.0, 1.0) * (1.0 - cascade_factor);
     let airy4 = thin_film_airy4(aqua_env.surface_films.x * calm_eddy_mask, aqua_env.surface_films.y, n_dot_v, shifted_lambdas);
-    let grazing_cap = mix(0.62, 0.96, dist_atten);
-    let refl_strength = max(water.quality.y, select(0.24, 0.40, tier >= 0.5));
-    let refl_spec4 = clamp((fresnel4 + airy4 * 0.35) * (refl_strength / 0.42), vec4<f32>(0.0), vec4<f32>(grazing_cap));
+    let grazing_cap = mix(0.32, 0.52, dist_atten);
+    let refl_strength = max(water.quality.y, select(0.18, 0.28, tier >= 0.5));
+    let refl_spec4 = clamp((fresnel4 + airy4 * 0.25) * (refl_strength / 0.52), vec4<f32>(0.0), vec4<f32>(grazing_cap));
     let reflection_rgb = clamp(integrate_hero4_to_linear_srgb(shifted_lambdas, refl_spec4), vec3<f32>(0.0), vec3<f32>(grazing_cap));
     let reflection_scalar = clamp(dot(reflection_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, grazing_cap);
 
@@ -1130,9 +1130,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let reflected_ray = reflect(-view_dir, normal);
     let sky_elev = clamp(reflected_ray.y, 0.0, 1.0);
     let sun_azim = pow(max(dot(safe_norm3(vec3<f32>(reflected_ray.x, max(reflected_ray.y, 0.02), reflected_ray.z), sun_dir), sun_dir), 0.0), 6.0);
-    let atm_horizon = select(vec3<f32>(0.74, 0.80, 0.80), mix(vec3<f32>(0.74, 0.80, 0.80), atmosphere.fog_color_density.rgb, 0.45), atmosphere.height.w > 0.5);
-    let horizon_sky = mix(atm_horizon, vec3<f32>(0.92, 0.86, 0.74), sun_azim * 0.45);
-    let zenith_sky = mix(vec3<f32>(0.18, 0.42, 0.72), vec3<f32>(0.12, 0.36, 0.68), profile.pelagic_mix);
+    let atm_horizon = select(vec3<f32>(0.36, 0.56, 0.72), mix(vec3<f32>(0.36, 0.56, 0.72), atmosphere.fog_color_density.rgb * 0.72, 0.35), atmosphere.height.w > 0.5);
+    let horizon_sky = mix(atm_horizon, vec3<f32>(0.68, 0.72, 0.66), sun_azim * 0.32);
+    let zenith_sky = mix(vec3<f32>(0.10, 0.32, 0.58), vec3<f32>(0.08, 0.28, 0.56), profile.pelagic_mix);
     let reflected_tint = mix(horizon_sky, zenith_sky, pow(max(sky_elev, 0.0), 0.65));
     let tier_refl_scale = select(0.88, 1.0, tier >= 0.5);
     var surface_rgb = mix(base_tint, reflected_tint, reflection_rgb * tier_refl_scale);
