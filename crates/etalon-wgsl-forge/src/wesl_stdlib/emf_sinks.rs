@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
+#[cfg(feature = "prism-validate")]
 use std::mem::{align_of, offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "prism-validate")]
-use crate::layout_verifier::{verify_wgsl_struct_layout, LayoutMismatchError, VerifiedStructLayout};
+use crate::layout_verifier::{
+    verify_wgsl_struct_layout, LayoutMismatchError, VerifiedStructLayout,
+};
 
 use super::host_types::{EmfSurfaceSpectrum64, EMF_BAND_ALL_BIOPHYSICAL};
 
@@ -133,7 +136,11 @@ impl EmfConsumerSinkMode {
             Self::OfflineScientificHyperspectralExport => {
                 let bands = requested_hyperspectral_bands.clamp(8, 512);
                 let passes = bands.div_ceil(4);
-                let bpp = if caps.has_ext_color_buffer_float { 4 } else { 2 };
+                let bpp = if caps.has_ext_color_buffer_float {
+                    4
+                } else {
+                    2
+                };
                 EmfSinkRouteDecision {
                     sink_mode: self,
                     vram_contract: EmfVramContract::WebGl2MultiPassHyperspectralFbo {
@@ -187,7 +194,11 @@ fn wyman_cmf_xyz(lambda_nm: f32) -> [f32; 3] {
     let y2 = 0.286 * (-0.5 * ((lambda_nm - 530.9) / 16.3).powi(2)).exp();
     let z1 = 1.217 * (-0.5 * ((lambda_nm - 437.0) / 11.8).powi(2)).exp();
     let z2 = 0.681 * (-0.5 * ((lambda_nm - 459.0) / 26.0).powi(2)).exp();
-    [(x1 + x2 + x3).max(0.0), (y1 + y2).max(0.0), (z1 + z2).max(0.0)]
+    [
+        (x1 + x2 + x3).max(0.0),
+        (y1 + y2).max(0.0),
+        (z1 + z2).max(0.0),
+    ]
 }
 
 pub fn eval_emf_surface_reflectance(surface: &EmfSurfaceSpectrum64, lambda_nm: f32) -> f32 {
@@ -233,7 +244,8 @@ pub fn integrate_surface_xyz_under_spd(
     ]
 }
 
-pub fn build_metameric_eucalyptus_and_iron_soil_pair() -> (EmfSurfaceSpectrum64, EmfSurfaceSpectrum64) {
+pub fn build_metameric_eucalyptus_and_iron_soil_pair(
+) -> (EmfSurfaceSpectrum64, EmfSurfaceSpectrum64) {
     // Dry Eucalyptus leaf litter: concave olive-tan peak near 585nm (7.6% blue, 23% olive, 52% NIR lignin/cellulose red-edge)
     let eucalyptus_litter = EmfSurfaceSpectrum64 {
         e0_visible_basis: [-3.8, 3.9, -2.05, 0.08],

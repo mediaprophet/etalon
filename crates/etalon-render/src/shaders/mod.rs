@@ -149,8 +149,9 @@ mod emf_tests {
         ];
 
         for (name, src) in catalog {
-            let module = prism::front::wgsl::parse_str(src)
-                .unwrap_or_else(|e| panic!("WGSL parse failed for `{name}`:\n{}", e.emit_to_string(src)));
+            let module = prism::front::wgsl::parse_str(src).unwrap_or_else(|e| {
+                panic!("WGSL parse failed for `{name}`:\n{}", e.emit_to_string(src))
+            });
             prism::valid::Validator::new(
                 prism::valid::ValidationFlags::all(),
                 prism::valid::Capabilities::all(),
@@ -165,11 +166,11 @@ mod emf_tests {
 
     #[test]
     fn all_wesl_emf_desktop_and_mobile_shaders_pass_prism_webgl2_es300_sanitizer() {
-        use std::collections::BTreeMap;
         use crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300;
         use etalon_wgsl_forge::wesl_stdlib::emf_sinks::EmfConsumerSinkMode;
         use etalon_wgsl_forge::wesl_stdlib::link_with_etalon_stdlib;
         use etalon_wgsl_forge::wesl_stdlib::showcase::build_validated_showcase_bundle;
+        use std::collections::BTreeMap;
 
         let bundle = build_validated_showcase_bundle(None, &BTreeMap::new())
             .expect("WESL EMF showcase bundle must link");
@@ -180,10 +181,16 @@ mod emf_tests {
                 ("desktop_webgl2", entry.wgsl.as_str()),
                 ("mobile_webgl2", entry.mobile_wgsl.as_str()),
             ] {
-                let vs = compile_wgsl_to_glsl_es300(wgsl_src, "vs_main", prism::ShaderStage::Vertex)
-                    .unwrap_or_else(|e| panic!("{}/{profile_label} VS failed prism_webgl2: {e}", entry.slug));
-                let fs = compile_wgsl_to_glsl_es300(wgsl_src, "fs_main", prism::ShaderStage::Fragment)
-                    .unwrap_or_else(|e| panic!("{}/{profile_label} FS failed prism_webgl2: {e}", entry.slug));
+                let vs =
+                    compile_wgsl_to_glsl_es300(wgsl_src, "vs_main", prism::ShaderStage::Vertex)
+                        .unwrap_or_else(|e| {
+                            panic!("{}/{profile_label} VS failed prism_webgl2: {e}", entry.slug)
+                        });
+                let fs =
+                    compile_wgsl_to_glsl_es300(wgsl_src, "fs_main", prism::ShaderStage::Fragment)
+                        .unwrap_or_else(|e| {
+                            panic!("{}/{profile_label} FS failed prism_webgl2: {e}", entry.slug)
+                        });
                 assert!(vs.source.starts_with("#version 300 es"));
                 assert!(fs.source.starts_with("#version 300 es"));
                 assert!(fs.source.contains("precision highp float;"));
@@ -221,10 +228,12 @@ fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32> {
 "#;
         let mut flags = BTreeMap::new();
         EmfConsumerSinkMode::EcologicalBandIntegrals.populate_wesl_flags(&mut flags, true);
-        let linked = link_with_etalon_stdlib("etalon::render::mobile_sink1_fbo", sink1_mobile_src, &flags)
-            .expect("mobile Sink 1 FBO WESL must link");
-        let fs_sink1 = compile_wgsl_to_glsl_es300(&linked.wgsl, "fs_main", prism::ShaderStage::Fragment)
-            .expect("mobile Sink 1 FBO must pass prism_webgl2 sanitizer");
+        let linked =
+            link_with_etalon_stdlib("etalon::render::mobile_sink1_fbo", sink1_mobile_src, &flags)
+                .expect("mobile Sink 1 FBO WESL must link");
+        let fs_sink1 =
+            compile_wgsl_to_glsl_es300(&linked.wgsl, "fs_main", prism::ShaderStage::Fragment)
+                .expect("mobile Sink 1 FBO must pass prism_webgl2 sanitizer");
         assert_eq!(fs_sink1.emulated_storage_bindings.len(), 1);
         assert!(fs_sink1.emulated_storage_bindings[0].texture_unit < 14);
         assert!(fs_sink1.source.contains("usampler2D"));
@@ -232,9 +241,9 @@ fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32> {
 
     #[test]
     fn all_product_render_atlas_and_qualiaportal_passes_compile_to_webgl2_es300() {
-        use std::collections::BTreeMap;
         use crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300;
         use etalon_wgsl_forge::wesl_stdlib::link_with_etalon_stdlib;
+        use std::collections::BTreeMap;
 
         // 1. Certify core etalon-render production vertex/fragment passes under SanitizeProfile::WebGl2Es300
         let product_passes: &[(&str, &str)] = &[
@@ -259,15 +268,25 @@ fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32> {
                 .unwrap_or_else(|e| panic!("{label} parse failed: {e}"));
             let mut checked = 0usize;
             for ep in &module.entry_points {
-                if ep.stage == prism::ShaderStage::Vertex || ep.stage == prism::ShaderStage::Fragment {
+                if ep.stage == prism::ShaderStage::Vertex
+                    || ep.stage == prism::ShaderStage::Fragment
+                {
                     let compiled = compile_wgsl_to_glsl_es300(wgsl, &ep.name, ep.stage)
-                        .unwrap_or_else(|e| panic!("product pass `{label}` {:?} `{}` failed WebGL2 ES300: {e}", ep.stage, ep.name));
+                        .unwrap_or_else(|e| {
+                            panic!(
+                                "product pass `{label}` {:?} `{}` failed WebGL2 ES300: {e}",
+                                ep.stage, ep.name
+                            )
+                        });
                     assert!(compiled.source.starts_with("#version 300 es"));
                     assert!(compiled.emulated_storage_bindings.len() <= 14);
                     checked += 1;
                 }
             }
-            assert!(checked >= 1, "`{label}` must contain at least one VS/FS entry point");
+            assert!(
+                checked >= 1,
+                "`{label}` must contain at least one VS/FS entry point"
+            );
         }
 
         // 2. Certify OUT-06 Single-Texture-Unit (1-TU) Morton Compat Atlas WESL Shader
@@ -305,10 +324,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return emf_pack_hdr_rgbm8(hdr.xyz * profile_gain);
 }
 "#;
-        let linked_out06 = link_with_etalon_stdlib("etalon::render::out06_test", out06_src, &BTreeMap::new())
-            .expect("OUT-06 1-TU Morton atlas must link");
-        let fs_out06 = compile_wgsl_to_glsl_es300(&linked_out06.wgsl, "fs_main", prism::ShaderStage::Fragment)
-            .expect("OUT-06 1-TU Morton atlas must compile to WebGL2 GLSL ES 3.00");
+        let linked_out06 =
+            link_with_etalon_stdlib("etalon::render::out06_test", out06_src, &BTreeMap::new())
+                .expect("OUT-06 1-TU Morton atlas must link");
+        let fs_out06 =
+            compile_wgsl_to_glsl_es300(&linked_out06.wgsl, "fs_main", prism::ShaderStage::Fragment)
+                .expect("OUT-06 1-TU Morton atlas must compile to WebGL2 GLSL ES 3.00");
         assert_eq!(fs_out06.emulated_storage_bindings.len(), 0);
         assert!(fs_out06.source.starts_with("#version 300 es"));
 
@@ -319,22 +340,28 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let holo_p = portal_root.join("runtime/plenum_holo_raymarch.wgsl");
         if tile_p.exists() && holo_p.exists() {
             let tile_wgsl = std::fs::read_to_string(&tile_p).unwrap();
-            let tile_vs = compile_wgsl_to_glsl_es300(&tile_wgsl, "vs_main", prism::ShaderStage::Vertex)
-                .expect("QualiaPortal etalon_tile_emf_v1_1 VS must pass WebGL2 ES 3.00");
-            let tile_fs = compile_wgsl_to_glsl_es300(&tile_wgsl, "fs_main", prism::ShaderStage::Fragment)
-                .expect("QualiaPortal etalon_tile_emf_v1_1 FS must pass WebGL2 ES 3.00");
+            let tile_vs =
+                compile_wgsl_to_glsl_es300(&tile_wgsl, "vs_main", prism::ShaderStage::Vertex)
+                    .expect("QualiaPortal etalon_tile_emf_v1_1 VS must pass WebGL2 ES 3.00");
+            let tile_fs =
+                compile_wgsl_to_glsl_es300(&tile_wgsl, "fs_main", prism::ShaderStage::Fragment)
+                    .expect("QualiaPortal etalon_tile_emf_v1_1 FS must pass WebGL2 ES 3.00");
             assert!(tile_vs.source.starts_with("#version 300 es"));
             assert!(tile_fs.source.starts_with("#version 300 es"));
 
             let holo_wgsl = std::fs::read_to_string(&holo_p).unwrap();
-            let holo_vs = compile_wgsl_to_glsl_es300(&holo_wgsl, "vs_holo_proxy", prism::ShaderStage::Vertex)
-                .expect("QualiaPortal plenum_holo_raymarch VS must pass WebGL2 ES 3.00");
-            let holo_fs = compile_wgsl_to_glsl_es300(&holo_wgsl, "fs_holo_raymarch", prism::ShaderStage::Fragment)
-                .expect("QualiaPortal plenum_holo_raymarch FS must pass WebGL2 ES 3.00");
+            let holo_vs =
+                compile_wgsl_to_glsl_es300(&holo_wgsl, "vs_holo_proxy", prism::ShaderStage::Vertex)
+                    .expect("QualiaPortal plenum_holo_raymarch VS must pass WebGL2 ES 3.00");
+            let holo_fs = compile_wgsl_to_glsl_es300(
+                &holo_wgsl,
+                "fs_holo_raymarch",
+                prism::ShaderStage::Fragment,
+            )
+            .expect("QualiaPortal plenum_holo_raymarch FS must pass WebGL2 ES 3.00");
             assert!(holo_vs.source.starts_with("#version 300 es"));
             assert!(holo_fs.source.starts_with("#version 300 es"));
             assert!(holo_fs.source.contains("gl_FragDepth"));
         }
     }
 }
-

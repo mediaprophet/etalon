@@ -256,21 +256,20 @@ fn compile_parsed_entry_point(
 
     let empty_constants = prism::back::PipelineConstants::default();
     let constants = pipeline_constants.unwrap_or(&empty_constants);
-    let (lowered_module, lowered_info) =
-        if !module.overrides.is_empty() || !constants.is_empty() {
-            prism::back::pipeline_constants::process_overrides(
-                module,
-                &sanitized.info,
-                Some((stage, entry_point)),
-                constants,
-            )
-            .map_err(|e| CompileError::GlslEmit(format!("pipeline override lowering failed: {e}")))?
-        } else {
-            (
-                std::borrow::Cow::Borrowed(module),
-                std::borrow::Cow::Borrowed(&sanitized.info),
-            )
-        };
+    let (lowered_module, lowered_info) = if !module.overrides.is_empty() || !constants.is_empty() {
+        prism::back::pipeline_constants::process_overrides(
+            module,
+            &sanitized.info,
+            Some((stage, entry_point)),
+            constants,
+        )
+        .map_err(|e| CompileError::GlslEmit(format!("pipeline override lowering failed: {e}")))?
+    } else {
+        (
+            std::borrow::Cow::Borrowed(module),
+            std::borrow::Cow::Borrowed(&sanitized.info),
+        )
+    };
 
     let options = Options {
         version: Version::Embedded {

@@ -85,7 +85,10 @@ mod tests {
             .iter()
             .filter(|a| (a.l0_l6_mask & STRATUM_L6_QUANTUM_PHYSICS) != 0)
             .count();
-        assert_eq!(qnt_count, 15, "14 QNT-01..14 + FAU-32 avian cryptochrome = 15 L6 archetypes");
+        assert_eq!(
+            qnt_count, 15,
+            "14 QNT-01..14 + FAU-32 avian cryptochrome = 15 L6 archetypes"
+        );
 
         let cert_a = seal_domain_forge_certificate();
         let cert_b = seal_domain_forge_certificate();
@@ -96,7 +99,8 @@ mod tests {
         assert_eq!(cert_a.wesl_sources_crc32c, cert_b.wesl_sources_crc32c);
         assert_ne!(cert_a.catalog_crc32c, 0);
 
-        let summary = run_all_stage4_domain_oracles().expect("all 8 Stage 4 physics/fiduciary oracles must pass");
+        let summary = run_all_stage4_domain_oracles()
+            .expect("all 8 Stage 4 physics/fiduciary oracles must pass");
         assert!(summary.energy_passivity_max_sum <= 1.0 + 1.0e-5);
         assert!(summary.stokes_min_slack >= -1.0e-5);
         assert_eq!(summary.kulisch_permutation_bit_diff, 0);
@@ -189,8 +193,9 @@ fn fs_domains(in: VsOut) -> @location(0) vec4<f32> {
         .expect("umbrella shader importing all 11 WESL domains must link cleanly");
 
         let cfg = MultiBackendValidationConfig::default();
-        let report = validate_linked_multi_backend(&linked.wgsl, &cfg)
-            .expect("all 11 WESL domains must validate across WGSL, SPIR-V, and WebGL2 GLSL ES 3.00");
+        let report = validate_linked_multi_backend(&linked.wgsl, &cfg).expect(
+            "all 11 WESL domains must validate across WGSL, SPIR-V, and WebGL2 GLSL ES 3.00",
+        );
         assert_eq!(report.entry_points.len(), 2);
         assert_eq!(report.glsl_es300_sources.len(), 2);
         for glsl in &report.glsl_es300_sources {

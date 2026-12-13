@@ -116,11 +116,9 @@ pub use frame_lock::{
     CompanionDeviceRole, CompanionSyncMessage, ConicalDomeWedge, FrameLockPacket, FrustumWedge,
     FRAME_LOCK_MAGIC, FRAME_LOCK_VERSION,
 };
+#[cfg(feature = "gpu")]
+pub use gpu_timestamp_profiler::GpuTimestampProfiler;
 pub use gpu_timestamp_profiler::{
     decode_timestamp_pairs_to_report, GpuFrameTimingReport, GpuPassTimingSample,
     TARGET_FRAME_BUDGET_MS,
 };
-#[cfg(feature = "gpu")]
-pub use gpu_timestamp_profiler::GpuTimestampProfiler;
-
-

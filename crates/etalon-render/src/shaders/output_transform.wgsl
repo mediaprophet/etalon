@@ -82,13 +82,21 @@ fn ign_triangular_dither_ot(pixel_xy: vec2<f32>, strength: f32) -> vec3<f32> {
     return vec3<f32>(tri, -tri * 0.85, tri * 0.92);
 }
 
+fn qualia_balance_scene_linear(
+    scene_linear: vec3<f32>,
+    exposure: f32,
+    white_balance_gains: vec3<f32>
+) -> vec3<f32> {
+    return max(scene_linear * exposure * white_balance_gains, vec3<f32>(0.0));
+}
+
 fn qualia_sdr_output(
     scene_linear: vec3<f32>,
     exposure: f32,
     white_balance_gains: vec3<f32>,
     surface_is_srgb: f32
 ) -> vec3<f32> {
-    let display_linear = pbr_neutral_v1(scene_linear * exposure * white_balance_gains);
+    let display_linear = pbr_neutral_v1(qualia_balance_scene_linear(scene_linear, exposure, white_balance_gains));
     return select(linear_to_srgb(display_linear), display_linear, surface_is_srgb > 0.5);
 }
 
@@ -101,7 +109,7 @@ fn qualia_sdr_output_graded(
     dither_strength: f32,
     pixel_xy: vec2<f32>
 ) -> vec3<f32> {
-    let balanced = max(scene_linear * exposure * white_balance_gains, vec3<f32>(0.0));
+    let balanced = qualia_balance_scene_linear(scene_linear, exposure, white_balance_gains);
     let c_pbr = pbr_neutral_v1(balanced);
     let c_agx = tonemap_agx_ot(balanced);
     let c_aces = tonemap_aces_filmic_ot(balanced);

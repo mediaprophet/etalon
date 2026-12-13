@@ -172,8 +172,12 @@ fn cs_agent_flux(@builtin(global_invocation_id) gid: vec3<u32>) {
 "#;
         let mut agent_flags = BTreeMap::new();
         EmfConsumerSinkMode::EcologicalBandIntegrals.populate_wesl_flags(&mut agent_flags, false);
-        let linked_cs = link_with_etalon_stdlib("etalon::test::emf_agent_sink1", compute_agent_src, &agent_flags)
-            .expect("Sink 1 @compute ecological band-integral WESL must link");
+        let linked_cs = link_with_etalon_stdlib(
+            "etalon::test::emf_agent_sink1",
+            compute_agent_src,
+            &agent_flags,
+        )
+        .expect("Sink 1 @compute ecological band-integral WESL must link");
         let cs_cfg = MultiBackendValidationConfig {
             validate_glsl_es300: false,
             ..Default::default()
@@ -213,7 +217,8 @@ fn fs_agent_fbo(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32
 }
 "#;
         let mut mobile_agent_flags = BTreeMap::new();
-        EmfConsumerSinkMode::EcologicalBandIntegrals.populate_wesl_flags(&mut mobile_agent_flags, true);
+        EmfConsumerSinkMode::EcologicalBandIntegrals
+            .populate_wesl_flags(&mut mobile_agent_flags, true);
         let linked_mobile_fbo = link_with_etalon_stdlib(
             "etalon::test::emf_agent_sink1_webgl2_fbo",
             mobile_fbo_agent_src,
@@ -277,7 +282,10 @@ fn fs_agent_fbo(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32
         let euc_nir = eval_emf_surface_reflectance(&eucalyptus, 850.0);
         let soil_nir = eval_emf_surface_reflectance(&iron_soil, 850.0);
 
-        assert!(noon_dist < 0.015, "Metameric pair must match closely under noon sunlight (dist={noon_dist})");
+        assert!(
+            noon_dist < 0.015,
+            "Metameric pair must match closely under noon sunlight (dist={noon_dist})"
+        );
         assert!(
             smoke_x_ratio_shift > 0.06,
             "Metameric pair must diverge in red tristimulus response under bushfire smoke (ratio_shift={smoke_x_ratio_shift})"
@@ -362,8 +370,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         flags.insert("OBSERVER_GAMUT_REC2020".to_string(), false);
         let linked = link_with_etalon_stdlib("etalon::test::emf_four_layer", entry, &flags)
             .expect("4-layer WESL EMF stdlib must link cleanly");
-        let report = validate_linked_multi_backend(&linked.wgsl, &MultiBackendValidationConfig::default())
-            .expect("linked 4-layer WESL EMF stdlib must pass WGSL, SPIR-V, and WebGL2 GLSL ES 3.00");
+        let report =
+            validate_linked_multi_backend(&linked.wgsl, &MultiBackendValidationConfig::default())
+                .expect(
+                "linked 4-layer WESL EMF stdlib must pass WGSL, SPIR-V, and WebGL2 GLSL ES 3.00",
+            );
         assert_eq!(report.entry_points, vec!["fs_main", "vs_main"]);
         assert!(report.spirv_words.is_some());
         assert_eq!(report.glsl_es300_sources.len(), 2);
@@ -379,22 +390,40 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     #[test]
     fn all_six_flagship_showcase_shaders_validate_multi_backend() {
         let flags = BTreeMap::new();
-        let bundle = showcase::build_validated_showcase_bundle(None, &flags)
-            .expect("all 6 flagship WESL showcase shaders must pass WGSL, SPIR-V, and GLSL ES 3.00");
+        let bundle = showcase::build_validated_showcase_bundle(None, &flags).expect(
+            "all 6 flagship WESL showcase shaders must pass WGSL, SPIR-V, and GLSL ES 3.00",
+        );
         assert_eq!(bundle.len(), 6);
-        let dump_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/wesl_linked");
+        let dump_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/wesl_linked");
         let glsl_dir = dump_dir.join("webgl2_es300");
         std::fs::create_dir_all(&glsl_dir).unwrap();
         for entry in &bundle {
-            let vs = entry.glsl_es300_vs.as_ref().expect("missing GLSL ES 300 VS");
-            let fs = entry.glsl_es300_fs.as_ref().expect("missing GLSL ES 300 FS");
-            let mobile_fs = entry.glsl_es300_mobile_fs.as_ref().expect("missing mobile GLSL ES 300 FS");
+            let vs = entry
+                .glsl_es300_vs
+                .as_ref()
+                .expect("missing GLSL ES 300 VS");
+            let fs = entry
+                .glsl_es300_fs
+                .as_ref()
+                .expect("missing GLSL ES 300 FS");
+            let mobile_fs = entry
+                .glsl_es300_mobile_fs
+                .as_ref()
+                .expect("missing mobile GLSL ES 300 FS");
             assert!(vs.starts_with("#version 300 es") && fs.starts_with("#version 300 es"));
-            assert!(fs.contains("precision highp float;") && mobile_fs.contains("precision highp float;"));
+            assert!(
+                fs.contains("precision highp float;")
+                    && mobile_fs.contains("precision highp float;")
+            );
             std::fs::write(dump_dir.join(format!("{}.wgsl", entry.slug)), &entry.wgsl).unwrap();
             std::fs::write(glsl_dir.join(format!("{}.vert.es300.glsl", entry.slug)), vs).unwrap();
             std::fs::write(glsl_dir.join(format!("{}.frag.es300.glsl", entry.slug)), fs).unwrap();
-            std::fs::write(glsl_dir.join(format!("{}.mobile.frag.es300.glsl", entry.slug)), mobile_fs).unwrap();
+            std::fs::write(
+                glsl_dir.join(format!("{}.mobile.frag.es300.glsl", entry.slug)),
+                mobile_fs,
+            )
+            .unwrap();
         }
     }
 }

@@ -12,7 +12,13 @@ pub struct Stage4OracleSummary {
     pub harding_post_clamp_violations: u32,
 }
 
-fn prospect_leaf_refl_trans(lambda_nm: f32, chl: f32, ewt: f32, lma: f32, n_layers: f32) -> (f32, f32) {
+fn prospect_leaf_refl_trans(
+    lambda_nm: f32,
+    chl: f32,
+    ewt: f32,
+    lma: f32,
+    n_layers: f32,
+) -> (f32, f32) {
     let chl_blue = (-0.5 * ((lambda_nm - 445.0) * 0.028).powi(2)).exp();
     let chl_red = (-0.5 * ((lambda_nm - 672.0) * 0.042).powi(2)).exp();
     let swir_h2o = (-0.5 * ((lambda_nm - 1450.0) * 0.006).powi(2)).exp()
@@ -37,7 +43,15 @@ fn enforce_stokes_passivity(i_total: f32, quv: [f32; 3]) -> [f32; 3] {
     }
 }
 
-fn swe_rusanov_flux(h_l: f32, hu_l: f32, z_l: f32, h_r: f32, hu_r: f32, z_r: f32, g: f32) -> (f32, f32) {
+fn swe_rusanov_flux(
+    h_l: f32,
+    hu_l: f32,
+    z_l: f32,
+    h_r: f32,
+    hu_r: f32,
+    z_r: f32,
+    g: f32,
+) -> (f32, f32) {
     let z_star = z_l.max(z_r);
     let hl = (h_l + z_l - z_star).max(0.0);
     let hr = (h_r + z_r - z_star).max(0.0);
@@ -47,12 +61,17 @@ fn swe_rusanov_flux(h_l: f32, hu_l: f32, z_l: f32, h_r: f32, hu_r: f32, z_r: f32
     let qr = hr * ur;
     let s_max = (ul.abs() + (g * hl).sqrt()).max(ur.abs() + (g * hr).sqrt());
     let fh = 0.5 * (ql + qr) - 0.5 * s_max * (hr - hl);
-    let fhu = 0.5 * (ql * ul + 0.5 * g * hl * hl + qr * ur + 0.5 * g * hr * hr) - 0.5 * s_max * (qr - ql);
+    let fhu =
+        0.5 * (ql * ul + 0.5 * g * hl * hl + qr * ur + 0.5 * g * hr * hr) - 0.5 * s_max * (qr - ql);
     (fh, fhu)
 }
 
 fn kulisch_q32_32_add(acc: (u32, u32), sample_q16_16: i32) -> (u32, u32) {
-    let sign_ext = if sample_q16_16 < 0 { 0xFFFF_FFFFu32 } else { 0u32 };
+    let sign_ext = if sample_q16_16 < 0 {
+        0xFFFF_FFFFu32
+    } else {
+        0u32
+    };
     let add_lo = sample_q16_16 as u32;
     let (new_lo, overflow) = acc.1.overflowing_add(add_lo);
     let carry = u32::from(overflow);
@@ -96,7 +115,9 @@ pub fn run_all_stage4_domain_oracles() -> Result<Stage4OracleSummary, String> {
         let wl = 300.0 + (step as f32) * 50.0;
         let (r, t) = prospect_leaf_refl_trans(wl, 42.0, 0.015, 0.008, 1.6);
         if r < 0.0 || t < 0.0 || (r + t) > 1.0 + 1.0e-5 {
-            return Err(format!("PROSPECT-D energy passivity violated at {wl} nm: R={r}, T={t}"));
+            return Err(format!(
+                "PROSPECT-D energy passivity violated at {wl} nm: R={r}, T={t}"
+            ));
         }
         max_rt_sum = max_rt_sum.max(r + t);
     }
@@ -110,7 +131,9 @@ pub fn run_all_stage4_domain_oracles() -> Result<Stage4OracleSummary, String> {
         let p2 = quv[0] * quv[0] + quv[1] * quv[1] + quv[2] * quv[2];
         let slack = i_val * i_val - p2;
         if slack < -1.0e-5 {
-            return Err(format!("Stokes physicality violated: I={i_val}, slack={slack}"));
+            return Err(format!(
+                "Stokes physicality violated: I={i_val}, slack={slack}"
+            ));
         }
         min_slack = min_slack.min(slack);
     }
@@ -124,7 +147,9 @@ pub fn run_all_stage4_domain_oracles() -> Result<Stage4OracleSummary, String> {
         max_det_drift = max_det_drift.max((det_f - 1.0).abs());
     }
     if max_det_drift > 1.0e-5 {
-        return Err(format!("Muscular hydrostat det(F) drift exceeded tolerance: {max_det_drift}"));
+        return Err(format!(
+            "Muscular hydrostat det(F) drift exceeded tolerance: {max_det_drift}"
+        ));
     }
 
     // 4. Wet-dry Shallow-Water Equations (SWE) positivity & closed-basin mass conservation
@@ -167,7 +192,9 @@ pub fn run_all_stage4_domain_oracles() -> Result<Stage4OracleSummary, String> {
     let final_mass: f32 = h.iter().sum();
     let swe_drift = (final_mass - initial_mass).abs() / initial_mass.max(1.0e-6);
     if swe_drift > 1.0e-5 {
-        return Err(format!("SWE closed-basin mass drift exceeded 1e-5: {swe_drift}"));
+        return Err(format!(
+            "SWE closed-basin mass drift exceeded 1e-5: {swe_drift}"
+        ));
     }
 
     // 5. Kerr-Newman null-geodesic Hamiltonian residual |g^{mu nu} k_mu k_nu| < 1e-5
@@ -188,7 +215,9 @@ pub fn run_all_stage4_domain_oracles() -> Result<Stage4OracleSummary, String> {
         max_null_res = max_null_res.max(residual);
     }
     if max_null_res > 1.0e-5 {
-        return Err(format!("Kerr null-geodesic residual exceeded 1e-5: {max_null_res}"));
+        return Err(format!(
+            "Kerr null-geodesic residual exceeded 1e-5: {max_null_res}"
+        ));
     }
 
     // 6. SEN-14 Kulisch Q32.32 fixed-point superaccumulator permutation invariance
@@ -214,7 +243,9 @@ pub fn run_all_stage4_domain_oracles() -> Result<Stage4OracleSummary, String> {
     let packed_rev = ((acc_rev.0 as u64) << 32) | (acc_rev.1 as u64);
     let bit_diff = packed_fwd ^ packed_rev;
     if bit_diff != 0 || packed_fwd != 20 {
-        return Err(format!("Kulisch superaccumulator drift: fwd={packed_fwd}, rev={packed_rev}"));
+        return Err(format!(
+            "Kulisch superaccumulator drift: fwd={packed_fwd}, rev={packed_rev}"
+        ));
     }
 
     // 7. BIO-30 / SEN-12 Sanctuary zero-egress oracle (two distinct biometric inputs must produce 0.0 diff under shield)
@@ -249,7 +280,9 @@ pub fn run_all_stage4_domain_oracles() -> Result<Stage4OracleSummary, String> {
     }
     let post_violations = count_harding_violations_1s(&clamped);
     if post_violations != 0 {
-        return Err(format!("OUT-05 failed to eliminate Harding flash violations: {post_violations}"));
+        return Err(format!(
+            "OUT-05 failed to eliminate Harding flash violations: {post_violations}"
+        ));
     }
 
     Ok(Stage4OracleSummary {

@@ -24,7 +24,10 @@ fn wait<F: Future>(future: F) -> F::Output {
         if let Poll::Ready(val) = fut.as_mut().poll(&mut cx) {
             return val;
         }
-        assert!(start.elapsed() < Duration::from_secs(30), "GPU poll timeout");
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "GPU poll timeout"
+        );
         std::thread::park_timeout(Duration::from_millis(5));
     }
 }
@@ -48,8 +51,8 @@ fn read_buffer_bytes(device: &etalon::Device, buffer: &etalon::Buffer, len: u64)
 }
 
 fn main() {
-    let wesl_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../etalon-wgsl-forge/src/wesl_stdlib");
+    let wesl_dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../etalon-wgsl-forge/src/wesl_stdlib");
     let mut flags = BTreeMap::new();
     flags.insert("ENABLE_SSS_LAYER".to_string(), true);
     let bundle = build_validated_showcase_bundle(Some(&wesl_dir), &flags)
@@ -73,7 +76,9 @@ fn main() {
     .expect("Vulkan/WebGPU adapter available");
 
     let info = adapter.get_info();
-    let has_ts = adapter.features().contains(etalon::Features::TIMESTAMP_QUERY);
+    let has_ts = adapter
+        .features()
+        .contains(etalon::Features::TIMESTAMP_QUERY);
     let required_features = if has_ts {
         etalon::Features::TIMESTAMP_QUERY
     } else {
@@ -263,7 +268,11 @@ fn main() {
                 r_bits > 0x2000 || g_bits > 0x2000 || b_bits > 0x2000
             })
             .count();
-        assert!(non_black > 1000, "Shader {} produced empty Rgba16Float output", entry.slug);
+        assert!(
+            non_black > 1000,
+            "Shader {} produced empty Rgba16Float output",
+            entry.slug
+        );
     }
 
     if profiler.is_supported() {
@@ -273,7 +282,9 @@ fn main() {
         profiler.encode_resolve(&mut resolve_enc);
         queue.submit([resolve_enc.finish()]);
         let count = profiler.recorded_pass_count() * 2;
-        let rb = profiler.readback_buffer().expect("timestamp readback buffer");
+        let rb = profiler
+            .readback_buffer()
+            .expect("timestamp readback buffer");
         let raw_bytes = read_buffer_bytes(&device, rb, (count * 8) as u64);
         let ticks: Vec<u64> = bytemuck::cast_slice(&raw_bytes).to_vec();
         let report = profiler.decode_resolved_ticks(&ticks, &queue);
@@ -289,7 +300,10 @@ fn main() {
         }
     }
 
-    assert_eq!(total_validation_errors, 0, "Expected 0 WebGPU validation errors");
+    assert_eq!(
+        total_validation_errors, 0,
+        "Expected 0 WebGPU validation errors"
+    );
     println!(
         "Native Etalon WebGPU Verification PASSED: {}/{} shaders rendered with 0 GPUValidationErrors.",
         bundle.len(),

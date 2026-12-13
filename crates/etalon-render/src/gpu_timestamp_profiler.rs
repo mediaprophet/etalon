@@ -81,7 +81,9 @@ impl GpuTimestampProfiler {
         let clamped_passes = max_passes.clamp(1, 256);
         let query_count = clamped_passes * 2;
         let byte_size = (query_count as u64) * 8;
-        let supported = device.features().contains(etalon::Features::TIMESTAMP_QUERY);
+        let supported = device
+            .features()
+            .contains(etalon::Features::TIMESTAMP_QUERY);
 
         if !supported {
             return Self {

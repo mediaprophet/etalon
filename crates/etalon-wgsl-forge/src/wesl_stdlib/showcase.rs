@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+#[cfg(feature = "prism-validate")]
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -17,8 +18,10 @@ pub const SHOWCASE_BIOSPHERE_OCEAN_SRC: &str = include_str!("showcase/biosphere_
 pub const SHOWCASE_ORGANIC_PBR_SSS_SRC: &str = include_str!("showcase/living_organic_pbr_sss.wesl");
 pub const SHOWCASE_KERR_COSMOS_SRC: &str = include_str!("showcase/relativistic_kerr_cosmos.wesl");
 pub const SHOWCASE_QUANTUM_HOLO_SRC: &str = include_str!("showcase/quantum_holo_orbital.wesl");
-pub const SHOWCASE_SYNTH_PREVIS_CAD_SRC: &str = include_str!("showcase/synth_story_previs_cad.wesl");
-pub const SHOWCASE_STUDIO_VECTOR_QC_SRC: &str = include_str!("showcase/studio_vector_grade_qc.wesl");
+pub const SHOWCASE_SYNTH_PREVIS_CAD_SRC: &str =
+    include_str!("showcase/synth_story_previs_cad.wesl");
+pub const SHOWCASE_STUDIO_VECTOR_QC_SRC: &str =
+    include_str!("showcase/studio_vector_grade_qc.wesl");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LinkedShowcaseEntry {

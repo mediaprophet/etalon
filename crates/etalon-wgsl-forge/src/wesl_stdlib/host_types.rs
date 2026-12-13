@@ -1,10 +1,13 @@
+#[cfg(feature = "prism-validate")]
 use core::mem::{align_of, offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "prism-validate")]
-use crate::layout_verifier::{verify_wgsl_struct_layout, LayoutMismatchError, VerifiedStructLayout};
+use crate::layout_verifier::{
+    verify_wgsl_struct_layout, LayoutMismatchError, VerifiedStructLayout,
+};
 
 #[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable, Serialize, Deserialize)]
@@ -187,7 +190,12 @@ impl EmfSurfaceSpectrum64 {
         }
         let jh = solve_reg_3x3(ata, atb).unwrap_or([0.0, 0.0, 0.0]);
         Self {
-            e0_visible_basis: [jh[0] as f32, jh[1] as f32, jh[2] as f32, tau_vis.clamp(0.0, 1.0)],
+            e0_visible_basis: [
+                jh[0] as f32,
+                jh[1] as f32,
+                jh[2] as f32,
+                tau_vis.clamp(0.0, 1.0),
+            ],
             e1_bio_optical: [
                 uv_350_refl.clamp(0.0, 1.0),
                 nir_850_refl.clamp(0.0, 1.0),
@@ -195,7 +203,12 @@ impl EmfSurfaceSpectrum64 {
                 Self::pack_lwir_emissivity_dt(lwir_emissivity, dt_k),
             ],
             e2_polarimetric_rf: [0.0, 0.0, 0.0, 0.0],
-            schema134_provenance: [band_mask & EMF_BAND_ALL_BIOPHYSICAL, source_class, 293_150, 0],
+            schema134_provenance: [
+                band_mask & EMF_BAND_ALL_BIOPHYSICAL,
+                source_class,
+                293_150,
+                0,
+            ],
         }
     }
 }
@@ -290,15 +303,30 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<ArtisticDebugUniforms>(),
         align_of::<ArtisticDebugUniforms>(),
         &[
-            ("resolution_time", offset_of!(ArtisticDebugUniforms, resolution_time)),
-            ("camera_orbit_zoom", offset_of!(ArtisticDebugUniforms, camera_orbit_zoom)),
+            (
+                "resolution_time",
+                offset_of!(ArtisticDebugUniforms, resolution_time),
+            ),
+            (
+                "camera_orbit_zoom",
+                offset_of!(ArtisticDebugUniforms, camera_orbit_zoom),
+            ),
             (
                 "exposure_contrast_chroma_grain",
                 offset_of!(ArtisticDebugUniforms, exposure_contrast_chroma_grain),
             ),
-            ("sun_elev_azim_rough_sss", offset_of!(ArtisticDebugUniforms, sun_elev_azim_rough_sss)),
-            ("warp_spring_cutaway_lens", offset_of!(ArtisticDebugUniforms, warp_spring_cutaway_lens)),
-            ("tonemap_epistemic_flags", offset_of!(ArtisticDebugUniforms, tonemap_epistemic_flags)),
+            (
+                "sun_elev_azim_rough_sss",
+                offset_of!(ArtisticDebugUniforms, sun_elev_azim_rough_sss),
+            ),
+            (
+                "warp_spring_cutaway_lens",
+                offset_of!(ArtisticDebugUniforms, warp_spring_cutaway_lens),
+            ),
+            (
+                "tonemap_epistemic_flags",
+                offset_of!(ArtisticDebugUniforms, tonemap_epistemic_flags),
+            ),
         ],
     )?);
 
@@ -308,22 +336,70 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<M64ConstitutiveAtom>(),
         align_of::<M64ConstitutiveAtom>(),
         &[
-            ("density_kg_m3", offset_of!(M64ConstitutiveAtom, density_kg_m3)),
-            ("bulk_modulus_pa", offset_of!(M64ConstitutiveAtom, bulk_modulus_pa)),
-            ("shear_modulus_pa", offset_of!(M64ConstitutiveAtom, shear_modulus_pa)),
-            ("viscosity_pas", offset_of!(M64ConstitutiveAtom, viscosity_pas)),
-            ("fiber_axis_oct", offset_of!(M64ConstitutiveAtom, fiber_axis_oct)),
-            ("anisotropy_ratio", offset_of!(M64ConstitutiveAtom, anisotropy_ratio)),
-            ("moisture_porosity_packed", offset_of!(M64ConstitutiveAtom, moisture_porosity_packed)),
-            ("thermal_packed", offset_of!(M64ConstitutiveAtom, thermal_packed)),
-            ("electrochem_packed", offset_of!(M64ConstitutiveAtom, electrochem_packed)),
-            ("damage_fatigue_packed", offset_of!(M64ConstitutiveAtom, damage_fatigue_packed)),
-            ("optical_ior_packed", offset_of!(M64ConstitutiveAtom, optical_ior_packed)),
-            ("ontology_qhash_low", offset_of!(M64ConstitutiveAtom, ontology_qhash_low)),
-            ("ontology_qhash_high", offset_of!(M64ConstitutiveAtom, ontology_qhash_high)),
-            ("epistemic_flags", offset_of!(M64ConstitutiveAtom, epistemic_flags)),
-            ("temp_kelvin_ita_packed", offset_of!(M64ConstitutiveAtom, temp_kelvin_ita_packed)),
-            ("reserved_crc32c", offset_of!(M64ConstitutiveAtom, reserved_crc32c)),
+            (
+                "density_kg_m3",
+                offset_of!(M64ConstitutiveAtom, density_kg_m3),
+            ),
+            (
+                "bulk_modulus_pa",
+                offset_of!(M64ConstitutiveAtom, bulk_modulus_pa),
+            ),
+            (
+                "shear_modulus_pa",
+                offset_of!(M64ConstitutiveAtom, shear_modulus_pa),
+            ),
+            (
+                "viscosity_pas",
+                offset_of!(M64ConstitutiveAtom, viscosity_pas),
+            ),
+            (
+                "fiber_axis_oct",
+                offset_of!(M64ConstitutiveAtom, fiber_axis_oct),
+            ),
+            (
+                "anisotropy_ratio",
+                offset_of!(M64ConstitutiveAtom, anisotropy_ratio),
+            ),
+            (
+                "moisture_porosity_packed",
+                offset_of!(M64ConstitutiveAtom, moisture_porosity_packed),
+            ),
+            (
+                "thermal_packed",
+                offset_of!(M64ConstitutiveAtom, thermal_packed),
+            ),
+            (
+                "electrochem_packed",
+                offset_of!(M64ConstitutiveAtom, electrochem_packed),
+            ),
+            (
+                "damage_fatigue_packed",
+                offset_of!(M64ConstitutiveAtom, damage_fatigue_packed),
+            ),
+            (
+                "optical_ior_packed",
+                offset_of!(M64ConstitutiveAtom, optical_ior_packed),
+            ),
+            (
+                "ontology_qhash_low",
+                offset_of!(M64ConstitutiveAtom, ontology_qhash_low),
+            ),
+            (
+                "ontology_qhash_high",
+                offset_of!(M64ConstitutiveAtom, ontology_qhash_high),
+            ),
+            (
+                "epistemic_flags",
+                offset_of!(M64ConstitutiveAtom, epistemic_flags),
+            ),
+            (
+                "temp_kelvin_ita_packed",
+                offset_of!(M64ConstitutiveAtom, temp_kelvin_ita_packed),
+            ),
+            (
+                "reserved_crc32c",
+                offset_of!(M64ConstitutiveAtom, reserved_crc32c),
+            ),
         ],
     )?);
 
@@ -336,7 +412,10 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
             ("stokes_i", offset_of!(Emf64WaveAtom, stokes_i)),
             ("stokes_q", offset_of!(Emf64WaveAtom, stokes_q)),
             ("stokes_u", offset_of!(Emf64WaveAtom, stokes_u)),
-            ("log_lambda_stokes_v", offset_of!(Emf64WaveAtom, log_lambda_stokes_v)),
+            (
+                "log_lambda_stokes_v",
+                offset_of!(Emf64WaveAtom, log_lambda_stokes_v),
+            ),
         ],
     )?);
 
@@ -359,10 +438,22 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<EmfSurfaceSpectrum64>(),
         align_of::<EmfSurfaceSpectrum64>(),
         &[
-            ("e0_visible_basis", offset_of!(EmfSurfaceSpectrum64, e0_visible_basis)),
-            ("e1_bio_optical", offset_of!(EmfSurfaceSpectrum64, e1_bio_optical)),
-            ("e2_polarimetric_rf", offset_of!(EmfSurfaceSpectrum64, e2_polarimetric_rf)),
-            ("schema134_provenance", offset_of!(EmfSurfaceSpectrum64, schema134_provenance)),
+            (
+                "e0_visible_basis",
+                offset_of!(EmfSurfaceSpectrum64, e0_visible_basis),
+            ),
+            (
+                "e1_bio_optical",
+                offset_of!(EmfSurfaceSpectrum64, e1_bio_optical),
+            ),
+            (
+                "e2_polarimetric_rf",
+                offset_of!(EmfSurfaceSpectrum64, e2_polarimetric_rf),
+            ),
+            (
+                "schema134_provenance",
+                offset_of!(EmfSurfaceSpectrum64, schema134_provenance),
+            ),
         ],
     )?);
 
@@ -385,9 +476,18 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<EmfMediumProfile>(),
         align_of::<EmfMediumProfile>(),
         &[
-            ("cauchy_sellmeier", offset_of!(EmfMediumProfile, cauchy_sellmeier)),
-            ("absorption_basis", offset_of!(EmfMediumProfile, absorption_basis)),
-            ("dispersion_mods", offset_of!(EmfMediumProfile, dispersion_mods)),
+            (
+                "cauchy_sellmeier",
+                offset_of!(EmfMediumProfile, cauchy_sellmeier),
+            ),
+            (
+                "absorption_basis",
+                offset_of!(EmfMediumProfile, absorption_basis),
+            ),
+            (
+                "dispersion_mods",
+                offset_of!(EmfMediumProfile, dispersion_mods),
+            ),
         ],
     )?);
 
@@ -397,10 +497,22 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<Qac64AcousticAtom>(),
         align_of::<Qac64AcousticAtom>(),
         &[
-            ("pressure_bands_pa", offset_of!(Qac64AcousticAtom, pressure_bands_pa)),
-            ("particle_vel_imp", offset_of!(Qac64AcousticAtom, particle_vel_imp)),
-            ("sh_hoa_order1", offset_of!(Qac64AcousticAtom, sh_hoa_order1)),
-            ("doppler_haptic", offset_of!(Qac64AcousticAtom, doppler_haptic)),
+            (
+                "pressure_bands_pa",
+                offset_of!(Qac64AcousticAtom, pressure_bands_pa),
+            ),
+            (
+                "particle_vel_imp",
+                offset_of!(Qac64AcousticAtom, particle_vel_imp),
+            ),
+            (
+                "sh_hoa_order1",
+                offset_of!(Qac64AcousticAtom, sh_hoa_order1),
+            ),
+            (
+                "doppler_haptic",
+                offset_of!(Qac64AcousticAtom, doppler_haptic),
+            ),
         ],
     )?);
 
@@ -423,8 +535,14 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         &[
             ("mask_low", offset_of!(BifurcationContext16, mask_low)),
             ("mask_high", offset_of!(BifurcationContext16, mask_high)),
-            ("epistemic_primary", offset_of!(BifurcationContext16, epistemic_primary)),
-            ("confidence_alpha", offset_of!(BifurcationContext16, confidence_alpha)),
+            (
+                "epistemic_primary",
+                offset_of!(BifurcationContext16, epistemic_primary),
+            ),
+            (
+                "confidence_alpha",
+                offset_of!(BifurcationContext16, confidence_alpha),
+            ),
         ],
     )?);
 
@@ -435,8 +553,14 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         align_of::<GaussianSurfel10D>(),
         &[
             ("pos_radius", offset_of!(GaussianSurfel10D, pos_radius)),
-            ("cov_rot_scale", offset_of!(GaussianSurfel10D, cov_rot_scale)),
-            ("spectral_epistemic", offset_of!(GaussianSurfel10D, spectral_epistemic)),
+            (
+                "cov_rot_scale",
+                offset_of!(GaussianSurfel10D, cov_rot_scale),
+            ),
+            (
+                "spectral_epistemic",
+                offset_of!(GaussianSurfel10D, spectral_epistemic),
+            ),
         ],
     )?);
 
@@ -446,10 +570,19 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<ImpostorRecord64>(),
         align_of::<ImpostorRecord64>(),
         &[
-            ("bounds_center_rad", offset_of!(ImpostorRecord64, bounds_center_rad)),
+            (
+                "bounds_center_rad",
+                offset_of!(ImpostorRecord64, bounds_center_rad),
+            ),
             ("atlas_uv_rect", offset_of!(ImpostorRecord64, atlas_uv_rect)),
-            ("frame_grid_wind", offset_of!(ImpostorRecord64, frame_grid_wind)),
-            ("spectral_tint_sh", offset_of!(ImpostorRecord64, spectral_tint_sh)),
+            (
+                "frame_grid_wind",
+                offset_of!(ImpostorRecord64, frame_grid_wind),
+            ),
+            (
+                "spectral_tint_sh",
+                offset_of!(ImpostorRecord64, spectral_tint_sh),
+            ),
         ],
     )?);
 
@@ -459,8 +592,14 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<InstanceOverride8>(),
         align_of::<InstanceOverride8>(),
         &[
-            ("physiological_f16x2", offset_of!(InstanceOverride8, physiological_f16x2)),
-            ("epistemic_wardrobe_u32", offset_of!(InstanceOverride8, epistemic_wardrobe_u32)),
+            (
+                "physiological_f16x2",
+                offset_of!(InstanceOverride8, physiological_f16x2),
+            ),
+            (
+                "epistemic_wardrobe_u32",
+                offset_of!(InstanceOverride8, epistemic_wardrobe_u32),
+            ),
         ],
     )?);
 
@@ -470,12 +609,30 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<PrevisGuidePacket64>(),
         align_of::<PrevisGuidePacket64>(),
         &[
-            ("flick_timestamp_lo_hi", offset_of!(PrevisGuidePacket64, flick_timestamp_lo_hi)),
-            ("shot_index_and_flags", offset_of!(PrevisGuidePacket64, shot_index_and_flags)),
-            ("cryptomatte_char_seed", offset_of!(PrevisGuidePacket64, cryptomatte_char_seed)),
-            ("focal_mm_tstop_shutter", offset_of!(PrevisGuidePacket64, focal_mm_tstop_shutter)),
-            ("line_of_action_axis", offset_of!(PrevisGuidePacket64, line_of_action_axis)),
-            ("prev_cam_enu_delta", offset_of!(PrevisGuidePacket64, prev_cam_enu_delta)),
+            (
+                "flick_timestamp_lo_hi",
+                offset_of!(PrevisGuidePacket64, flick_timestamp_lo_hi),
+            ),
+            (
+                "shot_index_and_flags",
+                offset_of!(PrevisGuidePacket64, shot_index_and_flags),
+            ),
+            (
+                "cryptomatte_char_seed",
+                offset_of!(PrevisGuidePacket64, cryptomatte_char_seed),
+            ),
+            (
+                "focal_mm_tstop_shutter",
+                offset_of!(PrevisGuidePacket64, focal_mm_tstop_shutter),
+            ),
+            (
+                "line_of_action_axis",
+                offset_of!(PrevisGuidePacket64, line_of_action_axis),
+            ),
+            (
+                "prev_cam_enu_delta",
+                offset_of!(PrevisGuidePacket64, prev_cam_enu_delta),
+            ),
         ],
     )?);
 
@@ -485,10 +642,22 @@ pub fn verify_all_wesl_stdlib_layouts() -> Result<Vec<VerifiedStructLayout>, Lay
         size_of::<QuantumOrbitalShell64>(),
         align_of::<QuantumOrbitalShell64>(),
         &[
-            ("center_bohr_l", offset_of!(QuantumOrbitalShell64, center_bohr_l)),
-            ("exponents_alpha", offset_of!(QuantumOrbitalShell64, exponents_alpha)),
-            ("contraction_coeff", offset_of!(QuantumOrbitalShell64, contraction_coeff)),
-            ("mo_density_meta", offset_of!(QuantumOrbitalShell64, mo_density_meta)),
+            (
+                "center_bohr_l",
+                offset_of!(QuantumOrbitalShell64, center_bohr_l),
+            ),
+            (
+                "exponents_alpha",
+                offset_of!(QuantumOrbitalShell64, exponents_alpha),
+            ),
+            (
+                "contraction_coeff",
+                offset_of!(QuantumOrbitalShell64, contraction_coeff),
+            ),
+            (
+                "mo_density_meta",
+                offset_of!(QuantumOrbitalShell64, mo_density_meta),
+            ),
         ],
     )?);
 
