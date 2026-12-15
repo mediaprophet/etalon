@@ -3,7 +3,7 @@
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
 
 use core::mem::{align_of, size_of};
-#[cfg(feature = "gpu-runtime")]
+#[cfg(any(feature = "prism-validate", feature = "gpu-runtime"))]
 use std::collections::BTreeMap;
 
 use bytemuck::{Pod, Zeroable};
