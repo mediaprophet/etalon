@@ -6,9 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-use etalon_gate_validator::{
-    parse_watermark_hex, validate_gate_request, GateValidationRequest,
-};
+use etalon_gate_validator::{parse_watermark_hex, validate_gate_request, GateValidationRequest};
 
 #[derive(Clone, Debug, PartialEq)]
 struct CliArgs {

@@ -354,8 +354,7 @@ pub fn parse_watermark_hex(raw: &str) -> Result<u64, String> {
             "expected 1..=16 hexadecimal digits for 64-bit Anchor92 watermark, got `{raw}`"
         ));
     }
-    u64::from_str_radix(hex, 16)
-        .map_err(|e| format!("failed to parse watermark hex `{raw}`: {e}"))
+    u64::from_str_radix(hex, 16).map_err(|e| format!("failed to parse watermark hex `{raw}`: {e}"))
 }
 
 fn parse_box2i(payload: &[u8], label: &str) -> Result<[i32; 4], String> {
@@ -389,9 +388,7 @@ pub fn verify_openexr2_header(bytes: &[u8]) -> Result<OpenExr2Header, String> {
     if (ver & 0xFF) != OPENEXR_VERSION_SCANLINE {
         return Err(format!("Unsupported OpenEXR version: {}", ver & 0xFF));
     }
-    if (ver & EXR_FLAG_TILED) != 0
-        || (ver & EXR_FLAG_DEEP) != 0
-        || (ver & EXR_FLAG_MULTIPART) != 0
+    if (ver & EXR_FLAG_TILED) != 0 || (ver & EXR_FLAG_DEEP) != 0 || (ver & EXR_FLAG_MULTIPART) != 0
     {
         return Err(format!(
             "OpenEXR header flags 0x{ver:08x} are not single-part flat scanline"
@@ -632,15 +629,19 @@ pub fn verify_openexr2_header(bytes: &[u8]) -> Result<OpenExr2Header, String> {
         return Err("Truncated OpenEXR scanline offset table".to_string());
     }
 
-    let sanctuary_tainted_attr = ["sanctuaryTainted", "sanctuary_tainted", "sanctuary_scrubbed"]
-        .iter()
-        .any(|key| match attrs.get(*key) {
-            Some((kind, payload)) if kind == "int" && payload.len() == 4 => {
-                i32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) != 0
-            }
-            Some((_, payload)) => payload.iter().any(|&b| b != 0),
-            None => false,
-        });
+    let sanctuary_tainted_attr = [
+        "sanctuaryTainted",
+        "sanctuary_tainted",
+        "sanctuary_scrubbed",
+    ]
+    .iter()
+    .any(|key| match attrs.get(*key) {
+        Some((kind, payload)) if kind == "int" && payload.len() == 4 => {
+            i32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) != 0
+        }
+        Some((_, payload)) => payload.iter().any(|&b| b != 0),
+        None => false,
+    });
 
     Ok(OpenExr2Header {
         version: ver,
@@ -688,11 +689,7 @@ pub fn read_openexr2_scanline_rgba(bytes: &[u8]) -> Result<DecodedExrFrame, Stri
     let table_end = table_start + height * 8;
     let offset_table = &bytes[table_start..table_end];
 
-    let row_data_bytes: usize = header
-        .channels
-        .iter()
-        .map(|c| width * c.width_bytes)
-        .sum();
+    let row_data_bytes: usize = header.channels.iter().map(|c| width * c.width_bytes).sum();
     let chunk_total_bytes = 8usize
         .checked_add(row_data_bytes)
         .ok_or_else(|| "OpenEXR scanline chunk size overflow".to_string())?;
@@ -736,7 +733,9 @@ pub fn read_openexr2_scanline_rgba(bytes: &[u8]) -> Result<DecodedExrFrame, Stri
         if let Some(prior) = prev_pos {
             if descending {
                 if chunk_end > prior {
-                    return Err("OpenEXR scanlines violate DECREASING_Y order or overlap".to_string());
+                    return Err(
+                        "OpenEXR scanlines violate DECREASING_Y order or overlap".to_string()
+                    );
                 }
             } else if pos < prior + chunk_total_bytes {
                 return Err("OpenEXR scanlines violate INCREASING_Y order or overlap".to_string());
@@ -1472,8 +1471,11 @@ pub fn validate_gate_request(
             (HardingReportReceipt::failed(), a_rec, false)
         }
         (true, None) => {
-            let h_raw =
-                evaluate_harding_itur_bt1702_sequence(&frames_rgba, cfg.fps, cfg.max_harding_flash_hz);
+            let h_raw = evaluate_harding_itur_bt1702_sequence(
+                &frames_rgba,
+                cfg.fps,
+                cfg.max_harding_flash_hz,
+            );
             let (h_rec, _) = HardingReportReceipt::from_report(h_raw);
             if !h_rec.finite_clean {
                 openexr_pixels_finite = false;
@@ -1569,7 +1571,10 @@ pub fn validate_gate_request(
                 max_pixel_diff: 0.0,
                 total_l1_pixel_diff: 0.0,
             },
-            vec!["Sanctuary zero-egress gate failed closed due to undecodable EXR frame(s)".to_string()],
+            vec![
+                "Sanctuary zero-egress gate failed closed due to undecodable EXR frame(s)"
+                    .to_string(),
+            ],
         )
     };
     failure_reasons.extend(sanctuary_reasons);
@@ -1596,8 +1601,7 @@ pub fn validate_gate_request(
         None => (0, 0, 0),
     };
 
-    let mut receipt_hasher =
-        blake3::Hasher::new_derive_key("etalon:gate-validator:receipt:v1");
+    let mut receipt_hasher = blake3::Hasher::new_derive_key("etalon:gate-validator:receipt:v1");
     receipt_hasher.update(&[u8::from(passed)]);
     receipt_hasher.update(&(req.exr_paths.len() as u64).to_le_bytes());
     for dig in &exr_blake3_digests {
@@ -1781,7 +1785,12 @@ mod tests {
         push_attr(&mut out, "lineOrder", "lineOrder", &[0]);
         push_attr(&mut out, "pixelAspectRatio", "float", &1.0f32.to_le_bytes());
         push_attr(&mut out, "screenWindowCenter", "v2f", &[0u8; 8]);
-        push_attr(&mut out, "screenWindowWidth", "float", &1.0f32.to_le_bytes());
+        push_attr(
+            &mut out,
+            "screenWindowWidth",
+            "float",
+            &1.0f32.to_le_bytes(),
+        );
         out.push(0);
 
         let row_bytes = (width as usize) * 4 * 4;
