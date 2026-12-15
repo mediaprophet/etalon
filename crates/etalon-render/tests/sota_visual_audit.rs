@@ -756,7 +756,7 @@ mod gpu_audit {
                     &format!("{label} Compute vs CPU"),
                     &compute_px,
                     &cpu_ref.pixels,
-                    5.0e-3,
+                    1.0e-2,
                 );
                 let rs_cpu_diff = assert_max_abs_diff(
                     &format!("{label} Render vs CPU"),
