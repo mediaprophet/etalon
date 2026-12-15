@@ -5,6 +5,7 @@ mod ao_normal_tests;
 
 pub mod emf;
 pub mod hud;
+pub mod output_adaptation;
 pub mod scene_contract;
 #[cfg(feature = "gpu")]
 pub mod volumetric;

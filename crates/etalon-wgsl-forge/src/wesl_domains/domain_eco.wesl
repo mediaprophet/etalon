@@ -142,7 +142,8 @@ fn eco16_water_polarized_brewster_fresnel4(lambdas_nm: vec4<f32>, cos_theta_i: f
 fn eco17_jerlov_cdom_underwater_atten4(lambdas_nm: vec4<f32>, depth_m: f32, cdom_a440: f32, chl_mg_m3: f32) -> vec4<f32> {
     let pure_w = vec4<f32>(0.015, 0.045, 0.24, 0.45);
     let cdom = max(cdom_a440, 0.0) * exp(-0.014 * (lambdas_nm - vec4<f32>(440.0)));
-    let chl = max(chl_mg_m3, 0.0) * 0.04 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(443.0)) * 0.025, vec4<f32>(2.0)));
+    let d_chl = (lambdas_nm - vec4<f32>(443.0)) * 0.025;
+    let chl = max(chl_mg_m3, 0.0) * 0.04 * exp(-0.5 * (d_chl * d_chl));
     return exp(-clamp((pure_w + cdom + chl) * max(depth_m, 0.0), vec4<f32>(0.0), vec4<f32>(20.0)));
 }
 
@@ -162,7 +163,8 @@ fn eco18_atmospheric_transmittance_emf4(
 fn eco18_coral_zooxanthellae_gfp4(lambdas_nm: vec4<f32>, symbiont_density01: f32, gfp_yield: f32) -> vec4<f32> {
     let aragonite = vec4<f32>(0.82);
     let chl_abs = exp(-clamp(symbiont_density01, 0.0, 1.0) * vec4<f32>(1.6, 0.55, 0.75, 1.8));
-    let gfp = exp(-0.5 * pow((lambdas_nm - vec4<f32>(509.0)) * 0.05, vec4<f32>(2.0))) * clamp(gfp_yield, 0.0, 0.5);
+    let d_gfp = (lambdas_nm - vec4<f32>(509.0)) * 0.05;
+    let gfp = exp(-0.5 * (d_gfp * d_gfp)) * clamp(gfp_yield, 0.0, 0.5);
     return clamp(aragonite * chl_abs + gfp, vec4<f32>(0.01), vec4<f32>(0.98));
 }
 
@@ -186,8 +188,10 @@ fn eco21_rayleigh_mie_sky_inscatter4(lambdas_nm: vec4<f32>, cos_scatter_gamma: f
 
 fn eco22_bortle_artificial_skyglow4(lambdas_nm: vec4<f32>, bortle_class_1_9: f32, zenith_cos: f32) -> vec4<f32> {
     let gain = pow(2.0, clamp(bortle_class_1_9, 1.0, 9.0) - 4.0) * 0.015;
-    let led_blue = exp(-0.5 * pow((lambdas_nm - vec4<f32>(452.0)) * 0.04, vec4<f32>(2.0)));
-    let hps_amber = exp(-0.5 * pow((lambdas_nm - vec4<f32>(589.0)) * 0.03, vec4<f32>(2.0)));
+    let d_led = (lambdas_nm - vec4<f32>(452.0)) * 0.04;
+    let d_hps = (lambdas_nm - vec4<f32>(589.0)) * 0.03;
+    let led_blue = exp(-0.5 * (d_led * d_led));
+    let hps_amber = exp(-0.5 * (d_hps * d_hps));
     return (led_blue * 0.65 + hps_amber) * (gain / max(zenith_cos + 0.12, 0.12));
 }
 
@@ -206,7 +210,8 @@ fn eco25_rainbow_descartes_deviation4(lambdas_nm: vec4<f32>, anti_solar_rad: f32
     let cos2_i = clamp((4.0 - n4 * n4) / 3.0, vec4<f32>(0.01), vec4<f32>(0.99));
     let sin_i = sqrt(vec4<f32>(1.0) - cos2_i);
     let bow_rad4 = 4.0 * asin(clamp(sin_i / n4, vec4<f32>(0.0), vec4<f32>(0.999))) - 2.0 * acos(sqrt(cos2_i));
-    return exp(-0.5 * pow((vec4<f32>(anti_solar_rad) - bow_rad4) / vec4<f32>(0.0065), vec4<f32>(2.0)));
+    let d_bow = (vec4<f32>(anti_solar_rad) - bow_rad4) / vec4<f32>(0.0065);
+    return exp(-0.5 * (d_bow * d_bow));
 }
 
 fn eco26_lightning_stepped_leader_weight(field_vm_kv: f32, breakdown_kv: f32, dielec_eta: f32) -> f32 {

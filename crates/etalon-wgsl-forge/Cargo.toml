@@ -29,6 +29,7 @@ gpu-runtime = ["runtime"]
 gpu-native-dx12 = ["runtime", "wgpu/dx12"]
 
 [dependencies]
+anvil-gpu = { workspace = true }
 etalon-signal = { path = "../etalon-signal" }
 prism = { workspace = true, optional = true, features = ["wgsl-in"] }
 blake3 = "1.5"

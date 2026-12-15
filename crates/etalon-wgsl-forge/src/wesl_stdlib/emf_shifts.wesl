@@ -34,7 +34,8 @@ fn emf_thin_film_phase_shift4(
 
 fn emf_airy_thin_film4(cos_i_in: f32, film_nm: f32, film_ior4: vec4<f32>, lambdas_nm: vec4<f32>) -> vec4<f32> {
     let n1 = max(film_ior4, vec4<f32>(1.01));
-    let r01 = pow((vec4<f32>(1.0) - n1) / (vec4<f32>(1.0) + n1), vec4<f32>(2.0));
+    let r_amp = (vec4<f32>(1.0) - n1) / (vec4<f32>(1.0) + n1);
+    let r01 = r_amp * r_amp;
     let delta = emf_thin_film_phase_shift4(cos_i_in, film_nm, n1, lambdas_nm, ETALON_PI);
     let cos_d = cos(delta);
     let num = 2.0 * r01 * (vec4<f32>(1.0) - cos_d);

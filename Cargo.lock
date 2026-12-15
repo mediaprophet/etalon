@@ -1321,6 +1321,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "etalon-gate-validator"
+version = "0.0.3"
+dependencies = [
+ "blake3",
+ "etalon-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "etalon-hal"
 version = "0.0.3"
 dependencies = [
@@ -1801,6 +1811,7 @@ dependencies = [
 name = "etalon-wgsl-forge"
 version = "0.0.3"
 dependencies = [
+ "anvil-gpu",
  "blake3",
  "bytemuck",
  "cudarc",

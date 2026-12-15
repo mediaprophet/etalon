@@ -1,3 +1,5 @@
+pub mod abi_compat;
+pub mod anvil_bridge;
 pub mod emf_sinks;
 pub mod host_types;
 pub mod showcase;
@@ -19,6 +21,7 @@ pub const WESL_EMF_MODULE: &str = "etalon::std::emf";
 pub const WESL_PBR_MODULE: &str = "etalon::std::pbr";
 pub const WESL_SDF_AA_MODULE: &str = "etalon::std::sdf_aa";
 pub const WESL_WEBGL2_ATLAS_MODULE: &str = "etalon::out::webgl2_single_tu_compat_atlas";
+pub const WESL_ARTISTIC_DEBUG_MODULE: &str = "etalon::std::artistic_debug";
 
 pub const WESL_OVERRIDES_SRC: &str = include_str!("overrides.wesl");
 pub const WESL_CONTAINERS_SRC: &str = include_str!("containers.wesl");
@@ -33,6 +36,7 @@ pub const WESL_EMF_SRC: &str = include_str!("emf.wesl");
 pub const WESL_PBR_SRC: &str = include_str!("pbr.wesl");
 pub const WESL_SDF_AA_SRC: &str = include_str!("sdf_aa.wesl");
 pub const WESL_WEBGL2_ATLAS_SRC: &str = include_str!("webgl2_atlas.wesl");
+pub const WESL_ARTISTIC_DEBUG_SRC: &str = include_str!("artistic_debug.wesl");
 
 pub fn register_etalon_stdlib(registry: &mut WeslModuleRegistry) -> Result<(), WeslError> {
     registry.register_or_replace(WESL_OVERRIDES_MODULE, WESL_OVERRIDES_SRC)?;
@@ -48,6 +52,7 @@ pub fn register_etalon_stdlib(registry: &mut WeslModuleRegistry) -> Result<(), W
     registry.register_or_replace(WESL_PBR_MODULE, WESL_PBR_SRC)?;
     registry.register_or_replace(WESL_SDF_AA_MODULE, WESL_SDF_AA_SRC)?;
     registry.register_or_replace(WESL_WEBGL2_ATLAS_MODULE, WESL_WEBGL2_ATLAS_SRC)?;
+    registry.register_or_replace(WESL_ARTISTIC_DEBUG_MODULE, WESL_ARTISTIC_DEBUG_SRC)?;
     Ok(())
 }
 
@@ -58,6 +63,7 @@ pub fn etalon_stdlib_package() -> Result<WeslPackage, WeslError> {
     pkg.register(WESL_MATH_MODULE, WESL_MATH_SRC)?;
     pkg.register(WESL_NOISE_MODULE, WESL_NOISE_SRC)?;
     pkg.register(WESL_COLOR_MODULE, WESL_COLOR_SRC)?;
+    pkg.register(WESL_ARTISTIC_DEBUG_MODULE, WESL_ARTISTIC_DEBUG_SRC)?;
     pkg.register(WESL_EMF_CORE_MODULE, WESL_EMF_CORE_SRC)?;
     pkg.register(WESL_EMF_OPTICS_MODULE, WESL_EMF_OPTICS_SRC)?;
     pkg.register(WESL_EMF_SHIFTS_MODULE, WESL_EMF_SHIFTS_SRC)?;

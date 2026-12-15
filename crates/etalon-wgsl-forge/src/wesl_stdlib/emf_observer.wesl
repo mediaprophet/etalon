@@ -23,21 +23,28 @@ struct EmfWaveSample {
 }
 
 fn emf_wyman_cmf_x4(lambdas_nm: vec4<f32>) -> vec4<f32> {
-    let x1 = 1.056 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(599.8)) / vec4<f32>(43.2), vec4<f32>(2.0)));
-    let x2 = 0.362 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(442.0)) / vec4<f32>(32.0), vec4<f32>(2.0)));
-    let x3 = -0.065 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(501.1)) / vec4<f32>(20.4), vec4<f32>(2.0)));
+    let dx1 = (lambdas_nm - vec4<f32>(599.8)) / vec4<f32>(43.2);
+    let dx2 = (lambdas_nm - vec4<f32>(442.0)) / vec4<f32>(32.0);
+    let dx3 = (lambdas_nm - vec4<f32>(501.1)) / vec4<f32>(20.4);
+    let x1 = 1.056 * exp(-0.5 * (dx1 * dx1));
+    let x2 = 0.362 * exp(-0.5 * (dx2 * dx2));
+    let x3 = -0.065 * exp(-0.5 * (dx3 * dx3));
     return max(x1 + x2 + x3, vec4<f32>(0.0));
 }
 
 fn emf_wyman_cmf_y4(lambdas_nm: vec4<f32>) -> vec4<f32> {
-    let y1 = 0.821 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(568.8)) / vec4<f32>(46.9), vec4<f32>(2.0)));
-    let y2 = 0.286 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(530.9)) / vec4<f32>(16.3), vec4<f32>(2.0)));
+    let dy1 = (lambdas_nm - vec4<f32>(568.8)) / vec4<f32>(46.9);
+    let dy2 = (lambdas_nm - vec4<f32>(530.9)) / vec4<f32>(16.3);
+    let y1 = 0.821 * exp(-0.5 * (dy1 * dy1));
+    let y2 = 0.286 * exp(-0.5 * (dy2 * dy2));
     return max(y1 + y2, vec4<f32>(0.0));
 }
 
 fn emf_wyman_cmf_z4(lambdas_nm: vec4<f32>) -> vec4<f32> {
-    let z1 = 1.217 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(437.0)) / vec4<f32>(11.8), vec4<f32>(2.0)));
-    let z2 = 0.681 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(459.0)) / vec4<f32>(26.0), vec4<f32>(2.0)));
+    let dz1 = (lambdas_nm - vec4<f32>(437.0)) / vec4<f32>(11.8);
+    let dz2 = (lambdas_nm - vec4<f32>(459.0)) / vec4<f32>(26.0);
+    let z1 = 1.217 * exp(-0.5 * (dz1 * dz1));
+    let z2 = 0.681 * exp(-0.5 * (dz2 * dz2));
     return max(z1 + z2, vec4<f32>(0.0));
 }
 

@@ -37,8 +37,10 @@ fn fau05_pga_dual_bone_skin(rest_pos: vec3<f32>, rot0: vec4<f32>, tr0: vec3<f32>
 fn fau06_thunniform_strouhal_thrust(tail_freq_hz: f32, tail_amp_m: f32, swim_speed_ms: f32, fin_area_m2: f32) -> vec2<f32> {
     let u = max(swim_speed_ms, 0.05);
     let st = (tail_freq_hz * tail_amp_m) / u;
-    let eff = exp(-0.5 * pow((st - 0.30) / 0.12, 2.0));
-    let thrust_n = 512.0 * max(fin_area_m2, 0.0) * pow(tail_freq_hz * tail_amp_m, 2.0) * eff;
+    let d_st = (st - 0.30) / 0.12;
+    let eff = exp(-0.5 * (d_st * d_st));
+    let tf_a = tail_freq_hz * tail_amp_m;
+    let thrust_n = 512.0 * max(fin_area_m2, 0.0) * (tf_a * tf_a) * eff;
     return vec2<f32>(st, thrust_n);
 }
 
@@ -100,10 +102,13 @@ fn fau15_marschner_keratin_glint4(
 ) -> vec4<f32> {
     let theta_h = 0.5 * (asin(clamp(sin_theta_i, -1.0, 1.0)) + asin(clamp(sin_theta_o, -1.0, 1.0)));
     let beta_r = 0.14;
-    let lobe_r = exp(-0.5 * pow((theta_h + cuticle_tilt_rad) / beta_r, 2.0)) * 0.11;
-    let lobe_tt = exp(-0.5 * pow((theta_h - 0.5 * cuticle_tilt_rad) / (beta_r * 0.75), 2.0))
+    let dr_r = (theta_h + cuticle_tilt_rad) / beta_r;
+    let dr_tt = (theta_h - 0.5 * cuticle_tilt_rad) / (beta_r * 0.75);
+    let dr_trt = (theta_h - 1.5 * cuticle_tilt_rad) / (beta_r * 1.35);
+    let lobe_r = exp(-0.5 * (dr_r * dr_r)) * 0.11;
+    let lobe_tt = exp(-0.5 * (dr_tt * dr_tt))
                 * max(-cos_phi_d, 0.0) * 0.42;
-    let lobe_trt = exp(-0.5 * pow((theta_h - 1.5 * cuticle_tilt_rad) / (beta_r * 1.35), 2.0)) * 0.24;
+    let lobe_trt = exp(-0.5 * (dr_trt * dr_trt)) * 0.24;
     let wl_um = max(lambdas_nm * 0.001, vec4<f32>(0.32));
     let sigma_mel = pow(vec4<f32>(0.55) / wl_um, vec4<f32>(3.4)) * clamp(eumelanin, 0.0, 2.0);
     let trans1 = exp(-sigma_mel * 0.85);
@@ -112,7 +117,8 @@ fn fau15_marschner_keratin_glint4(
 
 fn fau16_avian_barbule_grating_order1(lambdas_nm: vec4<f32>, sin_i: f32, sin_o: f32, barbule_pitch_nm: f32) -> vec4<f32> {
     let d_sin = abs(sin_i - sin_o) * max(barbule_pitch_nm, 350.0);
-    return exp(-0.5 * pow((lambdas_nm - vec4<f32>(d_sin)) / vec4<f32>(28.0), vec4<f32>(2.0)));
+    let d_grat = (lambdas_nm - vec4<f32>(d_sin)) / vec4<f32>(28.0);
+    return exp(-0.5 * (d_grat * d_grat));
 }
 
 fn fau17_chitin_multilayer_airy4(lambdas_nm: vec4<f32>, cos_theta_i: f32, layer_nm: f32) -> vec4<f32> {
@@ -126,7 +132,8 @@ fn fau18_teleost_guanine_platelet_glint4(lambdas_nm: vec4<f32>, cos_theta_i: f32
 
 fn fau19_cephalopod_chromatophore_iridophore4(lambdas_nm: vec4<f32>, sac_expansion01: f32, irid_spacing_nm: f32) -> vec4<f32> {
     let pigment = mix(vec4<f32>(0.85), vec4<f32>(0.42, 0.12, 0.06, 0.05), clamp(sac_expansion01, 0.0, 1.0));
-    let irid = exp(-0.5 * pow((lambdas_nm - vec4<f32>(2.0 * 1.42 * max(irid_spacing_nm, 90.0))) / vec4<f32>(35.0), vec4<f32>(2.0)));
+    let d_irid = (lambdas_nm - vec4<f32>(2.0 * 1.42 * max(irid_spacing_nm, 90.0))) / vec4<f32>(35.0);
+    let irid = exp(-0.5 * (d_irid * d_irid));
     return clamp(pigment * (0.45 + 0.55 * irid), vec4<f32>(0.01), vec4<f32>(0.98));
 }
 
@@ -141,7 +148,8 @@ fn fau20_bouligand_bragg_stokes(
     let cos_t = sqrt(max(1.0 - sin2_i / max(avg_ior * avg_ior, 1.0), 0.02));
     let bragg_peak_nm = max(pitch_nm, 180.0) * avg_ior * cos_t;
     let bandwidth_nm = max(pitch_nm * clamp(birefringence_dn, 0.01, 0.25), 14.0);
-    let refl4 = 0.88 * exp(-0.5 * pow((lambdas_nm - vec4<f32>(bragg_peak_nm)) / vec4<f32>(bandwidth_nm), vec4<f32>(2.0)));
+    let d_bragg = (lambdas_nm - vec4<f32>(bragg_peak_nm)) / vec4<f32>(bandwidth_nm);
+    let refl4 = 0.88 * exp(-0.5 * (d_bragg * d_bragg));
     let i_mean = dot(refl4, vec4<f32>(0.25));
     let quv = emf_enforce_stokes_passivity(max(i_mean, 1.0e-5), vec3<f32>(0.0, 0.0, -0.82 * i_mean));
     return vec4<f32>(i_mean, quv);
@@ -163,7 +171,8 @@ fn fau22_cnidarian_mesoglea_translucency4(lambdas_nm: vec4<f32>, thickness_mm: f
 }
 
 fn fau23_luciferin_bioluminescence4(lambdas_nm: vec4<f32>, peak_nm: f32, atp_gate01: f32) -> vec4<f32> {
-    return exp(-0.5 * pow((lambdas_nm - vec4<f32>(peak_nm)) / vec4<f32>(26.0), vec4<f32>(2.0))) * clamp(atp_gate01, 0.0, 1.0);
+    let d_luc = (lambdas_nm - vec4<f32>(peak_nm)) / vec4<f32>(26.0);
+    return exp(-0.5 * (d_luc * d_luc)) * clamp(atp_gate01, 0.0, 1.0);
 }
 
 fn fau24_keratin_horn_aniso_ggx(ndoth: f32, tdoth: f32, bdoth: f32, alpha_t: f32, alpha_b: f32) -> f32 {
@@ -186,7 +195,8 @@ fn fau25_ommatidia_pseudopupil_mask(view_dir: vec3<f32>, facet_normal: vec3<f32>
 
 fn fau26_tapetum_lucidum_eyeshine4(lambdas_nm: vec4<f32>, view_light_cos: f32, peak_nm: f32) -> vec4<f32> {
     let retro = pow(clamp(view_light_cos, 0.0, 1.0), 28.0);
-    return exp(-0.5 * pow((lambdas_nm - vec4<f32>(peak_nm)) / vec4<f32>(45.0), vec4<f32>(2.0))) * retro;
+    let d_tap = (lambdas_nm - vec4<f32>(peak_nm)) / vec4<f32>(45.0);
+    return exp(-0.5 * (d_tap * d_tap)) * retro;
 }
 
 fn fau27_syrinx_two_tone_harmonic(time_s: f32, f_left_hz: f32, f_right_hz: f32, mod_depth: f32) -> f32 {
@@ -196,10 +206,14 @@ fn fau27_syrinx_two_tone_harmonic(time_s: f32, f_left_hz: f32, f_right_hz: f32, 
 }
 
 fn fau28_umwelt_tetrachromat_uv_cone4(rad4: vec4<f32>, lambdas_nm: vec4<f32>) -> vec4<f32> {
-    let uvs = dot(rad4, exp(-0.5 * pow((lambdas_nm - vec4<f32>(370.0)) / vec4<f32>(22.0), vec4<f32>(2.0)))) * 0.25;
-    let sws = dot(rad4, exp(-0.5 * pow((lambdas_nm - vec4<f32>(448.0)) / vec4<f32>(26.0), vec4<f32>(2.0)))) * 0.25;
-    let mws = dot(rad4, exp(-0.5 * pow((lambdas_nm - vec4<f32>(508.0)) / vec4<f32>(30.0), vec4<f32>(2.0)))) * 0.25;
-    let lws = dot(rad4, exp(-0.5 * pow((lambdas_nm - vec4<f32>(570.0)) / vec4<f32>(34.0), vec4<f32>(2.0)))) * 0.25;
+    let d_uvs = (lambdas_nm - vec4<f32>(370.0)) / vec4<f32>(22.0);
+    let d_sws = (lambdas_nm - vec4<f32>(448.0)) / vec4<f32>(26.0);
+    let d_mws = (lambdas_nm - vec4<f32>(508.0)) / vec4<f32>(30.0);
+    let d_lws = (lambdas_nm - vec4<f32>(570.0)) / vec4<f32>(34.0);
+    let uvs = dot(rad4, exp(-0.5 * (d_uvs * d_uvs))) * 0.25;
+    let sws = dot(rad4, exp(-0.5 * (d_sws * d_sws))) * 0.25;
+    let mws = dot(rad4, exp(-0.5 * (d_mws * d_mws))) * 0.25;
+    let lws = dot(rad4, exp(-0.5 * (d_lws * d_lws))) * 0.25;
     return vec4<f32>(uvs, sws, mws, lws);
 }
 
@@ -232,7 +246,8 @@ fn fau32_sensory_umwelt_response(
     let lwir_bolometer = select(0.0, clamp((flux.w - 300.0) * 0.008, -1.0, 1.0), (species_sensory_mask & 2u) != 0u);
     let h_dir = safe_normalize3(heading_enu, vec3<f32>(0.0, 1.0, 0.0));
     let b_dir = safe_normalize3(geomag_enu, vec3<f32>(0.0, 0.7071, -0.7071));
-    let cos2_inc = pow(dot(h_dir, b_dir), 2.0);
+    let cos_inc = dot(h_dir, b_dir);
+    let cos2_inc = cos_inc * cos_inc;
     let photo_gate = smoothstep(0.02, 1.5, flux.x + 0.35 * flux.y);
     let singlet_yield = select(
         0.0,

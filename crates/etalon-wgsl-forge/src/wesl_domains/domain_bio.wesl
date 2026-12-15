@@ -51,8 +51,10 @@ fn bio05_fret_spectral_emission4(
     let ratio = max(separation_nm, 0.1) / max(forster_r0_nm, 0.5);
     let r2 = ratio * ratio;
     let eff = 1.0 / (1.0 + r2 * r2 * r2);
-    let d_band = exp(-0.5 * pow((lambdas_nm - vec4<f32>(donor_peak_nm)) * 0.045, vec4<f32>(2.0)));
-    let a_band = exp(-0.5 * pow((lambdas_nm - vec4<f32>(acceptor_peak_nm)) * 0.040, vec4<f32>(2.0)));
+    let d_donor = (lambdas_nm - vec4<f32>(donor_peak_nm)) * 0.045;
+    let d_acc = (lambdas_nm - vec4<f32>(acceptor_peak_nm)) * 0.040;
+    let d_band = exp(-0.5 * (d_donor * d_donor));
+    let a_band = exp(-0.5 * (d_acc * d_acc));
     return d_band * (1.0 - eff) + a_band * eff;
 }
 
@@ -66,7 +68,8 @@ fn bio05_ligand_pocket_lj_coulomb_kcal(r_ang: f32, r_min_ang: f32, eps_kcal: f32
 
 fn bio06_jablonski_stokes_fluorescence4(lambdas_nm: vec4<f32>, excite_nm: f32, stokes_shift_nm: f32, quantum_yield: f32) -> vec4<f32> {
     let emit_peak = excite_nm + max(stokes_shift_nm, 5.0);
-    return exp(-0.5 * pow((lambdas_nm - vec4<f32>(emit_peak)) * 0.038, vec4<f32>(2.0))) * clamp(quantum_yield, 0.0, 1.0);
+    let d_em = (lambdas_nm - vec4<f32>(emit_peak)) * 0.038;
+    return exp(-0.5 * (d_em * d_em)) * clamp(quantum_yield, 0.0, 1.0);
 }
 
 fn bio07_helfrich_membrane_bending_energy(mean_curv_h: f32, spont_curv_c0: f32, gauss_curv_k: f32, kappa_kt: f32) -> f32 {
@@ -144,7 +147,8 @@ fn bio16_chromatin_hic_contact_prob(genomic_sep_kb: f32, tad_insulation01: f32) 
 
 fn bio17_dic_nomarski_shear_intensity(phase_a_rad: f32, phase_b_rad: f32, bias_rad: f32) -> f32 {
     let dphi = 0.5 * (phase_a_rad - phase_b_rad + bias_rad);
-    return pow(sin(dphi), 2.0);
+    let s_dphi = sin(dphi);
+    return s_dphi * s_dphi;
 }
 
 fn bio18_histopathology_he_beer_lambert(hematoxylin_od: f32, eosin_od: f32) -> vec3<f32> {
@@ -155,7 +159,8 @@ fn bio18_histopathology_he_beer_lambert(hematoxylin_od: f32, eosin_od: f32) -> v
 
 fn bio19_dicom_cinematic_transfer_tf(hu_val: f32, bone_thresh_hu: f32, soft_center_hu: f32) -> vec4<f32> {
     let bone_a = smoothstep(bone_thresh_hu - 80.0, bone_thresh_hu + 180.0, hu_val);
-    let soft_a = exp(-0.5 * pow((hu_val - soft_center_hu) / 55.0, 2.0)) * 0.38;
+    let d_hu = (hu_val - soft_center_hu) / 55.0;
+    let soft_a = exp(-0.5 * (d_hu * d_hu)) * 0.38;
     let rgb = mix(vec3<f32>(0.78, 0.24, 0.20), vec3<f32>(0.94, 0.91, 0.84), bone_a);
     return vec4<f32>(rgb, clamp(max(bone_a, soft_a), 0.0, 1.0));
 }
@@ -205,7 +210,8 @@ fn bio24_neohookean_tet_energy_det(
 }
 
 fn bio25_pennate_hill_muscle_force(activation01: f32, norm_fiber_len: f32, norm_vel: f32, pennation_rad: f32, f_max_n: f32) -> f32 {
-    let fl = exp(-pow((norm_fiber_len - 1.0) / 0.45, 2.0));
+    let d_fl = (norm_fiber_len - 1.0) / 0.45;
+    let fl = exp(-(d_fl * d_fl));
     let fv = clamp((1.0 - norm_vel) / max(1.0 + 2.5 * max(norm_vel, -0.35), 0.15), 0.0, 1.6);
     let fp = max(norm_fiber_len - 1.0, 0.0) * max(norm_fiber_len - 1.0, 0.0) * 1.8;
     return max(f_max_n, 0.0) * (clamp(activation01, 0.0, 1.0) * fl * fv + fp) * cos(pennation_rad);
@@ -220,13 +226,18 @@ fn bio26_skin_melanin_hemoglobin_emf4(
 ) -> vec4<f32> {
     let wl_um = max(lambdas_nm * 0.001, vec4<f32>(0.30));
     let sigma_mel = pow(vec4<f32>(0.55) / wl_um, vec4<f32>(3.33)) * clamp(melanin_fraction, 0.002, 0.45) * 38.0;
-    let hb_soret = exp(-0.5 * pow((lambdas_nm - vec4<f32>(420.0)) * 0.055, vec4<f32>(2.0))) * 14.0;
+    let d_soret = (lambdas_nm - vec4<f32>(420.0)) * 0.055;
+    let hb_soret = exp(-0.5 * (d_soret * d_soret)) * 14.0;
+    let d_q542 = (lambdas_nm - vec4<f32>(542.0)) * 0.08;
+    let d_q577 = (lambdas_nm - vec4<f32>(577.0)) * 0.09;
     let hbo2_q = (
-        exp(-0.5 * pow((lambdas_nm - vec4<f32>(542.0)) * 0.08, vec4<f32>(2.0))) +
-        exp(-0.5 * pow((lambdas_nm - vec4<f32>(577.0)) * 0.09, vec4<f32>(2.0)))
+        exp(-0.5 * (d_q542 * d_q542)) +
+        exp(-0.5 * (d_q577 * d_q577))
     ) * 3.8;
-    let hbr_q = exp(-0.5 * pow((lambdas_nm - vec4<f32>(555.0)) * 0.055, vec4<f32>(2.0))) * 4.2 +
-                exp(-0.5 * pow((lambdas_nm - vec4<f32>(760.0)) * 0.035, vec4<f32>(2.0))) * 0.65;
+    let d_q555 = (lambdas_nm - vec4<f32>(555.0)) * 0.055;
+    let d_q760 = (lambdas_nm - vec4<f32>(760.0)) * 0.035;
+    let hbr_q = exp(-0.5 * (d_q555 * d_q555)) * 4.2 +
+                exp(-0.5 * (d_q760 * d_q760)) * 0.65;
     let sigma_hb = (hb_soret + mix(hbr_q, hbo2_q, clamp(oxygenation_spo2, 0.0, 1.0))) * clamp(hemoglobin_fraction, 0.001, 0.12);
     let mu_s_prime = pow(vec4<f32>(0.55) / wl_um, vec4<f32>(1.45)) * 2.2;
     let mu_a = max(sigma_mel + sigma_hb, vec4<f32>(0.015)) * max(dermis_thickness_mm, 0.4);

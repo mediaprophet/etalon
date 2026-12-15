@@ -346,6 +346,42 @@ fn vertex_main(
     return output;
 }
 
+fn mesh_hash31(p: vec3<f32>) -> f32 {
+    let q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    let r = q + dot(q, q.yzx + vec3<f32>(33.33));
+    return fract((r.x + r.y) * r.z);
+}
+
+fn mesh_vnoise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (vec3<f32>(3.0) - 2.0 * f);
+    let n000 = mesh_hash31(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = mesh_hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = mesh_hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = mesh_hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = mesh_hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = mesh_hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = mesh_hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = mesh_hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let nx00 = mix(n000, n100, u.x);
+    let nx10 = mix(n010, n110, u.x);
+    let nx01 = mix(n001, n101, u.x);
+    let nx11 = mix(n011, n111, u.x);
+    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
+fn mesh_procedural_relief(p: vec3<f32>) -> vec4<f32> {
+    let f_macro = mesh_vnoise3(p * 0.42);
+    let f_micro = mesh_vnoise3(p * 2.65 + vec3<f32>(11.3, 7.1, 19.7));
+    let h = f_macro * 0.58 + f_micro * 0.42;
+    let eps = 0.08;
+    let hx = mesh_vnoise3((p + vec3<f32>(eps, 0.0, 0.0)) * 2.65 + vec3<f32>(11.3, 7.1, 19.7)) - f_micro;
+    let hy = mesh_vnoise3((p + vec3<f32>(0.0, eps, 0.0)) * 2.65 + vec3<f32>(11.3, 7.1, 19.7)) - f_micro;
+    let hz = mesh_vnoise3((p + vec3<f32>(0.0, 0.0, eps)) * 2.65 + vec3<f32>(11.3, 7.1, 19.7)) - f_micro;
+    return vec4<f32>(hx, hy, hz, h);
+}
+
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Derivatives precede alpha discard and per-fragment cascade branches.
@@ -365,6 +401,18 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let bitangent = normalize(cross(n, tangent)) * input.tangent.w;
         n = normalize(tangent * (encoded.x * normal_scale)
             + bitangent * (encoded.y * normal_scale) + n * encoded.z);
+    }
+    let detail_dist = length(to_eye);
+    let detail_fade = (1.0 - smoothstep(18.0, 85.0, detail_dist));
+    let proc_relief = select(
+        vec4<f32>(0.0, 0.0, 0.0, 0.5),
+        mesh_procedural_relief(input.world_position),
+        material.texture_flags.y == 0u && detail_fade > 0.01
+    );
+    if (material.texture_flags.y == 0u && detail_fade > 0.01 && material.flags.x == 0u) {
+        let g = proc_relief.xyz;
+        let surf_grad = g - n * dot(g, n);
+        n = normalize(n - surf_grad * (1.35 * detail_fade));
     }
     n *= normal_side;
 
@@ -394,7 +442,13 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         sample_emissive(material_uv(input.uv0, 4u)).rgb,
         material.texture_flags_extra.x != 0u
     );
-    let base = material.base_color.rgb * vertex_rgb * base_sample.rgb;
+    let is_foliage = (material.coverage.x == 1u) || ((material.flags.z & 1u) != 0u && double_sided);
+    let foliage_mask = select(0.0, 1.0, is_foliage);
+    var base = material.base_color.rgb * vertex_rgb * base_sample.rgb;
+    if (material.texture_flags.x == 0u && material.flags.x == 0u && !is_foliage && detail_fade > 0.01) {
+        let micro_var = mix(0.86, 1.14, proc_relief.w);
+        base *= mix(1.0, micro_var, 0.55 * detail_fade);
+    }
     let sampled_alpha = material.base_color.a * vertex_alpha * base_sample.a;
     if (material.coverage.x == 1u && sampled_alpha < material.factors.w) {
         discard;
@@ -433,10 +487,15 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         sample_metallic_roughness(material_uv(input.uv0, 2u)),
         material.texture_flags.z != 0u
     );
-    let roughness = clamp(material.factors.y * mr_sample.g, 0.045, 1.0);
+    let roughness = clamp(
+        material.factors.y * mr_sample.g
+            + select(0.0, (proc_relief.w - 0.5) * 0.12 * detail_fade, material.texture_flags.z == 0u),
+        0.045,
+        1.0
+    );
     let metallic = clamp(material.factors.x * mr_sample.b, 0.0, 1.0);
     var view_dir = normalize(vec3<f32>(sin(camera.yaw), sin(camera.pitch), cos(camera.yaw)));
-    if double_sided && dot(to_eye, to_eye) > 1e-12 {
+    if (dot(to_eye, to_eye) > 1e-12) {
         view_dir = normalize(to_eye);
     }
     let environment_radiance = sample_environment_lighting(
@@ -468,7 +527,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let col = environment_radiance
             + base * (amb_int * ambient_visibility + band * sun_int * sun_visibility) * ramp + emissive
             + base * rim * 0.12;
-        return vec4<f32>(apply_atmosphere(col, input.world_position), alpha);
+        return vec4<f32>(apply_atmosphere(col, input.world_position, key), alpha);
     }
 
     // Direct-light GGX metallic-roughness baseline. All factors are linear; the output attachment
@@ -490,30 +549,47 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let specular = distribution * geometry_v * geometry_l * fresnel
         / max(4.0 * ndotv * ndotl, 1e-4);
     let diffuse = (vec3<f32>(1.0) - fresnel) * base * ((1.0 - metallic) / 3.14159265);
-    let ambient = base * (1.0 - metallic) * amb_int * ambient_visibility;
+    // Physical sky-zenith to Australian ochre-ground hemisphere GI + Fresnel grazing sky reflection.
+    let sky_zenith = vec3<f32>(0.58, 0.78, 1.08);
+    let sky_horizon = vec3<f32>(0.98, 0.88, 0.74);
+    let ground_bounce = vec3<f32>(0.42, 0.33, 0.22);
+    let sky_hemi = mix(sky_horizon, sky_zenith, clamp(n.y, 0.0, 1.0));
+    let hemi_irradiance = mix(ground_bounce, sky_hemi, smoothstep(-0.45, 0.55, n.y));
+    let canopy_inner_ao = mix(1.0, mix(0.42, 1.0, smoothstep(-0.35, 0.75, n.y)), foliage_mask);
+    let ambient = base * (1.0 - metallic) * amb_int * hemi_irradiance * ambient_visibility * canopy_inner_ao;
+    let refl_dir = reflect(-view_dir, n);
+    let refl_sky = mix(
+        ground_bounce * 0.7,
+        mix(sky_horizon, sky_zenith, clamp(refl_dir.y, 0.0, 1.0)),
+        smoothstep(-0.15, 0.35, refl_dir.y)
+    );
+    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 4.0);
+    let sky_spec = refl_sky * fresnel_env * ((1.0 - roughness) * (1.0 - roughness))
+        * (0.28 + 0.55 * amb_int) * ambient_visibility * (1.0 - 0.88 * foliage_mask);
     // Branchless 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
-    // ([0.445, 0.545, 0.610, 0.675] um) + SGGX cuticular wax microflake velvet sheen.
-    let foliage_mask = select(0.0, 1.0, (material.flags.z & 1u) != 0u);
+    // ([0.445, 0.545, 0.610, 0.675] um) + restrained cuticular wax sheen (no chalky wash).
     let back_l = max(dot(view_dir, -key), 0.0);
-    let leaf_path = 0.38 / max(ndotv, 0.28);
-    let chl_sigma4 = vec4<f32>(3.15, 0.52, 1.60, 2.90);
+    let leaf_path = 0.42 / max(ndotv, 0.28);
+    let chl_sigma4 = vec4<f32>(3.40, 0.48, 1.75, 3.10);
     let prospect_tau4 = exp(-chl_sigma4 * leaf_path);
     let lambda_um4 = vec4<f32>(0.445, 0.545, 0.610, 0.675);
     let wax_ior4 = vec4<f32>(1.44) + vec4<f32>(0.0048) / (lambda_um4 * lambda_um4);
     let wax_f0_4 = ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)))
         * ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)));
-    let sggx_velvet = (pow(1.0 - ndotv, 2.4) / max(ndotv + roughness, 0.22)) * (0.24 + 0.52 * ndotl);
-    let trans_phase = pow(back_l, 2.8) * (0.35 + 0.65 * (1.0 - ndotl));
-    let foliar_rad4 = prospect_tau4 * (trans_phase * 0.52) + (wax_f0_4 * 6.5 + prospect_tau4 * 0.35) * (sggx_velvet * 0.22);
+    let sggx_velvet = (pow(1.0 - ndotv, 2.8) / max(ndotv + roughness, 0.25)) * (0.14 + 0.36 * ndotl);
+    let trans_phase = pow(back_l, 2.6) * (0.38 + 0.62 * (1.0 - ndotl));
+    let foliar_rad4 = prospect_tau4 * (trans_phase * 0.62) + (wax_f0_4 * 1.15 + prospect_tau4 * 0.22) * (sggx_velvet * 0.14);
+    // Calibrated from Ref 05 (backlit eucalyptus canopy): warm golden-olive PROSPECT-D translucency
+    // + subtle glaucous cuticular wax sheen (Ref 01, 06) without chalky wash.
     let foliar_tristimulus = vec3<f32>(
-        dot(foliar_rad4, vec4<f32>(0.04, 0.18, 0.52, 0.26)),
-        dot(foliar_rad4, vec4<f32>(0.05, 0.72, 0.19, 0.04)),
-        dot(foliar_rad4, vec4<f32>(0.84, 0.14, 0.02, 0.00))
+        dot(foliar_rad4, vec4<f32>(0.08, 0.34, 0.46, 0.16)),
+        dot(foliar_rad4, vec4<f32>(0.06, 0.72, 0.20, 0.02)),
+        dot(foliar_rad4, vec4<f32>(0.36, 0.10, 0.02, 0.00))
     );
-    let foliage_scatter = base * foliar_tristimulus * (foliage_mask * 2.15 * sun_int * (0.35 + 0.65 * sun_visibility));
+    let foliage_scatter = base * foliar_tristimulus * (foliage_mask * 1.75 * sun_int * (0.30 + 0.70 * sun_visibility));
     let col = environment_radiance
-        + ambient + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + foliage_scatter + emissive;
-    return vec4<f32>(apply_atmosphere(col, input.world_position), alpha);
+        + ambient + sky_spec + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + foliage_scatter + emissive;
+    return vec4<f32>(apply_atmosphere(col, input.world_position, key), alpha);
 }
 
 // R32Uint carries a tagged visible-instance slot. The CPU resolves the slot through the
@@ -539,18 +615,23 @@ fn picking_fragment_main(input: VertexOutput) -> @location(0) u32 {
     return 0x80000000u | input.instance_index;
 }
 
-fn apply_atmosphere(rgb: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+fn apply_atmosphere(rgb: vec3<f32>, world_position: vec3<f32>, sun_dir: vec3<f32>) -> vec3<f32> {
     let density = atmosphere.fog_color_density.w;
     if (atmosphere.height.w < 0.5 || density <= 0.0) {
         return rgb;
     }
     let eye = camera._padding0.yzw;
-    let distance = length(world_position - eye);
+    let to_frag = world_position - eye;
+    let distance = length(to_frag);
+    let view_ray = to_frag / max(distance, 1.0e-4);
     let mean_height = max(0.0, 0.5 * (world_position.y + eye.y) - atmosphere.height.x);
     let height_density = density * exp(-atmosphere.height.y * mean_height);
     let transmittance = exp(-height_density * distance);
     let fog_amount = clamp(1.0 - transmittance, 0.0, atmosphere.height.z);
-    return mix(rgb, atmosphere.fog_color_density.rgb, fog_amount);
+    let sun_align = max(dot(view_ray, sun_dir), 0.0);
+    let mie_glow = vec3<f32>(1.18, 0.92, 0.66) * (pow(sun_align, 6.0) * 0.45);
+    let aerial_color = atmosphere.fog_color_density.rgb + mie_glow;
+    return mix(rgb, aerial_color, fog_amount);
 }
 
 fn cascaded_shadow_visibility(

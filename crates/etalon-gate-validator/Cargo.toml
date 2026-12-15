@@ -1,0 +1,19 @@
+[package]
+name = "etalon-gate-validator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+description = "Fail-closed native gate validator CLI and library for OpenEXR 2.0, ITU-R BT.1702 Harding, ITU-R BS.1770-4 audio, Haar DWT Anchor92 watermark, and Sanctuary zero-egress pixel diff"
+
+[dependencies]
+etalon-render = { path = "../etalon-render", default-features = false, features = ["std"] }
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true }
+blake3 = "1.5"
+
+[lints]
+workspace = true

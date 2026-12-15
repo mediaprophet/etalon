@@ -116,8 +116,10 @@ fn cos12_exoplanet_transit_depth4(lambdas_nm: vec4<f32>, rp_over_rs: f32, scale_
 }
 
 fn cos13_nebula_balmer_oiii_emission4(lambdas_nm: vec4<f32>, h_alpha_em: f32, oiii_em: f32, dust_tau: f32) -> vec4<f32> {
-    let ha = exp(-0.5 * pow((lambdas_nm - vec4<f32>(656.3)) * 0.15, vec4<f32>(2.0))) * max(h_alpha_em, 0.0);
-    let oiii = exp(-0.5 * pow((lambdas_nm - vec4<f32>(500.7)) * 0.16, vec4<f32>(2.0))) * max(oiii_em, 0.0);
+    let d_ha = (lambdas_nm - vec4<f32>(656.3)) * 0.15;
+    let d_oiii = (lambdas_nm - vec4<f32>(500.7)) * 0.16;
+    let ha = exp(-0.5 * (d_ha * d_ha)) * max(h_alpha_em, 0.0);
+    let oiii = exp(-0.5 * (d_oiii * d_oiii)) * max(oiii_em, 0.0);
     let ext = exp(-max(dust_tau, 0.0) * pow(vec4<f32>(550.0) / max(lambdas_nm, vec4<f32>(300.0)), vec4<f32>(1.3)));
     return (ha + oiii) * ext;
 }
@@ -135,7 +137,8 @@ fn cos15_pulsar_relativistic_beaming(beta_jet: f32, cos_view_theta: f32, pulse_p
     let b = clamp(beta_jet, 0.0, 0.995);
     let gamma = inverseSqrt(max(1.0 - b * b, 1.0e-4));
     let doppler = 1.0 / max(gamma * (1.0 - b * cos_view_theta), 0.05);
-    let pulse = exp(-0.5 * pow(sin(ETALON_PI * pulse_phase01) / max(cone_width, 0.02), 2.0));
+    let d_pulse = sin(ETALON_PI * pulse_phase01) / max(cone_width, 0.02);
+    let pulse = exp(-0.5 * (d_pulse * d_pulse));
     return doppler * doppler * doppler * pulse;
 }
 

@@ -149,7 +149,7 @@ pub const ARCHETYPE_SPEC_AND_KERNEL_TABLE: [(&str, &str); 256] = [
     ),
     (
         "etalon.fauna.cosserat_compliant_ray_endoskeleton",
-        "fau02_muscular_hydrostat_radius",
+        "fau04_undulatory_spine_offset",
     ),
     (
         "etalon.fauna.exoskeleton_hinge_apodeme_solver",
@@ -157,7 +157,7 @@ pub const ARCHETYPE_SPEC_AND_KERNEL_TABLE: [(&str, &str); 256] = [
     ),
     (
         "etalon.fauna.hydrostatic_volume_xpbd_voxels",
-        "fau04_undulatory_spine_offset",
+        "fau02_muscular_hydrostat_radius",
     ),
     (
         "etalon.fauna.pga_motor_skinning_8bone_continuum",

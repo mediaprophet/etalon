@@ -22,7 +22,9 @@ pub mod routing;
 pub mod schedule;
 pub mod wesl_domains;
 pub mod wesl_linker;
+pub mod wesl_sota;
 pub mod wesl_stdlib;
+pub mod wesl_triads;
 
 #[cfg(test)]
 mod tests;

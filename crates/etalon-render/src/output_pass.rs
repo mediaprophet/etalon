@@ -89,7 +89,7 @@ impl<R> OutputChain<R> {
             } else {
                 0.0
             },
-            _padding: [0.0; 2],
+            _padding: [1.0, 0.75],
             white_balance_gains,
             _padding2: 0.0,
         };
@@ -224,7 +224,7 @@ impl<R> OutputChain<R> {
         let params = OutputParams {
             exposure_scale,
             surface_is_srgb: if self.surface_is_srgb { 1.0 } else { 0.0 },
-            _padding: [0.0; 2],
+            _padding: [1.0, 0.75],
             white_balance_gains: self.white_balance_gains,
             _padding2: 0.0,
         };
@@ -238,7 +238,7 @@ impl<R> OutputChain<R> {
         let params = OutputParams {
             exposure_scale: self.exposure_scale,
             surface_is_srgb: if self.surface_is_srgb { 1.0 } else { 0.0 },
-            _padding: [0.0; 2],
+            _padding: [1.0, 0.75],
             white_balance_gains,
             _padding2: 0.0,
         };

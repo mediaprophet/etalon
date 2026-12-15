@@ -92,8 +92,10 @@ fn emf_fresnel_dielectric_stokes4(cos_i_in: f32, n_rel4: vec4<f32>, pol_azimuth_
     let cos_t = sqrt(max(k4, vec4<f32>(0.0)));
     let ci4 = vec4<f32>(cos_i);
 
-    let rs_raw = pow((ci4 - n_safe * cos_t) / max(ci4 + n_safe * cos_t, vec4<f32>(1.0e-5)), vec4<f32>(2.0));
-    let rp_raw = pow((n_safe * ci4 - cos_t) / max(n_safe * ci4 + cos_t, vec4<f32>(1.0e-5)), vec4<f32>(2.0));
+    let rs_amp = (ci4 - n_safe * cos_t) / max(ci4 + n_safe * cos_t, vec4<f32>(1.0e-5));
+    let rp_amp = (n_safe * ci4 - cos_t) / max(n_safe * ci4 + cos_t, vec4<f32>(1.0e-5));
+    let rs_raw = rs_amp * rs_amp;
+    let rp_raw = rp_amp * rp_amp;
     let rs = mix(rs_raw, vec4<f32>(1.0), tir_mask);
     let rp = mix(rp_raw, vec4<f32>(1.0), tir_mask);
 

@@ -1,5 +1,6 @@
 pub mod archetype_table;
 pub mod catalog;
+pub mod gpu_oracles;
 pub mod oracles;
 
 use std::collections::BTreeMap;
@@ -45,9 +46,26 @@ pub const ALL_WESL_DOMAIN_MODULES: [(&str, &str); 11] = [
     (WESL_DOMAIN_VECTOR_MODULE, WESL_DOMAIN_VECTOR_SRC),
 ];
 
+pub const WESL_REF_BIO27_MODULE: &str = "etalon::domain::ref_bio27_tissue";
+pub const WESL_REF_FLO11_20_MODULE: &str = "etalon::domain::ref_flo11_20_foliar";
+pub const WESL_REF_COS16_19_MODULE: &str = "etalon::domain::ref_cos16_19_kerr";
+
+pub const WESL_REF_BIO27_SRC: &str = include_str!("ref_bio27_tissue.wesl");
+pub const WESL_REF_FLO11_20_SRC: &str = include_str!("ref_flo11_20_foliar.wesl");
+pub const WESL_REF_COS16_19_SRC: &str = include_str!("ref_cos16_19_kerr.wesl");
+
+pub const ALL_WESL_REFERENCE_KERNELS: [(&str, &str); 3] = [
+    (WESL_REF_BIO27_MODULE, WESL_REF_BIO27_SRC),
+    (WESL_REF_FLO11_20_MODULE, WESL_REF_FLO11_20_SRC),
+    (WESL_REF_COS16_19_MODULE, WESL_REF_COS16_19_SRC),
+];
+
 pub fn register_etalon_domain_modules(registry: &mut WeslModuleRegistry) -> Result<(), WeslError> {
     register_etalon_stdlib(registry)?;
     for (name, src) in ALL_WESL_DOMAIN_MODULES {
+        registry.register_or_replace(name, src)?;
+    }
+    for (name, src) in ALL_WESL_REFERENCE_KERNELS {
         registry.register_or_replace(name, src)?;
     }
     Ok(())
@@ -384,6 +402,41 @@ fn fs_domains(in: VsOut) -> @location(0) vec4<f32> {
         assert_eq!(report.glsl_es300_sources.len(), 2);
         for glsl in &report.glsl_es300_sources {
             assert!(glsl.source.starts_with("#version 300 es"));
+        }
+    }
+
+    #[test]
+    fn all_three_reference_kernels_link_and_specialize_across_anvil_h0_and_h5() {
+        use crate::wesl_stdlib::anvil_bridge::specialize_wesl_for_anvil;
+        use anvil_gpu::{
+            AnvilPipelineOverrides, AssuranceClass, ColabWorkerProfile, EmfSinkOverride,
+        };
+
+        let h0 = AnvilPipelineOverrides::for_mobile_webgl2_h0(
+            false,
+            EmfSinkOverride::Sink0TristimulusDisplayHdr,
+        );
+        let h5 = AnvilPipelineOverrides::for_colab_worker(
+            ColabWorkerProfile::ProfileA2A100H100Master,
+            AssuranceClass::A3FiduciaryClinical,
+            EmfSinkOverride::Sink0TristimulusDisplayHdr,
+        );
+        let flags = BTreeMap::new();
+        for (mod_name, src) in ALL_WESL_REFERENCE_KERNELS {
+            let linked = link_with_etalon_domains(mod_name, src, &flags)
+                .unwrap_or_else(|e| panic!("reference kernel `{mod_name}` failed WESL link: {e}"));
+            let out_h0 = specialize_wesl_for_anvil(&linked.wgsl, &h0).unwrap_or_else(|e| {
+                panic!("reference kernel `{mod_name}` failed H0 specialization: {e}")
+            });
+            let out_h5 = specialize_wesl_for_anvil(&linked.wgsl, &h5).unwrap_or_else(|e| {
+                panic!("reference kernel `{mod_name}` failed H5 specialization: {e}")
+            });
+            assert!(!out_h0.spirv_words.is_empty(), "{mod_name} H0 SPIR-V empty");
+            assert!(!out_h5.spirv_words.is_empty(), "{mod_name} H5 SPIR-V empty");
+            assert_ne!(
+                out_h0.specialized_digest, out_h5.specialized_digest,
+                "{mod_name} H0 and H5 specialized digests must differ"
+            );
         }
     }
 }
