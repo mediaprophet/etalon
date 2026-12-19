@@ -235,6 +235,7 @@ impl<R> AoTargets<R> {
                 shader_location: 3,
             }],
         };
+        let skin_morph_layout = crate::skeletal::GpuSkinMorphVertex::vertex_buffer_layout();
         let depth_prepass = device.create_render_pipeline(&etalon::RenderPipelineDescriptor {
             label: Some("qualia-ao-depth-normal-prepass"),
             layout: Some(&depth_prepass_layout),
@@ -247,6 +248,7 @@ impl<R> AoTargets<R> {
                     Some(normal_layout),
                     Some(color_layout),
                     Some(uv_layout),
+                    Some(skin_morph_layout),
                 ],
             },
             fragment: Some(etalon::FragmentState {

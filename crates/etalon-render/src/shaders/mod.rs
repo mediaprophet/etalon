@@ -78,6 +78,7 @@ pub const SAUVOLA_RETINEX_WGSL: &str = include_str!("sauvola_retinex.wgsl");
 pub const FOURIER_MELLIN_SYNC_WGSL: &str = include_str!("fourier_mellin_sync.wgsl");
 pub const TPS_DEWARP_D4_WGSL: &str = include_str!("tps_dewarp_d4.wgsl");
 pub const HUBER_SCRATCH_ERASURE_WGSL: &str = include_str!("huber_scratch_erasure.wgsl");
+pub const SKIN_MORPH_PARITY_WGSL: &str = include_str!("skin_morph_parity.wgsl");
 
 pub fn etalon_render_wesl_registry(
 ) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
@@ -173,6 +174,7 @@ mod emf_tests {
             ("fourier_mellin_sync", super::FOURIER_MELLIN_SYNC_WGSL),
             ("tps_dewarp_d4", super::TPS_DEWARP_D4_WGSL),
             ("huber_scratch_erasure", super::HUBER_SCRATCH_ERASURE_WGSL),
+            ("skin_morph_parity", super::SKIN_MORPH_PARITY_WGSL),
         ];
 
         for (name, src) in catalog {
@@ -190,6 +192,9 @@ mod emf_tests {
                 "mesh"
                     | "water"
                     | "bloom"
+                    | "sun_shadow"
+                    | "ao_prepass"
+                    | "skin_morph_parity"
                     | "terrain"
                     | "terrain_shadow"
                     | "terrain_ao_prepass"

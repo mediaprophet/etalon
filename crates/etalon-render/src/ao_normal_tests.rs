@@ -54,8 +54,24 @@ fn evaluate(
     match &function.expressions[handle] {
         Expression::Literal(Literal::F32(v)) => Value::Scalar(f64::from(*v)),
         Expression::Literal(Literal::U32(v)) => Value::Scalar(f64::from(*v)),
-        Expression::FunctionArgument(1) => Value::Vector(normal.to_vec()),
-        Expression::FunctionArgument(4) => Value::Scalar(0.),
+        Expression::FunctionArgument(idx) => {
+            let arg = &function.arguments[*idx as usize];
+            if matches!(
+                arg.binding,
+                Some(prism::Binding::BuiltIn(prism::BuiltIn::InstanceIndex))
+            ) {
+                Value::Scalar(0.)
+            } else if *idx == 1 {
+                Value::Vector(normal.to_vec())
+            } else {
+                panic!("unsupported production normal argument: FunctionArgument({idx})")
+            }
+        }
+        Expression::LocalVariable(lv)
+            if function.local_variables[*lv].name.as_deref() == Some("local_normal") =>
+        {
+            Value::Vector(normal.to_vec())
+        }
         Expression::GlobalVariable(h) => match module.global_variables[*h].name.as_deref() {
             Some("model") => model.clone(),
             Some("mesh_instances") => Value::Aggregate(vec![instance.clone()]),
@@ -227,8 +243,8 @@ fn actual_ao_vertex_normal_is_orthogonal_after_nonuniform_reflected_instances() 
 #[test]
 fn prior_world_matrix_normal_path_fails_the_independent_geometric_oracle() {
     let source = include_str!("shaders/ao_prepass.wgsl").replace(
-        "(model * vec4<f32>(instance.normal_from_local * normal, 0.0)).xyz",
-        "(instance_model * vec4<f32>(normal, 0.0)).xyz",
+        "(model * vec4<f32>(instance.normal_from_local * local_normal, 0.0)).xyz",
+        "(instance_model * vec4<f32>(local_normal, 0.0)).xyz",
     );
     let (model, instance, normal, expected) = fixture([2., 3., 0.5]);
     let prior = shader_normal(&source, &model, &instance, &normal);

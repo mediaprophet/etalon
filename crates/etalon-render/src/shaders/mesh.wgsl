@@ -36,6 +36,16 @@ struct ObserverStandpoint {
 @group(0) @binding(1) var<uniform> observer: ObserverStandpoint;
 // Per-artefact model transform (Phase 2): the kinematic-joint pose, identity when not animating.
 @group(1) @binding(0) var<uniform> model: mat4x4<f32>;
+struct GpuSkinMotor {
+    r: vec4<f32>,
+    d: vec4<f32>,
+};
+struct SkinningPaletteUniform {
+    counts_and_flags: vec4<u32>,
+    morph_weights: array<vec4<f32>, 4>,
+    motors: array<GpuSkinMotor, 128>,
+};
+@group(1) @binding(1) var<uniform> skinning: SkinningPaletteUniform;
 struct MeshInstance {
     world_from_local: mat4x4<f32>,
     normal_from_local: mat3x3<f32>,
@@ -362,6 +372,61 @@ struct VertexOutput {
     @interpolate(flat) @location(7) instance_index: u32,
 };
 
+fn pga_dq_rotate_vector(r: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let qv = r.yzw;
+    let t = 2.0 * cross(qv, v);
+    return v + r.x * t + cross(qv, t);
+}
+
+fn pga_dq_transform_point(m: GpuSkinMotor, p: vec3<f32>) -> vec3<f32> {
+    let rot_p = pga_dq_rotate_vector(m.r, p);
+    let tx = 2.0 * (m.d.y * m.r.x - m.d.x * m.r.y + m.d.w * m.r.z - m.d.z * m.r.w);
+    let ty = 2.0 * (m.d.z * m.r.x - m.d.w * m.r.y - m.d.x * m.r.z + m.d.y * m.r.w);
+    let tz = 2.0 * (m.d.w * m.r.x + m.d.z * m.r.y - m.d.y * m.r.z - m.d.x * m.r.w);
+    return rot_p + vec3<f32>(tx, ty, tz);
+}
+
+fn blend_skin_motor(joints: vec4<u32>, weights: vec4<f32>) -> GpuSkinMotor {
+    let max_j = max(skinning.counts_and_flags.y, 1u) - 1u;
+    let j0 = min(joints.x, max_j);
+    let j1 = min(joints.y, max_j);
+    let j2 = min(joints.z, max_j);
+    let j3 = min(joints.w, max_j);
+    let m0 = skinning.motors[j0];
+    let m1 = skinning.motors[j1];
+    let m2 = skinning.motors[j2];
+    let m3 = skinning.motors[j3];
+
+    var ref_r = m0.r;
+    if (weights.x <= 0.0) {
+        if (weights.y > 0.0) { ref_r = m1.r; }
+        else if (weights.z > 0.0) { ref_r = m2.r; }
+        else if (weights.w > 0.0) { ref_r = m3.r; }
+    }
+    let s0 = select(1.0, -1.0, dot(ref_r, m0.r) < 0.0);
+    let s1 = select(1.0, -1.0, dot(ref_r, m1.r) < 0.0);
+    let s2 = select(1.0, -1.0, dot(ref_r, m2.r) < 0.0);
+    let s3 = select(1.0, -1.0, dot(ref_r, m3.r) < 0.0);
+
+    let r_sum = m0.r * (weights.x * s0)
+        + m1.r * (weights.y * s1)
+        + m2.r * (weights.z * s2)
+        + m3.r * (weights.w * s3);
+    let d_sum = m0.d * (weights.x * s0)
+        + m1.d * (weights.y * s1)
+        + m2.d * (weights.z * s2)
+        + m3.d * (weights.w * s3);
+    let norm_sq = dot(r_sum, r_sum);
+    if (norm_sq < 1e-12) {
+        return GpuSkinMotor(vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0));
+    }
+    let inv_norm = inverseSqrt(norm_sq);
+    let r_unit = r_sum * inv_norm;
+    let d_scaled = d_sum * inv_norm;
+    let d_ortho = d_scaled - r_unit * dot(r_unit, d_scaled);
+    return GpuSkinMotor(r_unit, d_ortho);
+}
+
 @vertex
 fn vertex_main(
     @location(0) position: vec3<f32>,
@@ -369,11 +434,38 @@ fn vertex_main(
     @location(2) normal: vec3<f32>,
     @location(3) tangent: vec4<f32>,
     @location(4) uv0: vec2<f32>,
+    @location(5) joints: vec4<u32>,
+    @location(6) weights: vec4<f32>,
+    @location(7) morph0_pos: vec3<f32>,
+    @location(8) morph0_norm: vec3<f32>,
+    @location(9) morph1_pos: vec3<f32>,
+    @location(10) morph1_norm: vec3<f32>,
     @builtin(instance_index) instance_index: u32
 ) -> VertexOutput {
     var output: VertexOutput;
     let instance = mesh_instances[instance_index];
     var local_position = position;
+    var local_normal = normal;
+    var local_tangent = tangent.xyz;
+    if (skinning.counts_and_flags.z > 0u) {
+        let mw0 = skinning.morph_weights[0].x;
+        let mw1 = skinning.morph_weights[0].y;
+        local_position = local_position + morph0_pos * mw0 + morph1_pos * mw1;
+        let morphed_n = local_normal + morph0_norm * mw0 + morph1_norm * mw1;
+        let n_len = length(morphed_n);
+        if (n_len > 1e-6) {
+            local_normal = morphed_n / n_len;
+        }
+    }
+    if (skinning.counts_and_flags.x != 0u && skinning.counts_and_flags.y > 0u) {
+        let w_sum = weights.x + weights.y + weights.z + weights.w;
+        if (w_sum > 1e-6) {
+            let m = blend_skin_motor(joints, weights);
+            local_position = pga_dq_transform_point(m, local_position);
+            local_normal = normalize(pga_dq_rotate_vector(m.r, local_normal));
+            local_tangent = normalize(pga_dq_rotate_vector(m.r, local_tangent));
+        }
+    }
     if ((material.flags.z & 1u) != 0u) {
         // Wind belongs to the material/render path: broad, slow canopy motion
         // that fades near the ground and stays deterministic for a given frame.
@@ -384,10 +476,12 @@ fn vertex_main(
     }
     let instance_model = model * instance.world_from_local;
     let world = (instance_model * vec4<f32>(local_position, 1.0)).xyz;
-    output.normal = normalize((model * vec4<f32>(instance.normal_from_local * normal, 0.0)).xyz);
-    let tangent_world = (instance_model * vec4<f32>(tangent.xyz, 0.0)).xyz;
+    output.normal = normalize((model * vec4<f32>(instance.normal_from_local * local_normal, 0.0)).xyz);
+    let tangent_world = (instance_model * vec4<f32>(local_tangent, 0.0)).xyz;
+    let ortho_t = tangent_world - output.normal * dot(output.normal, tangent_world);
+    let ortho_t_len = length(ortho_t);
     output.tangent = vec4<f32>(
-        normalize(tangent_world - output.normal * dot(output.normal, tangent_world)),
+        select(vec3<f32>(1.0, 0.0, 0.0), ortho_t / max(ortho_t_len, 1e-6), ortho_t_len > 1e-6),
         tangent.w * instance.orientation_sign
     );
     output.semantic_id = instance.semantic_id;

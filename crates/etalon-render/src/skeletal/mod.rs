@@ -25,6 +25,7 @@ pub mod dca_multibody;
 pub mod exoskeletal_cuticle;
 pub mod gpu_morph;
 pub mod gpu_skin;
+pub mod gpu_skin_uniform;
 pub mod ik_motor;
 pub mod mobility_risk_eval;
 pub mod pga_f64;
@@ -95,6 +96,12 @@ pub use gpu_skin::{
     evaluate_skinning_motor_palette_zero_heap, gpu_shader_skin_vertex_reference,
     hemisphere_align_motor, skin_vertices_gpu_reference_into, GpuJointMotorPair, GpuSkinnedVertex,
     MAX_GPU_RIG_JOINTS, MAX_GPU_SKELETON_INSTANCES,
+};
+#[cfg(feature = "gpu")]
+pub use gpu_skin_uniform::SkinMorphParityGpu;
+pub use gpu_skin_uniform::{
+    skin_morph_vertex_reference_f64, GpuSkinMorphVertex, GpuSkinMotor32, SkinningPaletteUniform,
+    MAX_GPU_MORPH_UNIFORM_WEIGHTS, MAX_GPU_SKIN_UNIFORM_JOINTS,
 };
 pub use ik_motor::{
     solve_constrained_fabrik_motor_ik_zero_heap, solve_two_bone_motor_ik_zero_heap,
