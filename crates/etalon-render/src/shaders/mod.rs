@@ -152,12 +152,28 @@ mod emf_tests {
             let module = prism::front::wgsl::parse_str(src).unwrap_or_else(|e| {
                 panic!("WGSL parse failed for `{name}`:\n{}", e.emit_to_string(src))
             });
-            prism::valid::Validator::new(
+            let info = prism::valid::Validator::new(
                 prism::valid::ValidationFlags::all(),
                 prism::valid::Capabilities::all(),
             )
             .validate(&module)
             .unwrap_or_else(|e| panic!("Prism validation failed for `{name}`: {e:?}"));
+            if *name == "mesh" {
+                let constants = prism::back::PipelineConstants::default();
+                let (lowered_module, lowered_info) =
+                    prism::back::pipeline_constants::process_overrides(
+                        &module, &info, None, &constants,
+                    )
+                    .unwrap_or_else(|e| panic!("override lowering failed for `mesh`: {e:?}"));
+                let spv = prism::back::spv::write_vec(
+                    &lowered_module,
+                    &lowered_info,
+                    &prism::back::spv::Options::default(),
+                    None,
+                )
+                .unwrap_or_else(|e| panic!("SPIR-V emission failed for `mesh`: {e:?}"));
+                assert!(!spv.is_empty(), "mesh SPIR-V word stream must be non-empty");
+            }
         }
 
         let reg = super::etalon_render_wesl_registry().expect("WESL registry must initialize");

@@ -26,6 +26,7 @@ etalon-wgsl-forge = { path = "../etalon-wgsl-forge", default-features = false, f
     "prism-validate"
 ] }
 serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true }
 thiserror = "2.0.21"
 
 etalon-wasm = { path = "../etalon-wasm", features = ["gpu-readback"], optional = true }

@@ -111,6 +111,7 @@ pub mod surface_frames;
 pub mod texture_codec;
 pub mod ui_canvas;
 pub mod vegetation;
+pub mod verification_telemetry;
 pub mod water_surface;
 pub mod webizen_core;
 
@@ -123,4 +124,8 @@ pub use gpu_timestamp_profiler::GpuTimestampProfiler;
 pub use gpu_timestamp_profiler::{
     decode_timestamp_pairs_to_report, GpuFrameTimingReport, GpuPassTimingSample,
     TARGET_FRAME_BUDGET_MS,
+};
+pub use verification_telemetry::{
+    strict_no_fallback_enabled, AovOutputMode, PassTraceEntry, RenderFallbackCounters,
+    RenderPassTrace, PASS_TRACE_PATH_ENV, STRICT_NO_FALLBACK_ENV,
 };

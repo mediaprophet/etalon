@@ -15,7 +15,25 @@ struct Camera {
     _padding2: vec4<f32>,
 };
 
+struct ObserverStandpoint {
+    standpoint_hash: vec2<u32>,
+    session_nonce: vec2<u32>,
+    epistemic_q: f32,
+    t_slice: f32,
+    t_window: f32,
+    deontic_lane: u32,
+    standpoint_class: u32,
+    fabric_gate: u32,
+    _padding0: vec2<f32>,
+    _padding1: vec4<f32>,
+    _padding2: vec4<f32>,
+    _padding3: vec4<f32>,
+    _padding4: vec4<f32>,
+    _padding5: vec4<f32>,
+};
+
 @group(0) @binding(0) var<uniform> camera: Camera;
+@group(0) @binding(1) var<uniform> observer: ObserverStandpoint;
 // Per-artefact model transform (Phase 2): the kinematic-joint pose, identity when not animating.
 @group(1) @binding(0) var<uniform> model: mat4x4<f32>;
 struct MeshInstance {
@@ -508,6 +526,28 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         ambient_visibility
     );
 
+    let aov_mode = u32(round(max(observer._padding0.y, 0.0)));
+    if (aov_mode == 1u) {
+        return vec4<f32>(clamp(base, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
+    }
+    if (aov_mode == 2u) {
+        return vec4<f32>(clamp(n * 0.5 + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
+    }
+    if (aov_mode == 3u) {
+        return vec4<f32>(
+            clamp(baked_visibility, 0.0, 1.0),
+            clamp(roughness, 0.0, 1.0),
+            clamp(metallic, 0.0, 1.0),
+            alpha
+        );
+    }
+    if (aov_mode == 4u) {
+        return vec4<f32>(vec3<f32>(clamp(ambient_visibility, 0.0, 1.0)), alpha);
+    }
+    if (aov_mode == 5u) {
+        return vec4<f32>(vec3<f32>(clamp(sun_visibility, 0.0, 1.0)), alpha);
+    }
+
     if (material.flags.x == 1u) {
         // Portable animated-film fallback: stable three-band diffuse with authored base and
         // emissive factors. An authored ramp texture remains a separate, explicitly gated path.
@@ -524,6 +564,10 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             sample_stylized_ramp(material_uv(vec2<f32>(ndotl, 0.5), 5u)).rgb,
             material.texture_flags_extra.y != 0u
         );
+        if (aov_mode == 6u) {
+            let stylized_indirect = environment_radiance + base * (amb_int * ambient_visibility) * ramp;
+            return vec4<f32>(clamp(stylized_indirect, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
+        }
         let col = environment_radiance
             + base * (amb_int * ambient_visibility + band * sun_int * sun_visibility) * ramp + emissive
             + base * rim * 0.12;
@@ -566,6 +610,10 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 4.0);
     let sky_spec = refl_sky * fresnel_env * ((1.0 - roughness) * (1.0 - roughness))
         * (0.28 + 0.55 * amb_int) * ambient_visibility * (1.0 - 0.88 * foliage_mask);
+    if (aov_mode == 6u) {
+        let indirect_radiance = environment_radiance + ambient + sky_spec;
+        return vec4<f32>(clamp(indirect_radiance, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
+    }
     // Branchless 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
     // ([0.445, 0.545, 0.610, 0.675] um) + restrained cuticular wax sheen (no chalky wash).
     let back_l = max(dot(view_dir, -key), 0.0);
