@@ -62,6 +62,8 @@ struct AtmosphereUniform {
 @group(0) @binding(7) var dynamic_ao_surface: texture_2d<f32>;
 @group(0) @binding(8) var<uniform> dynamic_ao: AoUniform;
 @group(0) @binding(9) var<uniform> atmosphere: AtmosphereUniform;
+@group(0) @binding(11) var ibl_specular_cube: texture_cube<f32>;
+@group(0) @binding(13) var ibl_sampler: sampler;
 
 @group(1) @binding(0) var<uniform> model: mat4x4<f32>;
 
@@ -1126,14 +1128,29 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let base_tint = water_body * (0.93 + ripple_energy * 0.14) + subsurface + caustics;
 
-    // Polarized sky reflection coupled to scene atmosphere horizon
+    // Prefiltered cubemap IBL reflection along R = reflect(-V, N_water) modulated by wave roughness and Fresnel.
     let reflected_ray = reflect(-view_dir, normal);
-    let sky_elev = clamp(reflected_ray.y, 0.0, 1.0);
-    let sun_azim = pow(max(dot(safe_norm3(vec3<f32>(reflected_ray.x, max(reflected_ray.y, 0.02), reflected_ray.z), sun_dir), sun_dir), 0.0), 6.0);
-    let atm_horizon = select(vec3<f32>(0.36, 0.56, 0.72), mix(vec3<f32>(0.36, 0.56, 0.72), atmosphere.fog_color_density.rgb * 0.72, 0.35), atmosphere.height.w > 0.5);
-    let horizon_sky = mix(atm_horizon, vec3<f32>(0.68, 0.72, 0.66), sun_azim * 0.32);
-    let zenith_sky = mix(vec3<f32>(0.10, 0.32, 0.58), vec3<f32>(0.08, 0.28, 0.56), profile.pelagic_mix);
-    let reflected_tint = mix(horizon_sky, zenith_sky, pow(max(sky_elev, 0.0), 0.65));
+    let refl_sample_dir = safe_norm3(
+        vec3<f32>(reflected_ray.x, max(reflected_ray.y, -0.04), reflected_ray.z),
+        vec3<f32>(0.0, 1.0, 0.0)
+    );
+    let water_roughness = clamp(
+        0.025 + ripple_energy * 0.14 + eff_aeration * 0.28 + (1.0 - dist_atten) * 0.10,
+        0.02,
+        0.75
+    );
+    let ibl_refl = textureSampleLevel(
+        ibl_specular_cube,
+        ibl_sampler,
+        refl_sample_dir,
+        water_roughness * 4.0
+    ).rgb;
+    let horizon_fog_mix = select(
+        0.0,
+        (1.0 - smoothstep(0.0, 0.28, max(reflected_ray.y, 0.0))) * 0.25,
+        atmosphere.height.w > 0.5
+    );
+    let reflected_tint = mix(ibl_refl, atmosphere.fog_color_density.rgb, horizon_fog_mix);
     let tier_refl_scale = select(0.88, 1.0, tier >= 0.5);
     var surface_rgb = mix(base_tint, reflected_tint, reflection_rgb * tier_refl_scale);
 

@@ -158,22 +158,75 @@ mod emf_tests {
             )
             .validate(&module)
             .unwrap_or_else(|e| panic!("Prism validation failed for `{name}`: {e:?}"));
-            if *name == "mesh" {
+            if matches!(*name, "mesh" | "water" | "bloom") {
                 let constants = prism::back::PipelineConstants::default();
                 let (lowered_module, lowered_info) =
                     prism::back::pipeline_constants::process_overrides(
                         &module, &info, None, &constants,
                     )
-                    .unwrap_or_else(|e| panic!("override lowering failed for `mesh`: {e:?}"));
+                    .unwrap_or_else(|e| panic!("override lowering failed for `{name}`: {e:?}"));
                 let spv = prism::back::spv::write_vec(
                     &lowered_module,
                     &lowered_info,
                     &prism::back::spv::Options::default(),
                     None,
                 )
-                .unwrap_or_else(|e| panic!("SPIR-V emission failed for `mesh`: {e:?}"));
-                assert!(!spv.is_empty(), "mesh SPIR-V word stream must be non-empty");
+                .unwrap_or_else(|e| panic!("SPIR-V emission failed for `{name}`: {e:?}"));
+                assert!(
+                    !spv.is_empty(),
+                    "`{name}` SPIR-V word stream must be non-empty"
+                );
             }
+        }
+
+        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, and bloom.
+        for (label, wgsl_src, entry, stage) in [
+            (
+                "mesh_vs",
+                super::MESH_WGSL,
+                "vertex_main",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "mesh_fs",
+                super::MESH_WGSL,
+                "fragment_main",
+                prism::ShaderStage::Fragment,
+            ),
+            (
+                "water_vs",
+                super::WATER_WGSL,
+                "vertex_main",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "water_fs",
+                super::WATER_WGSL,
+                "fragment_main",
+                prism::ShaderStage::Fragment,
+            ),
+            (
+                "bloom_vs",
+                super::BLOOM_WGSL,
+                "composite_vs",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "bloom_fs",
+                super::BLOOM_WGSL,
+                "composite_fs",
+                prism::ShaderStage::Fragment,
+            ),
+        ] {
+            let glsl =
+                crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300(wgsl_src, entry, stage)
+                    .unwrap_or_else(|e| {
+                        panic!("WebGL2 GLSL ES 3.00 compilation failed for `{label}`: {e:?}")
+                    });
+            assert!(
+                glsl.source.contains("#version 300 es"),
+                "`{label}` GLSL ES 3.00 output missing version directive"
+            );
         }
 
         let reg = super::etalon_render_wesl_registry().expect("WESL registry must initialize");

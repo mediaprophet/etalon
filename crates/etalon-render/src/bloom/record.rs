@@ -19,6 +19,8 @@ pub fn run_bloom_passes<R>(
         bloom.exposure_scale,
         bloom.surface_is_srgb,
         bloom.white_balance_gains,
+        bloom.tonemap_curve,
+        bloom.dither_strength,
     );
     let extract_bind = make_bloom_bind_group(
         device,
@@ -60,6 +62,8 @@ pub fn run_bloom_passes<R>(
             bloom.exposure_scale,
             bloom.surface_is_srgb,
             bloom.white_balance_gains,
+            bloom.tonemap_curve,
+            bloom.dither_strength,
         );
         let kawase_bind = make_bloom_bind_group(
             device,
@@ -101,6 +105,8 @@ pub fn run_bloom_passes<R>(
         bloom.exposure_scale,
         bloom.surface_is_srgb,
         bloom.white_balance_gains,
+        bloom.tonemap_curve,
+        bloom.dither_strength,
     );
     let composite_bind = make_bloom_bind_group(
         device,

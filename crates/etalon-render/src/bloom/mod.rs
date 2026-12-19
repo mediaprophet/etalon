@@ -20,15 +20,41 @@ pub struct BloomParamsGpu {
     pub _pad: f32,
 }
 
+pub const DEFAULT_BLOOM_DITHER_STRENGTH: f32 = 0.75;
+
+/// Maps [`crate::output_adaptation::OutputTonemapCurve`] to `qualia_sdr_output_graded`'s selector.
+#[must_use]
+pub const fn bloom_tonemap_selector(curve: crate::output_adaptation::OutputTonemapCurve) -> f32 {
+    match curve {
+        crate::output_adaptation::OutputTonemapCurve::PbrNeutral => 0.0,
+        crate::output_adaptation::OutputTonemapCurve::Agx => 1.0,
+        crate::output_adaptation::OutputTonemapCurve::AcesFilmic => 2.0,
+        crate::output_adaptation::OutputTonemapCurve::Bypass => 0.0,
+    }
+}
+
+/// Canonical pass-trace label for [`crate::output_adaptation::OutputTonemapCurve`].
+#[must_use]
+pub const fn bloom_tonemap_label(
+    curve: crate::output_adaptation::OutputTonemapCurve,
+) -> &'static str {
+    match curve {
+        crate::output_adaptation::OutputTonemapCurve::Agx => "agx",
+        crate::output_adaptation::OutputTonemapCurve::AcesFilmic => "aces_filmic",
+        crate::output_adaptation::OutputTonemapCurve::PbrNeutral => "pbr_neutral",
+        crate::output_adaptation::OutputTonemapCurve::Bypass => "bypass",
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CompositeParamsGpu {
     pub exposure: f32,
     pub bloom_strength: f32,
     pub surface_is_srgb: f32,
-    pub _pad1: f32,
+    pub tonemap_curve: f32,
     pub white_balance_gains: [f32; 3],
-    pub _pad2: f32,
+    pub dither_strength: f32,
 }
 
 #[repr(C)]
@@ -58,6 +84,8 @@ pub struct BloomChain<R> {
     pub exposure_scale: f32,
     pub surface_is_srgb: bool,
     pub white_balance_gains: [f32; 3],
+    pub tonemap_curve: crate::output_adaptation::OutputTonemapCurve,
+    pub dither_strength: f32,
     pub _frame_target_reservation: R,
 }
 
@@ -75,6 +103,11 @@ impl<R> BloomChain<R> {
     /// Keep texture handles alive for resize validation / VRAM accounting.
     pub fn texture_handles(&self) -> (&etalon::Texture, &etalon::Texture, &etalon::Texture) {
         (&self.hdr_texture, &self.blur_a, &self.blur_b)
+    }
+
+    /// Active tone-mapping curve label for live pass-trace telemetry.
+    pub fn active_tonemap_label(&self) -> &'static str {
+        bloom_tonemap_label(self.tonemap_curve)
     }
 }
 
@@ -280,9 +313,11 @@ pub fn create_bloom_chain<R>(
                 } else {
                     0.0
                 },
-                _pad1: 0.0,
+                tonemap_curve: bloom_tonemap_selector(
+                    crate::output_adaptation::OutputTonemapCurve::Agx,
+                ),
                 white_balance_gains: [1.0; 3],
-                _pad2: 0.0,
+                dither_strength: DEFAULT_BLOOM_DITHER_STRENGTH,
             },
         }),
         usage: etalon::BufferUsages::UNIFORM | etalon::BufferUsages::COPY_DST,
@@ -396,14 +431,17 @@ pub fn create_bloom_chain<R>(
         composite_pipeline,
         half_width,
         half_height,
-        exposure_scale: exposure_scale,
+        exposure_scale,
         surface_is_srgb: surface_format.has_srgb_suffix(),
         white_balance_gains: [1.0; 3],
+        tonemap_curve: crate::output_adaptation::OutputTonemapCurve::Agx,
+        dither_strength: DEFAULT_BLOOM_DITHER_STRENGTH,
         _frame_target_reservation: frame_target_reservation,
     })
 }
 
 /// Writes the bloom uniform.
+#[allow(clippy::too_many_arguments)]
 pub fn write_bloom_uniform(
     queue: &etalon::Queue,
     buf: &etalon::Buffer,
@@ -411,6 +449,8 @@ pub fn write_bloom_uniform(
     exposure_scale: f32,
     surface_is_srgb: bool,
     white_balance_gains: [f32; 3],
+    tonemap_curve: crate::output_adaptation::OutputTonemapCurve,
+    dither_strength: f32,
 ) {
     let block = BloomUniformBlock {
         bloom: BloomParamsGpu {
@@ -423,9 +463,9 @@ pub fn write_bloom_uniform(
             exposure: exposure_scale,
             bloom_strength: BLOOM_STRENGTH,
             surface_is_srgb: if surface_is_srgb { 1.0 } else { 0.0 },
-            _pad1: 0.0,
+            tonemap_curve: bloom_tonemap_selector(tonemap_curve),
             white_balance_gains,
-            _pad2: 0.0,
+            dither_strength,
         },
     };
     queue.write_buffer(buf, 0, bytemuck::bytes_of(&block));

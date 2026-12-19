@@ -42,12 +42,19 @@ fn tonemap_agx_ot(input_color: vec3<f32>) -> vec3<f32> {
         vec3<f32>(0.0),
         vec3<f32>(1.0)
     );
-    let agx_out = vec3<f32>(
-        dot(curved, vec3<f32>(1.19687901, -0.09802088, -0.09902974)),
-        dot(curved, vec3<f32>(-0.05289685, 1.15190313, -0.09896118)),
-        dot(curved, vec3<f32>(-0.05297164, -0.09804345, 1.15107367))
+    let luma = dot(curved, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let sat = max(vec3<f32>(luma) + (curved - vec3<f32>(luma)) * 1.24, vec3<f32>(0.0));
+    let punchy = select(
+        vec3<f32>(0.0),
+        pow(max(sat, vec3<f32>(1.0e-6)), vec3<f32>(1.18)),
+        sat > vec3<f32>(1.0e-6)
     );
-    return srgb_to_linear_ot(agx_out);
+    let agx_out = vec3<f32>(
+        dot(punchy, vec3<f32>(1.19687901, -0.09802088, -0.09902974)),
+        dot(punchy, vec3<f32>(-0.05289685, 1.15190313, -0.09896118)),
+        dot(punchy, vec3<f32>(-0.05297164, -0.09804345, 1.15107367))
+    );
+    return clamp(srgb_to_linear_ot(clamp(agx_out, vec3<f32>(0.0), vec3<f32>(1.0))), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn tonemap_aces_filmic_ot(input_color: vec3<f32>) -> vec3<f32> {
@@ -116,7 +123,13 @@ fn qualia_sdr_output_graded(
     let sel_01 = select(c_pbr, c_agx, curve_selector >= 0.5 && curve_selector < 1.5);
     let display_linear = select(sel_01, c_aces, curve_selector >= 1.5);
     let encoded = select(linear_to_srgb(display_linear), display_linear, surface_is_srgb > 0.5);
-    return clamp(encoded + ign_triangular_dither_ot(pixel_xy, max(dither_strength, 0.0)), vec3<f32>(0.0), vec3<f32>(1.0));
+    let max_ch = max(encoded.r, max(encoded.g, encoded.b));
+    let dither_gate = smoothstep(0.0, 0.002, max_ch);
+    return clamp(
+        encoded + ign_triangular_dither_ot(pixel_xy, max(dither_strength, 0.0)) * dither_gate,
+        vec3<f32>(0.0),
+        vec3<f32>(1.0)
+    );
 }
 
 // Exact CIE 1931 XYZ (D65) -> ITU-R BT.2020 linear wide-gamut primaries.

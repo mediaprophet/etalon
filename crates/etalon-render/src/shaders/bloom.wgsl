@@ -12,9 +12,9 @@ struct CompositeParams {
     exposure: f32,
     bloom_strength: f32,
     surface_is_srgb: f32,
-    _pad1: f32,
+    tonemap_curve: f32,
     white_balance_gains: vec3<f32>,
-    _pad2: f32,
+    dither_strength: f32,
 };
 
 struct BloomUniformBlock {
@@ -91,13 +91,16 @@ fn composite_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = uv_from_pos(pos, dims);
     let hdr = textureSample(tex_a, samp, uv).rgb;
     let bloom = textureSample(tex_b, samp, uv).rgb;
-    // Exposure is owned by qualia_sdr_output; keep bloom/scene energy here scene-linear.
+    // Exposure and tone mapping are owned by qualia_sdr_output_graded; keep bloom/scene energy linear.
     let combined = hdr + bloom * uniforms.composite.bloom_strength;
-    let output = qualia_sdr_output(
+    let output = qualia_sdr_output_graded(
         combined,
         uniforms.composite.exposure,
         uniforms.composite.white_balance_gains,
-        uniforms.composite.surface_is_srgb
+        uniforms.composite.surface_is_srgb,
+        uniforms.composite.tonemap_curve,
+        uniforms.composite.dither_strength,
+        pos.xy
     );
     return vec4<f32>(output, 1.0);
 }

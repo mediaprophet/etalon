@@ -112,6 +112,10 @@ struct AtmosphereUniform {
     height: vec4<f32>, // base height, falloff, maximum opacity, enabled
 };
 @group(0) @binding(9) var<uniform> atmosphere: AtmosphereUniform;
+@group(0) @binding(10) var ibl_irradiance_cube: texture_cube<f32>;
+@group(0) @binding(11) var ibl_specular_cube: texture_cube<f32>;
+@group(0) @binding(12) var ibl_brdf_lut: texture_2d<f32>;
+@group(0) @binding(13) var ibl_sampler: sampler;
 
 fn material_uv(uv: vec2<f32>, role: u32) -> vec2<f32> {
     let offset_scale = material.uv_transform[role * 2u];
@@ -422,15 +426,17 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     let detail_dist = length(to_eye);
     let detail_fade = (1.0 - smoothstep(18.0, 85.0, detail_dist));
+    let relief_roughness_mask = smoothstep(0.18, 0.55, material.factors.y);
+    let relief_weight = detail_fade * relief_roughness_mask;
     let proc_relief = select(
         vec4<f32>(0.0, 0.0, 0.0, 0.5),
         mesh_procedural_relief(input.world_position),
-        material.texture_flags.y == 0u && detail_fade > 0.01
+        material.texture_flags.y == 0u && relief_weight > 0.01
     );
-    if (material.texture_flags.y == 0u && detail_fade > 0.01 && material.flags.x == 0u) {
+    if (material.texture_flags.y == 0u && relief_weight > 0.01 && material.flags.x == 0u) {
         let g = proc_relief.xyz;
         let surf_grad = g - n * dot(g, n);
-        n = normalize(n - surf_grad * (1.35 * detail_fade));
+        n = normalize(n - surf_grad * (1.35 * relief_weight));
     }
     n *= normal_side;
 
@@ -463,9 +469,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let is_foliage = (material.coverage.x == 1u) || ((material.flags.z & 1u) != 0u && double_sided);
     let foliage_mask = select(0.0, 1.0, is_foliage);
     var base = material.base_color.rgb * vertex_rgb * base_sample.rgb;
-    if (material.texture_flags.x == 0u && material.flags.x == 0u && !is_foliage && detail_fade > 0.01) {
+    if (material.texture_flags.x == 0u && material.flags.x == 0u && !is_foliage && relief_weight > 0.01) {
         let micro_var = mix(0.86, 1.14, proc_relief.w);
-        base *= mix(1.0, micro_var, 0.55 * detail_fade);
+        base *= mix(1.0, micro_var, 0.55 * relief_weight);
     }
     let sampled_alpha = material.base_color.a * vertex_alpha * base_sample.a;
     if (material.coverage.x == 1u && sampled_alpha < material.factors.w) {
@@ -593,23 +599,39 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let specular = distribution * geometry_v * geometry_l * fresnel
         / max(4.0 * ndotv * ndotl, 1e-4);
     let diffuse = (vec3<f32>(1.0) - fresnel) * base * ((1.0 - metallic) / 3.14159265);
-    // Physical sky-zenith to Australian ochre-ground hemisphere GI + Fresnel grazing sky reflection.
-    let sky_zenith = vec3<f32>(0.58, 0.78, 1.08);
-    let sky_horizon = vec3<f32>(0.98, 0.88, 0.74);
-    let ground_bounce = vec3<f32>(0.42, 0.33, 0.22);
-    let sky_hemi = mix(sky_horizon, sky_zenith, clamp(n.y, 0.0, 1.0));
-    let hemi_irradiance = mix(ground_bounce, sky_hemi, smoothstep(-0.45, 0.55, n.y));
+    // Split-sum cubemap Image-Based Lighting: cosine-weighted diffuse irradiance + 5-mip GGX
+    // prefiltered specular cubemap + 2D split-sum BRDF LUT (canonical Karis/Filament f0 * scale + bias),
+    // gated by active scene lighting so zero-light unlit probe fixtures remain strictly dark.
     let canopy_inner_ao = mix(1.0, mix(0.42, 1.0, smoothstep(-0.35, 0.75, n.y)), foliage_mask);
-    let ambient = base * (1.0 - metallic) * amb_int * hemi_irradiance * ambient_visibility * canopy_inner_ao;
+    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
+    let k_d_ibl = max(vec3<f32>(1.0) - fresnel_env, vec3<f32>(0.0)) * (1.0 - metallic);
+    let irradiance_sample = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, n, 0.0).rgb;
+    let ibl_diffuse_gain = max(amb_int, 0.0) * 1.15;
+    let ambient = k_d_ibl * base * irradiance_sample * ibl_diffuse_gain * ambient_visibility * canopy_inner_ao;
+
     let refl_dir = reflect(-view_dir, n);
-    let refl_sky = mix(
-        ground_bounce * 0.7,
-        mix(sky_horizon, sky_zenith, clamp(refl_dir.y, 0.0, 1.0)),
-        smoothstep(-0.15, 0.35, refl_dir.y)
+    let max_reflection_lod = 4.0;
+    let prefiltered_spec = textureSampleLevel(
+        ibl_specular_cube,
+        ibl_sampler,
+        refl_dir,
+        roughness * max_reflection_lod
+    ).rgb;
+    let brdf = textureSampleLevel(
+        ibl_brdf_lut,
+        ibl_sampler,
+        vec2<f32>(clamp(ndotv, 0.001, 0.999), clamp(roughness, 0.04, 0.999)),
+        0.0
+    ).rg;
+    let ibl_spec_gain = clamp(max(amb_int, 0.0) * 2.5 + max(sun_int, 0.0) * 0.25, 0.0, 1.0);
+    let spec_occlusion = clamp(
+        pow(ndotv + ambient_visibility, exp2(-16.0 * roughness - 1.0)) - 1.0 + ambient_visibility,
+        0.0,
+        1.0
     );
-    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 4.0);
-    let sky_spec = refl_sky * fresnel_env * ((1.0 - roughness) * (1.0 - roughness))
-        * (0.28 + 0.55 * amb_int) * ambient_visibility * (1.0 - 0.88 * foliage_mask);
+    let spec_fresnel = f0 * brdf.x + vec3<f32>(brdf.y);
+    let sky_spec = prefiltered_spec * spec_fresnel
+        * ibl_spec_gain * spec_occlusion * (1.0 - 0.88 * foliage_mask);
     if (aov_mode == 6u) {
         let indirect_radiance = environment_radiance + ambient + sky_spec;
         return vec4<f32>(clamp(indirect_radiance, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
