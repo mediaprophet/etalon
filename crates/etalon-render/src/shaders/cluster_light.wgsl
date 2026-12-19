@@ -1,24 +1,36 @@
-// Clustered Forward / Deferred Light Culling (`cluster_light.wgsl`)
+// Clustered Forward Light Culling (`cluster_light.wgsl`)
 //
-// Subdivides the view frustum into a 3D grid of clusters (16 x 9 x 24):
-// - Pass 1 (Grid Generation): Evaluates view-space AABBs for each cluster tile.
-// - Pass 2 (Light Culling): Intersects point and spot lights with cluster AABBs.
-// - Outputs light offset and count per cluster to drive high-performance zero-divergence lighting.
+// Subdivides the right-handed view frustum (`-Z` forward) into an 8 x 8 x 16 = 1,024 3D cluster grid:
+// - Pass 1 (`cluster_build_aabbs`): Computes exact view-space AABBs for every frustum cluster.
+// - Pass 2 (`cluster_cull_lights`): Culls up to 128 scene lights (Directional, Point, Spot,
+//   AreaRect, AreaDisk, AreaSphere) against each cluster AABB and emits a 128-bit `vec4<u32>`
+//   visibility bitmask per cluster (`1024 * 16 = 16,384` bytes, uniform-compatible on WebGL2).
 
 struct ClusterAabb {
     min_point: vec4<f32>,
     max_point: vec4<f32>,
 };
 
-struct PointLight {
-    position_view: vec4<f32>,   // xyz in view space, w: radius in meters
-    color_intensity: vec4<f32>, // rgb color, w: luminous intensity in lumens/cd
+struct SceneLight {
+    position_radius: vec4<f32>,
+    color_intensity: vec4<f32>,
+    direction_type: vec4<f32>,
+    shape_or_cone: vec4<f32>,
+    area_bitangent_height: vec4<f32>,
+};
+
+struct SceneLightsUniform {
+    view_bounds: vec4<f32>,
+    view_matrix: mat4x4<f32>,
+    grid_and_count: vec4<u32>,
+    lights: array<SceneLight, 128>,
 };
 
 struct ClusterGridParams {
-    grid_dim: vec4<u32>,        // x: 16, y: 9, z: 24, w: total clusters (3456)
-    view_size: vec4<f32>,       // screen width, screen height, near plane, far plane
-    inverse_projection: mat4x4<f32>,
+    grid_dim: vec4<u32>,
+    view_size: vec4<f32>,
+    fov_aspect: vec4<f32>,
+    view_matrix: mat4x4<f32>,
     light_count: u32,
     max_lights_per_cluster: u32,
     _pad0: u32,
@@ -27,22 +39,12 @@ struct ClusterGridParams {
 
 @group(0) @binding(0) var<uniform> params: ClusterGridParams;
 @group(0) @binding(1) var<storage, read_write> cluster_aabbs: array<ClusterAabb>;
-@group(0) @binding(2) var<storage, read> point_lights: array<PointLight>;
-@group(0) @binding(3) var<storage, read_write> cluster_light_indices: array<u32>;
-// Cluster grid record format: vec2<u32> -> (offset_into_index_buffer, light_count)
-@group(0) @binding(4) var<storage, read_write> cluster_grid: array<vec2<u32>>;
+@group(0) @binding(2) var<uniform> scene_lights: SceneLightsUniform;
+@group(0) @binding(3) var<storage, read_write> cluster_masks: array<vec4<u32>>;
 
-// Converts screen-space normalized coordinates to view-space position on near plane
-fn screen_to_view(screen_coord: vec2<f32>) -> vec3<f32> {
-    // Convert [0, 1] UV to NDC [-1, 1]
-    let ndc = vec4<f32>(screen_coord.x * 2.0 - 1.0, (1.0 - screen_coord.y) * 2.0 - 1.0, 1.0, 1.0);
-    let view = params.inverse_projection * ndc;
-    return view.xyz / view.w;
-}
+// ── Pass 1: Build Frustum Cluster AABBs (Right-Handed View Space, -Z Forward) ──
 
-// ── Pass 1: Build Cluster AABBs ───────────────────────────────────────────────
-
-@compute @workgroup_size(16, 12, 1)
+@compute @workgroup_size(8, 8, 1)
 fn cluster_build_aabbs(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let tile_x = global_id.x;
     let tile_y = global_id.y;
@@ -54,39 +56,37 @@ fn cluster_build_aabbs(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
     let cluster_idx = tile_x + tile_y * params.grid_dim.x + tile_z * (params.grid_dim.x * params.grid_dim.y);
 
-    let tile_dim = vec2<f32>(f32(params.grid_dim.x), f32(params.grid_dim.y));
-    let min_uv = vec2<f32>(f32(tile_x), f32(tile_y)) / tile_dim;
-    let max_uv = vec2<f32>(f32(tile_x + 1u), f32(tile_y + 1u)) / tile_dim;
+    let near = max(params.view_size.z, 1e-4);
+    let far = max(params.view_size.w, near + 1.0);
+    let tan_y = max(params.fov_aspect.x, 1e-4);
+    let tan_x = tan_y * max(params.fov_aspect.y, 0.05);
 
-    // View-space ray directions for four corners of the cluster tile
-    let p_min_near = screen_to_view(min_uv);
-    let p_max_near = screen_to_view(max_uv);
+    let u0 = f32(tile_x) / f32(params.grid_dim.x);
+    let u1 = f32(tile_x + 1u) / f32(params.grid_dim.x);
+    let v0 = f32(tile_y) / f32(params.grid_dim.y);
+    let v1 = f32(tile_y + 1u) / f32(params.grid_dim.y);
 
-    // Exponential Z slicing: z_near * (z_far / z_near)^(slice / num_slices)
-    let near = params.view_size.z;
-    let far = params.view_size.w;
-    let slice_ratio_near = f32(tile_z) / f32(params.grid_dim.z);
-    let slice_ratio_far = f32(tile_z + 1u) / f32(params.grid_dim.z);
+    // Screen UV (top-left = 0,0) -> NDC [-1, 1] (Y up)
+    let nx0 = u0 * 2.0 - 1.0;
+    let nx1 = u1 * 2.0 - 1.0;
+    let ny_bottom = (1.0 - v1) * 2.0 - 1.0;
+    let ny_top = (1.0 - v0) * 2.0 - 1.0;
 
-    let z_cluster_near = near * pow(far / near, slice_ratio_near);
-    let z_cluster_far = near * pow(far / near, slice_ratio_far);
+    let ratio = far / near;
+    let z_near = near * pow(ratio, f32(tile_z) / f32(params.grid_dim.z));
+    let z_far = near * pow(ratio, f32(tile_z + 1u) / f32(params.grid_dim.z));
 
-    // Scale corner rays by ratio of target Z to near Z
-    let min_p_near_scaled = p_min_near * (z_cluster_near / p_min_near.z);
-    let min_p_far_scaled = p_min_near * (z_cluster_far / p_min_near.z);
-    let max_p_near_scaled = p_max_near * (z_cluster_near / p_max_near.z);
-    let max_p_far_scaled = p_max_near * (z_cluster_far / p_max_near.z);
+    let x_min = min(nx0 * tan_x * z_near, nx0 * tan_x * z_far);
+    let x_max = max(nx1 * tan_x * z_near, nx1 * tan_x * z_far);
+    let y_min = min(ny_bottom * tan_y * z_near, ny_bottom * tan_y * z_far);
+    let y_max = max(ny_top * tan_y * z_near, ny_top * tan_y * z_far);
 
-    let aabb_min = min(min(min_p_near_scaled, min_p_far_scaled), min(max_p_near_scaled, max_p_far_scaled));
-    let aabb_max = max(max(min_p_near_scaled, min_p_far_scaled), max(max_p_near_scaled, max_p_far_scaled));
-
-    cluster_aabbs[cluster_idx].min_point = vec4<f32>(aabb_min, 0.0);
-    cluster_aabbs[cluster_idx].max_point = vec4<f32>(aabb_max, 0.0);
+    cluster_aabbs[cluster_idx].min_point = vec4<f32>(x_min, y_min, -z_far, 0.0);
+    cluster_aabbs[cluster_idx].max_point = vec4<f32>(x_max, y_max, -z_near, 0.0);
 }
 
-// ── Pass 2: Cull Point Lights into Clusters ──────────────────────────────────
+// ── Pass 2: Cull Scene Lights into 128-Bit Cluster Bitmasks ───────────────────
 
-// Sphere-AABB distance test
 fn sphere_intersects_aabb(center: vec3<f32>, radius: f32, aabb_min: vec3<f32>, aabb_max: vec3<f32>) -> bool {
     let closest = clamp(center, aabb_min, aabb_max);
     let delta = center - closest;
@@ -103,24 +103,48 @@ fn cluster_cull_lights(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let aabb = cluster_aabbs[cluster_idx];
     let aabb_min = aabb.min_point.xyz;
     let aabb_max = aabb.max_point.xyz;
+    let aabb_center = 0.5 * (aabb_min + aabb_max);
+    let aabb_r = length(0.5 * (aabb_max - aabb_min));
 
-    var visible_light_count = 0u;
-    let offset = cluster_idx * params.max_lights_per_cluster;
+    var mask = vec4<u32>(0u, 0u, 0u, 0u);
+    let count = min(params.light_count, 128u);
 
-    for (var i = 0u; i < params.light_count; i = i + 1u) {
-        if (visible_light_count >= params.max_lights_per_cluster) {
-            break;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let light = scene_lights.lights[i];
+        let ltype = u32(round(light.direction_type.w));
+        var visible = false;
+
+        if (ltype == 0u) {
+            visible = true;
+        } else {
+            let pos_view = (params.view_matrix * vec4<f32>(light.position_radius.xyz, 1.0)).xyz;
+            var radius = max(light.position_radius.w, 0.0);
+            if (ltype >= 3u) {
+                radius = radius + length(vec2<f32>(light.shape_or_cone.w, light.area_bitangent_height.w));
+            }
+            visible = sphere_intersects_aabb(pos_view, radius, aabb_min, aabb_max);
+            if (visible && ltype == 2u) {
+                let dir_view = normalize((params.view_matrix * vec4<f32>(light.direction_type.xyz, 0.0)).xyz);
+                if (dot(aabb_center - pos_view, dir_view) < -aabb_r) {
+                    visible = false;
+                }
+            }
         }
 
-        let light = point_lights[i];
-        let light_pos = light.position_view.xyz;
-        let light_radius = light.position_view.w;
-
-        if (sphere_intersects_aabb(light_pos, light_radius, aabb_min, aabb_max)) {
-            cluster_light_indices[offset + visible_light_count] = i;
-            visible_light_count = visible_light_count + 1u;
+        if (visible) {
+            let word = i >> 5u;
+            let bit = 1u << (i & 31u);
+            if (word == 0u) {
+                mask.x = mask.x | bit;
+            } else if (word == 1u) {
+                mask.y = mask.y | bit;
+            } else if (word == 2u) {
+                mask.z = mask.z | bit;
+            } else {
+                mask.w = mask.w | bit;
+            }
         }
     }
 
-    cluster_grid[cluster_idx] = vec2<u32>(offset, visible_light_count);
+    cluster_masks[cluster_idx] = mask;
 }

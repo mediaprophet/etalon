@@ -117,6 +117,28 @@ struct AtmosphereUniform {
 @group(0) @binding(12) var ibl_brdf_lut: texture_2d<f32>;
 @group(0) @binding(13) var ibl_sampler: sampler;
 
+struct SceneLight {
+    position_radius: vec4<f32>,
+    color_intensity: vec4<f32>,
+    direction_type: vec4<f32>,
+    shape_or_cone: vec4<f32>,
+    area_bitangent_height: vec4<f32>,
+};
+
+struct SceneLightsUniform {
+    view_bounds: vec4<f32>,
+    view_matrix: mat4x4<f32>,
+    grid_and_count: vec4<u32>,
+    lights: array<SceneLight, 128>,
+};
+
+struct ClusterLightMasksUniform {
+    masks: array<vec4<u32>, 1024>,
+};
+
+@group(0) @binding(14) var<uniform> scene_lights: SceneLightsUniform;
+@group(0) @binding(15) var<uniform> cluster_masks: ClusterLightMasksUniform;
+
 fn material_uv(uv: vec2<f32>, role: u32) -> vec2<f32> {
     let offset_scale = material.uv_transform[role * 2u];
     let rotation = material.uv_transform[role * 2u + 1u];
@@ -657,9 +679,353 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         dot(foliar_rad4, vec4<f32>(0.36, 0.10, 0.02, 0.00))
     );
     let foliage_scatter = base * foliar_tristimulus * (foliage_mask * 1.75 * sun_int * (0.30 + 0.70 * sun_visibility));
+    let local_direct = evaluate_clustered_lights(
+        input.clip_position,
+        input.world_position,
+        n,
+        view_dir,
+        base,
+        metallic,
+        roughness,
+        f0,
+        ndotv,
+        spec_fresnel
+    );
     let col = environment_radiance
-        + ambient + sky_spec + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + foliage_scatter + emissive;
+        + ambient + sky_spec + (diffuse + specular) * (ndotl * sun_int * sun_visibility)
+        + local_direct + foliage_scatter + emissive;
     return vec4<f32>(apply_atmosphere(col, input.world_position, key), alpha);
+}
+
+fn ctz32(x_in: u32) -> u32 {
+    var x = x_in;
+    var n = 0u;
+    if ((x & 0xFFFFu) == 0u) { n = n + 16u; x = x >> 16u; }
+    if ((x & 0x00FFu) == 0u) { n = n + 8u; x = x >> 8u; }
+    if ((x & 0x000Fu) == 0u) { n = n + 4u; x = x >> 4u; }
+    if ((x & 0x0003u) == 0u) { n = n + 2u; x = x >> 2u; }
+    if ((x & 0x0001u) == 0u) { n = n + 1u; }
+    return n;
+}
+
+fn eval_ggx_brdf_radiance(
+    n: vec3<f32>,
+    view_dir: vec3<f32>,
+    light_dir: vec3<f32>,
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    f0: vec3<f32>,
+    ndotv: f32
+) -> vec3<f32> {
+    let ndotl = max(dot(n, light_dir), 0.0);
+    if (ndotl <= 1e-5) {
+        return vec3<f32>(0.0);
+    }
+    let h = normalize(light_dir + view_dir + vec3<f32>(0.0, 0.0, 1e-8));
+    let ndoth = max(dot(n, h), 0.0);
+    let vdoth = max(dot(view_dir, h), 0.0);
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    let d_ggx = a2 / max(3.14159265 * denom * denom, 1e-6);
+    let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    let g_v = ndotv / (ndotv * (1.0 - k) + k);
+    let g_l = ndotl / (ndotl * (1.0 - k) + k);
+    let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdoth, 5.0);
+    let spec = d_ggx * g_v * g_l * f / max(4.0 * ndotv * ndotl, 1e-4);
+    let diff = (vec3<f32>(1.0) - f) * base * ((1.0 - metallic) / 3.14159265);
+    return (diff + spec) * ndotl;
+}
+
+fn ltc_integrate_edge_vec(v1: vec3<f32>, v2: vec3<f32>) -> vec3<f32> {
+    let x = clamp(dot(v1, v2), -0.9999, 0.9999);
+    let y = abs(x);
+    let a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    let b = 3.4175940 + (4.1616724 + y) * y;
+    let v = a / b;
+    let theta_sintheta = select(
+        0.5 * inverseSqrt(max(1.0 - x * x, 1e-7)) - v,
+        v,
+        x > 0.0
+    );
+    return cross(v1, v2) * theta_sintheta;
+}
+
+fn ltc_clip_poly_z_pos(
+    in_pts: array<vec3<f32>, 5>,
+    in_count: u32,
+    out_pts: ptr<function, array<vec3<f32>, 6>>
+) -> u32 {
+    var count = 0u;
+    if (in_count < 3u) {
+        return 0u;
+    }
+    var prev = in_pts[in_count - 1u];
+    var prev_in = prev.z >= 0.0;
+    for (var i = 0u; i < in_count; i = i + 1u) {
+        let cur = in_pts[i];
+        let cur_in = cur.z >= 0.0;
+        if (cur_in != prev_in) {
+            let t = prev.z / (prev.z - cur.z);
+            let hit = prev + (cur - prev) * t;
+            if (count < 6u) {
+                (*out_pts)[count] = vec3<f32>(hit.x, hit.y, 0.0);
+                count = count + 1u;
+            }
+        }
+        if (cur_in && count < 6u) {
+            (*out_pts)[count] = cur;
+            count = count + 1u;
+        }
+        prev = cur;
+        prev_in = cur_in;
+    }
+    return count;
+}
+
+fn ltc_form_factor_poly(pts: array<vec3<f32>, 6>, count: u32) -> f32 {
+    if (count < 3u) {
+        return 0.0;
+    }
+    var vsum = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let j = select(i + 1u, 0u, i + 1u >= count);
+        let v1 = normalize(pts[i]);
+        let v2 = normalize(pts[j]);
+        vsum = vsum + ltc_integrate_edge_vec(v1, v2);
+    }
+    return clamp(abs(vsum.z), 0.0, 1.0);
+}
+
+fn eval_ltc_area_rect(
+    light: SceneLight,
+    world_pos: vec3<f32>,
+    n: vec3<f32>,
+    view_dir: vec3<f32>,
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    ndotv: f32,
+    spec_fresnel: vec3<f32>
+) -> vec3<f32> {
+    let center = light.position_radius.xyz;
+    let radius = max(light.position_radius.w, 0.1);
+    let ln = normalize(light.direction_type.xyz);
+    let rel = world_pos - center;
+    if (dot(rel, ln) <= -1e-4) {
+        return vec3<f32>(0.0);
+    }
+    let lu = normalize(light.shape_or_cone.xyz);
+    let hw = max(light.shape_or_cone.w, 0.02);
+    let lv = normalize(light.area_bitangent_height.xyz);
+    let hh = max(light.area_bitangent_height.w, 0.02);
+
+    let cl_u = clamp(dot(rel, lu), -hw, hw);
+    let cl_v = clamp(dot(rel, lv), -hh, hh);
+    let closest = center + lu * cl_u + lv * cl_v;
+    let dist_rect = length(world_pos - closest);
+    let ratio = dist_rect / radius;
+    let r2 = ratio * ratio;
+    let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
+    let atten = window * window;
+    if (atten <= 1e-5) {
+        return vec3<f32>(0.0);
+    }
+
+    // Orthonormal shading tangent basis (T1, T2, N) aligned with V
+    let v_perp = view_dir - n * dot(view_dir, n);
+    let v_perp_len = length(v_perp);
+    let fallback_axis = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9);
+    let t1 = select(normalize(cross(fallback_axis, n)), v_perp / max(v_perp_len, 1e-5), v_perp_len > 1e-4);
+    let t2 = cross(n, t1);
+
+    let ex = lu * hw;
+    let ey = lv * hh;
+    let d0 = (center - ex - ey) - world_pos;
+    let d1 = (center + ex - ey) - world_pos;
+    let d2 = (center + ex + ey) - world_pos;
+    let d3 = (center - ex + ey) - world_pos;
+
+    var quad_local: array<vec3<f32>, 5>;
+    quad_local[0] = vec3<f32>(dot(d0, t1), dot(d0, t2), dot(d0, n));
+    quad_local[1] = vec3<f32>(dot(d1, t1), dot(d1, t2), dot(d1, n));
+    quad_local[2] = vec3<f32>(dot(d2, t1), dot(d2, t2), dot(d2, n));
+    quad_local[3] = vec3<f32>(dot(d3, t1), dot(d3, t2), dot(d3, n));
+    quad_local[4] = vec3<f32>(0.0);
+
+    // Clip rectangle to shading upper hemisphere (z >= 0) for exact diffuse LTC & zero underground leak
+    var clipped_h: array<vec3<f32>, 6>;
+    let h_count = ltc_clip_poly_z_pos(quad_local, 4u, &clipped_h);
+    if (h_count < 3u) {
+        return vec3<f32>(0.0);
+    }
+    let diff_ff = ltc_form_factor_poly(clipped_h, h_count);
+
+    // Analytic GGX LTC inverse transform M^{-1}(roughness, ndotv) centered on reflection lobe
+    let cos_t = clamp(ndotv, 1e-4, 1.0);
+    let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+    let r_local = vec3<f32>(-sin_t, 0.0, cos_t);
+    let rough2 = roughness * roughness;
+    let z_r = normalize(mix(r_local, vec3<f32>(0.0, 0.0, 1.0), rough2 * rough2));
+    let y_r = vec3<f32>(0.0, 1.0, 0.0);
+    let x_r = cross(y_r, z_r);
+    let inv_alpha = 1.0 / clamp(rough2, 0.018, 1.0);
+
+    var spec_in: array<vec3<f32>, 5>;
+    let clamp_count = min(h_count, 5u);
+    for (var k = 0u; k < clamp_count; k = k + 1u) {
+        let p = clipped_h[k];
+        spec_in[k] = vec3<f32>(dot(p, x_r) * inv_alpha, dot(p, y_r) * inv_alpha, dot(p, z_r));
+    }
+    var spec_clipped: array<vec3<f32>, 6>;
+    let spec_count = ltc_clip_poly_z_pos(spec_in, clamp_count, &spec_clipped);
+    let spec_ff = ltc_form_factor_poly(spec_clipped, spec_count);
+
+    let k_d = max(vec3<f32>(1.0) - spec_fresnel, vec3<f32>(0.0)) * (1.0 - metallic);
+    let radiance = light.color_intensity.rgb * light.color_intensity.w * atten;
+    return (k_d * base * diff_ff + spec_fresnel * spec_ff) * radiance;
+}
+
+fn eval_area_disk_or_sphere(
+    light: SceneLight,
+    is_disk: bool,
+    world_pos: vec3<f32>,
+    n: vec3<f32>,
+    view_dir: vec3<f32>,
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    f0: vec3<f32>,
+    ndotv: f32
+) -> vec3<f32> {
+    let center = light.position_radius.xyz;
+    let inf_r = max(light.position_radius.w, 0.1);
+    let shape_r = max(light.shape_or_cone.w, 0.02);
+    let to_center = center - world_pos;
+    let d_center = length(to_center);
+    let ratio = max(d_center - shape_r, 0.0) / inf_r;
+    let r2 = ratio * ratio;
+    let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
+    let atten = (window * window) / (d_center * d_center + shape_r * shape_r + 1.0);
+    if (atten <= 1e-5) {
+        return vec3<f32>(0.0);
+    }
+    var emitter_factor = 1.0;
+    if (is_disk) {
+        let ln = normalize(light.direction_type.xyz);
+        emitter_factor = max(dot(-to_center / max(d_center, 1e-4), ln), 0.0);
+        if (emitter_factor <= 1e-4) {
+            return vec3<f32>(0.0);
+        }
+    }
+    // Karis representative-point area specular broadening with energy normalization
+    let refl = reflect(-view_dir, n);
+    let center_to_ray = dot(to_center, refl) * refl - to_center;
+    let closest_pt = to_center + center_to_ray * clamp(shape_r / max(length(center_to_ray), 1e-4), 0.0, 1.0);
+    let l_spec = normalize(closest_pt);
+    let a = roughness * roughness;
+    let a_prime = clamp(a + shape_r / max(2.0 * d_center, 1e-3), 0.04, 1.0);
+    let norm = (a * a) / max(a_prime * a_prime, 1e-4);
+    let rough_eff = sqrt(a_prime);
+    let l_diff = to_center / max(d_center, 1e-4);
+    let ndotl_d = max(dot(n, l_diff), 0.0);
+    let diff = base * ((1.0 - metallic) / 3.14159265) * ndotl_d;
+    let spec_full = eval_ggx_brdf_radiance(n, view_dir, l_spec, vec3<f32>(0.0), 1.0, rough_eff, f0, ndotv) * norm;
+    let radiance = light.color_intensity.rgb * light.color_intensity.w * atten * emitter_factor;
+    return (diff + spec_full) * radiance;
+}
+
+fn evaluate_clustered_lights(
+    clip_pos: vec4<f32>,
+    world_pos: vec3<f32>,
+    n: vec3<f32>,
+    view_dir: vec3<f32>,
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    f0: vec3<f32>,
+    ndotv: f32,
+    spec_fresnel: vec3<f32>
+) -> vec3<f32> {
+    let total_lights = scene_lights.grid_and_count.w;
+    if (total_lights == 0u) {
+        return vec3<f32>(0.0);
+    }
+    let gx = max(scene_lights.grid_and_count.x, 1u);
+    let gy = max(scene_lights.grid_and_count.y, 1u);
+    let gz = max(scene_lights.grid_and_count.z, 1u);
+    let w = max(scene_lights.view_bounds.x, 1.0);
+    let h = max(scene_lights.view_bounds.y, 1.0);
+    let near = max(scene_lights.view_bounds.z, 1e-4);
+    let far = max(scene_lights.view_bounds.w, near + 1.0);
+
+    let tile_x = min(u32(clamp(clip_pos.x / w, 0.0, 0.9999) * f32(gx)), gx - 1u);
+    let tile_y = min(u32(clamp(clip_pos.y / h, 0.0, 0.9999) * f32(gy)), gy - 1u);
+    let view_pos = (scene_lights.view_matrix * vec4<f32>(world_pos, 1.0)).xyz;
+    let lin_z = clamp(-view_pos.z, near, far);
+    let z_t = log2(lin_z / near) / max(log2(far / near), 1e-4);
+    let tile_z = min(u32(clamp(z_t, 0.0, 0.9999) * f32(gz)), gz - 1u);
+    let cluster_idx = min(tile_x + tile_y * gx + tile_z * (gx * gy), 1023u);
+
+    let mask = cluster_masks.masks[cluster_idx];
+    if (mask.x == 0u && mask.y == 0u && mask.z == 0u && mask.w == 0u) {
+        return vec3<f32>(0.0);
+    }
+
+    var accum = vec3<f32>(0.0);
+    for (var word_idx = 0u; word_idx < 4u; word_idx = word_idx + 1u) {
+        var bits = mask.x;
+        if (word_idx == 1u) { bits = mask.y; }
+        else if (word_idx == 2u) { bits = mask.z; }
+        else if (word_idx == 3u) { bits = mask.w; }
+
+        while (bits != 0u) {
+            let bit = ctz32(bits);
+            bits = bits & (bits - 1u);
+            let light_idx = (word_idx << 5u) + bit;
+            if (light_idx >= total_lights) {
+                break;
+            }
+            let light = scene_lights.lights[light_idx];
+            let ltype = u32(round(light.direction_type.w));
+            if (ltype == 0u) {
+                let l_dir = normalize(light.direction_type.xyz);
+                let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
+                accum = accum + brdf * light.color_intensity.rgb * light.color_intensity.w;
+            } else if (ltype == 1u || ltype == 2u) {
+                let to_light = light.position_radius.xyz - world_pos;
+                let d2 = dot(to_light, to_light);
+                let d = sqrt(max(d2, 1e-6));
+                let l_dir = to_light / d;
+                let ratio = d / max(light.position_radius.w, 1e-3);
+                let r2 = ratio * ratio;
+                let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
+                var atten = (window * window) / (d2 + 1.0);
+                if (ltype == 2u) {
+                    let spot_dir = normalize(light.direction_type.xyz);
+                    let cos_theta = dot(-l_dir, spot_dir);
+                    let cos_inner = light.shape_or_cone.x;
+                    let cos_outer = light.shape_or_cone.y;
+                    let t = clamp((cos_theta - cos_outer) / max(cos_inner - cos_outer, 1e-4), 0.0, 1.0);
+                    atten = atten * t * t;
+                }
+                if (atten > 1e-5) {
+                    let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
+                    accum = accum + brdf * light.color_intensity.rgb * (light.color_intensity.w * atten);
+                }
+            } else if (ltype == 3u) {
+                accum = accum + eval_ltc_area_rect(
+                    light, world_pos, n, view_dir, base, metallic, roughness, ndotv, spec_fresnel
+                );
+            } else {
+                accum = accum + eval_area_disk_or_sphere(
+                    light, ltype == 4u, world_pos, n, view_dir, base, metallic, roughness, f0, ndotv
+                );
+            }
+        }
+    }
+    return accum;
 }
 
 // R32Uint carries a tagged visible-instance slot. The CPU resolves the slot through the
