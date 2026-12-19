@@ -17,6 +17,12 @@ pub const SUN_SHADOW_WGSL: &str = include_str!("sun_shadow.wgsl");
 pub const AO_PREPASS_WGSL: &str = include_str!("ao_prepass.wgsl");
 pub const AO_GENERATE_WGSL: &str = include_str!("ao_generate.wgsl");
 pub const AO_TEMPORAL_DENOISE_WGSL: &str = include_str!("ao_temporal_denoise.wgsl");
+pub const TERRAIN_WGSL: &str = concat!(
+    include_str!("shadow_receiver.wgsl"),
+    include_str!("terrain.wgsl")
+);
+pub const TERRAIN_SHADOW_WGSL: &str = include_str!("terrain_shadow.wgsl");
+pub const TERRAIN_AO_PREPASS_WGSL: &str = include_str!("terrain_ao_prepass.wgsl");
 pub const SKY_WGSL: &str = include_str!("sky.wgsl");
 pub const OUTPUT_TRANSFORM_WGSL: &str = include_str!("output_transform.wgsl");
 pub const OUTPUT_WGSL: &str = concat!(
@@ -116,6 +122,9 @@ mod emf_tests {
             ("ao_prepass", super::AO_PREPASS_WGSL),
             ("ao_generate", super::AO_GENERATE_WGSL),
             ("ao_temporal_denoise", super::AO_TEMPORAL_DENOISE_WGSL),
+            ("terrain", super::TERRAIN_WGSL),
+            ("terrain_shadow", super::TERRAIN_SHADOW_WGSL),
+            ("terrain_ao_prepass", super::TERRAIN_AO_PREPASS_WGSL),
             ("sky", super::SKY_WGSL),
             ("output_transform", super::OUTPUT_TRANSFORM_WGSL),
             ("output_composite", super::OUTPUT_WGSL),
@@ -160,7 +169,10 @@ mod emf_tests {
             )
             .validate(&module)
             .unwrap_or_else(|e| panic!("Prism validation failed for `{name}`: {e:?}"));
-            if matches!(*name, "mesh" | "water" | "bloom") {
+            if matches!(
+                *name,
+                "mesh" | "water" | "bloom" | "terrain" | "terrain_shadow" | "terrain_ao_prepass"
+            ) {
                 let constants = prism::back::PipelineConstants::default();
                 let (lowered_module, lowered_info) =
                     prism::back::pipeline_constants::process_overrides(
@@ -181,7 +193,7 @@ mod emf_tests {
             }
         }
 
-        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, and bloom.
+        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, bloom, and terrain.
         for (label, wgsl_src, entry, stage) in [
             (
                 "mesh_vs",
@@ -204,6 +216,18 @@ mod emf_tests {
             (
                 "water_fs",
                 super::WATER_WGSL,
+                "fragment_main",
+                prism::ShaderStage::Fragment,
+            ),
+            (
+                "terrain_vs",
+                super::TERRAIN_WGSL,
+                "vertex_main",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "terrain_fs",
+                super::TERRAIN_WGSL,
                 "fragment_main",
                 prism::ShaderStage::Fragment,
             ),
@@ -334,6 +358,9 @@ fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32> {
             ("ao_prepass", super::AO_PREPASS_WGSL),
             ("ao_generate", super::AO_GENERATE_WGSL),
             ("ao_temporal_denoise", super::AO_TEMPORAL_DENOISE_WGSL),
+            ("terrain", super::TERRAIN_WGSL),
+            ("terrain_shadow", super::TERRAIN_SHADOW_WGSL),
+            ("terrain_ao_prepass", super::TERRAIN_AO_PREPASS_WGSL),
         ];
         for (label, wgsl) in product_passes {
             let module = prism::front::wgsl::parse_str(wgsl)

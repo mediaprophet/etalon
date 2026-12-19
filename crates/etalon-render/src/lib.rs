@@ -108,6 +108,7 @@ pub mod spatial_math;
 pub mod spectral;
 pub mod studio_story;
 pub mod surface_frames;
+pub mod terrain;
 pub mod texture_codec;
 pub mod ui_canvas;
 pub mod vegetation;
