@@ -65,6 +65,13 @@ struct Material {
     coverage: vec4<u32>, // 0 opaque, 1 mask, 2 blend
     sampler_modes: vec4<u32>, // six packed 7-bit min-filter/U/V address records
     uv_transform: array<vec4<f32>, 12>,
+    coat_params: vec4<f32>,            // weight, roughness, ior, thin_walled
+    subsurface_params: vec4<f32>,      // radius_rgb, weight
+    sheen_params: vec4<f32>,           // color_rgb, roughness
+    anisotropy_params: vec4<f32>,      // strength, cos_rot, sin_rot, sss_anisotropy
+    transmission_params: vec4<f32>,    // weight, ior, attenuation_distance, height_scale
+    attenuation_color_film: vec4<f32>, // attenuation_rgb, thin_film_nm
+    detail_params: vec4<f32>,          // detail_scale_m, normal_strength, roughness_strength, mat5_active
 };
 @group(2) @binding(0) var<uniform> material: Material;
 @group(2) @binding(1) var base_color_map: texture_2d<f32>;
@@ -175,6 +182,16 @@ fn material_uv(uv: vec2<f32>, role: u32) -> vec2<f32> {
     ) + offset_scale.xy;
 }
 
+fn material_uv_linear(duv: vec2<f32>, role: u32) -> vec2<f32> {
+    let offset_scale = material.uv_transform[role * 2u];
+    let rotation = material.uv_transform[role * 2u + 1u];
+    let scaled = duv * offset_scale.zw;
+    return vec2<f32>(
+        rotation.x * scaled.x - rotation.y * scaled.y,
+        rotation.y * scaled.x + rotation.x * scaled.y
+    );
+}
+
 fn sampler_record(role: u32) -> u32 {
     let word = select(material.sampler_modes[0], material.sampler_modes[1], role >= 4u);
     let slot = select(role, role - 4u, role >= 4u);
@@ -231,13 +248,23 @@ fn sample_base_color(uv: vec2<f32>) -> vec4<f32> {
     return sampled;
 }
 
-fn sample_normal(uv: vec2<f32>) -> vec4<f32> {
+fn sample_base_color_grad(uv: vec2<f32>, duv_dx: vec2<f32>, duv_dy: vec2<f32>) -> vec4<f32> {
+    if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.x == 0u) { return vec4<f32>(1.0); }
+    let sampled = textureSampleGrad(base_color_map, base_color_sampler, uv, duv_dx, duv_dy);
+    let dims = textureDimensions(base_color_map, 0);
+    let rho = max(length(duv_dx * vec2<f32>(dims)), length(duv_dy * vec2<f32>(dims)));
+    if ((material.coverage.y & 1u) != 0u && is_nearest_filter(0u, rho)) {
+        let p = nearest_texel(uv, 0u, dims, 1u, rho);
+        return textureLoad(base_color_map, p.xy, p.z);
+    }
+    return sampled;
+}
+
+fn sample_normal_grad(uv: vec2<f32>, duv_dx: vec2<f32>, duv_dy: vec2<f32>) -> vec4<f32> {
     if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.y == 0u) { return vec4<f32>(0.5, 0.5, 1.0, 1.0); }
-    let sampled = textureSample(normal_map, normal_sampler, uv);
+    let sampled = textureSampleGrad(normal_map, normal_sampler, uv, duv_dx, duv_dy);
     let dims = textureDimensions(normal_map, 0);
-    let dx = dpdx(uv) * vec2<f32>(dims);
-    let dy = dpdy(uv) * vec2<f32>(dims);
-    let rho = max(length(dx), length(dy));
+    let rho = max(length(duv_dx * vec2<f32>(dims)), length(duv_dy * vec2<f32>(dims)));
     if ((material.coverage.y & 2u) != 0u && is_nearest_filter(1u, rho)) {
         let p = nearest_texel(uv, 1u, dims, 1u, rho);
         return textureLoad(normal_map, p.xy, p.z);
@@ -245,13 +272,11 @@ fn sample_normal(uv: vec2<f32>) -> vec4<f32> {
     return sampled;
 }
 
-fn sample_metallic_roughness(uv: vec2<f32>) -> vec4<f32> {
+fn sample_metallic_roughness_grad(uv: vec2<f32>, duv_dx: vec2<f32>, duv_dy: vec2<f32>) -> vec4<f32> {
     if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.z == 0u) { return vec4<f32>(0.0, 1.0, 1.0, 1.0); }
-    let sampled = textureSample(metallic_roughness_map, metallic_roughness_sampler, uv);
+    let sampled = textureSampleGrad(metallic_roughness_map, metallic_roughness_sampler, uv, duv_dx, duv_dy);
     let dims = textureDimensions(metallic_roughness_map, 0);
-    let dx = dpdx(uv) * vec2<f32>(dims);
-    let dy = dpdy(uv) * vec2<f32>(dims);
-    let rho = max(length(dx), length(dy));
+    let rho = max(length(duv_dx * vec2<f32>(dims)), length(duv_dy * vec2<f32>(dims)));
     if ((material.coverage.y & 4u) != 0u && is_nearest_filter(2u, rho)) {
         let p = nearest_texel(uv, 2u, dims, 1u, rho);
         return textureLoad(metallic_roughness_map, p.xy, p.z);
@@ -259,13 +284,11 @@ fn sample_metallic_roughness(uv: vec2<f32>) -> vec4<f32> {
     return sampled;
 }
 
-fn sample_occlusion(uv: vec2<f32>) -> vec4<f32> {
+fn sample_occlusion_grad(uv: vec2<f32>, duv_dx: vec2<f32>, duv_dy: vec2<f32>) -> vec4<f32> {
     if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.w == 0u) { return vec4<f32>(1.0); }
-    let sampled = textureSample(occlusion_map, occlusion_sampler, uv);
+    let sampled = textureSampleGrad(occlusion_map, occlusion_sampler, uv, duv_dx, duv_dy);
     let dims = textureDimensions(occlusion_map, 0);
-    let dx = dpdx(uv) * vec2<f32>(dims);
-    let dy = dpdy(uv) * vec2<f32>(dims);
-    let rho = max(length(dx), length(dy));
+    let rho = max(length(duv_dx * vec2<f32>(dims)), length(duv_dy * vec2<f32>(dims)));
     if ((material.coverage.y & 8u) != 0u && is_nearest_filter(3u, rho)) {
         let p = nearest_texel(uv, 3u, dims, 1u, rho);
         return textureLoad(occlusion_map, p.xy, p.z);
@@ -273,13 +296,11 @@ fn sample_occlusion(uv: vec2<f32>) -> vec4<f32> {
     return sampled;
 }
 
-fn sample_emissive(uv: vec2<f32>) -> vec4<f32> {
+fn sample_emissive_grad(uv: vec2<f32>, duv_dx: vec2<f32>, duv_dy: vec2<f32>) -> vec4<f32> {
     if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags_extra.x == 0u) { return vec4<f32>(1.0); }
-    let sampled = textureSample(emissive_map, emissive_sampler, uv);
+    let sampled = textureSampleGrad(emissive_map, emissive_sampler, uv, duv_dx, duv_dy);
     let dims = textureDimensions(emissive_map, 0);
-    let dx = dpdx(uv) * vec2<f32>(dims);
-    let dy = dpdy(uv) * vec2<f32>(dims);
-    let rho = max(length(dx), length(dy));
+    let rho = max(length(duv_dx * vec2<f32>(dims)), length(duv_dy * vec2<f32>(dims)));
     if ((material.coverage.y & 16u) != 0u && is_nearest_filter(4u, rho)) {
         let p = nearest_texel(uv, 4u, dims, 1u, rho);
         return textureLoad(emissive_map, p.xy, p.z);
@@ -532,39 +553,435 @@ fn mesh_procedural_relief(p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(hx, hy, hz, h);
 }
 
+fn mat5_world_micro_detail(p: vec3<f32>, scale_m: f32) -> vec4<f32> {
+    let freq = 1.0 / max(scale_m, 0.005);
+    let q1 = p * freq;
+    let q2 = p * (freq * 2.73) + vec3<f32>(17.3, 9.1, 23.7);
+    let h1 = mesh_vnoise3(q1);
+    let h2 = mesh_vnoise3(q2);
+    let h = h1 * 0.62 + h2 * 0.38;
+    let eps = 0.06;
+    let eps2 = eps * 2.73;
+    let hx = (mesh_vnoise3(q1 + vec3<f32>(eps, 0.0, 0.0)) - h1) * 0.62
+        + (mesh_vnoise3(q2 + vec3<f32>(eps2, 0.0, 0.0)) - h2) * 0.38;
+    let hy = (mesh_vnoise3(q1 + vec3<f32>(0.0, eps, 0.0)) - h1) * 0.62
+        + (mesh_vnoise3(q2 + vec3<f32>(0.0, eps2, 0.0)) - h2) * 0.38;
+    let hz = (mesh_vnoise3(q1 + vec3<f32>(0.0, 0.0, eps)) - h1) * 0.62
+        + (mesh_vnoise3(q2 + vec3<f32>(0.0, 0.0, eps2)) - h2) * 0.38;
+    return vec4<f32>(hx / eps, hy / eps, hz / eps, h);
+}
+
+// Explicit MAT5 height-source bitmask encoded in coat_params.w:
+//   bit 0 (1u) = thin_walled
+//   bit 1 (2u) = normal_alpha_height (`normal_map.a`)
+//   bit 2 (4u) = occlusion_red_height (`occlusion_map.r`; NEVER `.g` which is Roughness)
+fn mat5_sample_height_mapped(map_uv: vec2<f32>, use_normal_alpha: bool) -> f32 {
+    if (use_normal_alpha) {
+        return textureSampleLevel(normal_map, normal_sampler, map_uv, 0.0).a;
+    }
+    return textureSampleLevel(occlusion_map, occlusion_sampler, map_uv, 0.0).r;
+}
+
+fn mat5_parallax_uv(
+    uv_in: vec2<f32>,
+    view_dir: vec3<f32>,
+    t_geom: vec3<f32>,
+    b_geom: vec3<f32>,
+    n_geom: vec3<f32>,
+    height_scale: f32,
+    detail_dist: f32,
+    mat5_flags: u32
+) -> vec2<f32> {
+    let use_normal_alpha = ((mat5_flags & 2u) != 0u) && (material.texture_flags.y != 0u);
+    let use_occlusion_red = !use_normal_alpha && ((mat5_flags & 4u) != 0u) && (material.texture_flags.w != 0u);
+    if (height_scale <= 1e-4 || (!use_normal_alpha && !use_occlusion_red)) {
+        return uv_in;
+    }
+    let dist_fade = 1.0 - smoothstep(10.0, 38.0, detail_dist);
+    let eff_height = height_scale * dist_fade;
+    if (eff_height <= 1e-4) {
+        return uv_in;
+    }
+
+    let vx = dot(view_dir, t_geom);
+    let vy = dot(view_dir, b_geom);
+    let vz = clamp(dot(view_dir, n_geom), 0.14, 1.0);
+    let p_vec = (vec2<f32>(vx, vy) / vz) * eff_height;
+
+    let height_role = select(3u, 1u, use_normal_alpha);
+    let base_map_uv = material_uv(uv_in, height_role);
+    let p_map = material_uv_linear(p_vec, height_role);
+
+    // Adaptive grazing step count (8 head-on -> 24 at grazing angles)
+    let steps = u32(round(mix(24.0, 8.0, vz)));
+    let layer_step = 1.0 / f32(steps);
+
+    var cur_t = 0.0;
+    var prev_t = 0.0;
+    var cur_depth = 1.0 - mat5_sample_height_mapped(base_map_uv, use_normal_alpha);
+    var prev_diff = cur_depth;
+
+    for (var i = 0u; i < 24u; i = i + 1u) {
+        if (i >= steps || cur_t >= cur_depth) {
+            break;
+        }
+        prev_t = cur_t;
+        prev_diff = cur_depth - cur_t;
+        cur_t = cur_t + layer_step;
+        let sample_uv = base_map_uv - p_map * cur_t;
+        cur_depth = 1.0 - mat5_sample_height_mapped(sample_uv, use_normal_alpha);
+    }
+
+    // 2-step binary refinement FIRST to tighten bracket [lo_t, hi_t]
+    var lo_t = prev_t;
+    var hi_t = cur_t;
+    var lo_diff = prev_diff;
+    var hi_diff = cur_depth - cur_t;
+    for (var b = 0u; b < 2u; b = b + 1u) {
+        let mid_t = 0.5 * (lo_t + hi_t);
+        let mid_depth = 1.0 - mat5_sample_height_mapped(base_map_uv - p_map * mid_t, use_normal_alpha);
+        let mid_diff = mid_depth - mid_t;
+        if (mid_diff > 0.0) {
+            lo_t = mid_t;
+            lo_diff = mid_diff;
+        } else {
+            hi_t = mid_t;
+            hi_diff = mid_diff;
+        }
+    }
+    // Secant linear interpolation LAST on the refined bracket so the secant root is returned
+    let denom = lo_diff - hi_diff;
+    let frac = select(0.5, clamp(lo_diff / denom, 0.0, 1.0), abs(denom) > 1e-5);
+    let hit_t = mix(lo_t, hi_t, frac);
+    return uv_in - p_vec * hit_t;
+}
+
+fn mat5_d_ggx_aniso(ndoth: f32, tdoth: f32, bdoth: f32, at: f32, ab: f32) -> f32 {
+    let a2 = at * ab;
+    let v = vec3<f32>(ab * tdoth, at * bdoth, a2 * ndoth);
+    let v2 = max(dot(v, v), 1e-7);
+    let w2 = a2 / v2;
+    return a2 * w2 * w2 * (1.0 / 3.14159265);
+}
+
+fn mat5_v_smith_ggx_aniso(
+    at: f32, ab: f32,
+    tdotv: f32, bdotv: f32,
+    tdotl: f32, bdotl: f32,
+    ndotv: f32, ndotl: f32
+) -> f32 {
+    let lv = ndotl * length(vec3<f32>(at * tdotv, ab * bdotv, ndotv));
+    let ll = ndotv * length(vec3<f32>(at * tdotl, ab * bdotl, ndotl));
+    return 0.5 / max(lv + ll, 1e-5);
+}
+
+fn mat5_d_charlie(sheen_rough: f32, ndoth: f32) -> f32 {
+    let inv_r = 1.0 / max(sheen_rough * sheen_rough, 0.0025);
+    let cos2h = ndoth * ndoth;
+    let sin2h = max(1.0 - cos2h, 0.0078125);
+    return (2.0 + inv_r) * pow(sin2h, inv_r * 0.5) / 6.2831853;
+}
+
+fn mat5_v_neubelt(ndotv: f32, ndotl: f32) -> f32 {
+    return 1.0 / max(4.0 * (ndotl + ndotv - ndotl * ndotv), 1e-4);
+}
+
+// Smooth fit to Estevez & Kulla (2017) Charlie sheen directional albedo E(mu, alpha):
+// Preserves dark velvety core (E(1.0, 0.3) ~= 0.03) and plush grazing halo (E(0.3, 0.3) ~= 0.50).
+fn mat5_sheen_directional_albedo(ndotv: f32, sheen_rough: f32) -> f32 {
+    let x = clamp(ndotv, 0.0, 1.0);
+    let r = clamp(sheen_rough, 0.05, 1.0);
+    let base_n = 0.015 + 0.18 * r * r;
+    let edge_p = mix(2.2, 1.15, r);
+    return clamp(base_n + (0.94 - base_n) * pow(1.0 - x, edge_p), 0.0, 1.0);
+}
+
+// Physically grounded Airy / Belcour-Barla (2017) dielectric thin-film interference Fresnel.
+// Evaluates air (n1=1.0) -> thin film (n2=1.38) -> substrate (base_f0 / metallic) with exact
+// pi half-wave phase shift at the external air->film interface and r12/r23 amplitude weighting.
+fn mat5_thin_film_fresnel(
+    cos_theta1: f32,
+    base_f0: vec3<f32>,
+    metallic: f32,
+    thin_film_nm: f32
+) -> vec3<f32> {
+    let c1 = clamp(cos_theta1, 0.001, 1.0);
+    let schlick = base_f0 + (vec3<f32>(1.0) - base_f0) * pow(1.0 - c1, 5.0);
+    if (thin_film_nm <= 1.0) {
+        return schlick;
+    }
+    let n1 = 1.0;
+    let n2 = 1.50;
+    let sin2_t2 = max(1.0 - c1 * c1, 0.0) / (n2 * n2);
+    let c2 = sqrt(max(1.0 - sin2_t2, 1e-4));
+
+    // Unpolarized amplitude reflection magnitude at air->film interface (n1 < n2 => pi phase shift)
+    let rs12 = (n1 * c1 - n2 * c2) / max(n1 * c1 + n2 * c2, 1e-4);
+    let rp12 = (n2 * c1 - n1 * c2) / max(n2 * c1 + n1 * c2, 1e-4);
+    let r12_sq = clamp(0.5 * (rs12 * rs12 + rp12 * rp12), 0.0, 0.99);
+    let r12 = sqrt(r12_sq);
+
+    // Internal film->substrate reflection amplitude from base_f0 at film-internal angle c2
+    let f23 = base_f0 + (vec3<f32>(1.0) - base_f0) * pow(1.0 - c2, 5.0);
+    let r23 = sqrt(clamp(f23, vec3<f32>(1e-4), vec3<f32>(0.999)));
+
+    // Net phase shift: air->film gives pi; film->metal or film->higher-IOR substrate adds pi (net 0 mod 2pi),
+    // while film->lower-IOR dielectric adds 0 (net pi).
+    let f0_film = ((n2 - 1.0) / (n2 + 1.0)) * ((n2 - 1.0) / (n2 + 1.0));
+    let f0_luma = dot(base_f0, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let higher_substrate = (metallic > 0.5) || (f0_luma >= f0_film);
+    let phi_interface = select(3.14159265, 0.0, higher_substrate);
+
+    let opd = 2.0 * n2 * thin_film_nm * c2;
+    let delta_phi = (6.2831853 * opd) / vec3<f32>(650.0, 532.0, 460.0) + vec3<f32>(phi_interface);
+    // Spectral coherence falloff for thick films (> ~600 nm approaches incoherent average)
+    let coherence = exp(-max(thin_film_nm - 600.0, 0.0) * 0.0006);
+    let cos_phi = cos(delta_phi) * coherence;
+
+    // Exact Airy multiple-beam interference reflectance: | (r12 + r23 e^{i*dphi}) / (1 + r12 r23 e^{i*dphi}) |^2
+    let num = vec3<f32>(r12_sq) + (r23 * r23) + (2.0 * r12) * r23 * cos_phi;
+    let den = vec3<f32>(1.0) + (r12_sq * r23 * r23) + (2.0 * r12) * r23 * cos_phi;
+    let airy = clamp(num / max(den, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Smooth onset for tiny film thicknesses (0..25 nm) so thin_film_nm -> 0 is C0-continuous
+    let onset = smoothstep(0.0, 25.0, thin_film_nm);
+    return mix(schlick, airy, onset);
+}
+
+fn mat5_eval_direct_brdf(
+    n: vec3<f32>,
+    n_coat: vec3<f32>,
+    aniso_t: vec3<f32>,
+    aniso_b: vec3<f32>,
+    view_dir: vec3<f32>,
+    light_dir: vec3<f32>,
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    base_f0: vec3<f32>,
+    ndotv: f32
+) -> vec3<f32> {
+    let raw_ndotl = dot(n, light_dir);
+    let ndotl = max(raw_ndotl, 0.0);
+    let sss_w = clamp(material.subsurface_params.w, 0.0, 1.0) * (1.0 - metallic);
+    let trans_w = clamp(material.transmission_params.x, 0.0, 1.0) * (1.0 - metallic);
+    let coat_w = clamp(material.coat_params.x, 0.0, 1.0);
+    let coat_rough = clamp(material.coat_params.y, 0.045, 1.0);
+    let coat_ior = clamp(material.coat_params.z, 1.0, 3.0);
+    let sheen_col = material.sheen_params.xyz;
+    let sheen_max = max(sheen_col.x, max(sheen_col.y, sheen_col.z));
+    let sheen_rough = clamp(material.sheen_params.w, 0.05, 1.0);
+    let aniso = clamp(material.anisotropy_params.x, -0.98, 0.98);
+    let thin_film_nm = material.attenuation_color_film.w;
+
+    let h = normalize(light_dir + view_dir + vec3<f32>(0.0, 0.0, 1e-8));
+    let ndoth = max(dot(n, h), 0.0);
+    let vdoth = max(dot(view_dir, h), 0.0);
+    let f = mat5_thin_film_fresnel(vdoth, base_f0, metallic, thin_film_nm);
+
+    var base_direct = vec3<f32>(0.0);
+    if (ndotl > 1e-5) {
+        var spec = vec3<f32>(0.0);
+        if (abs(aniso) > 1e-4) {
+            let a_base = roughness * roughness;
+            let at = max(a_base * (1.0 + aniso), 0.0025);
+            let ab = max(a_base * (1.0 - aniso), 0.0025);
+            let tdoth = dot(aniso_t, h);
+            let bdoth = dot(aniso_b, h);
+            let tdotv = dot(aniso_t, view_dir);
+            let bdotv = dot(aniso_b, view_dir);
+            let tdotl = dot(aniso_t, light_dir);
+            let bdotl = dot(aniso_b, light_dir);
+            let d_a = mat5_d_ggx_aniso(ndoth, tdoth, bdoth, at, ab);
+            let v_a = mat5_v_smith_ggx_aniso(at, ab, tdotv, bdotv, tdotl, bdotl, ndotv, ndotl);
+            spec = d_a * v_a * f;
+        } else {
+            let a = roughness * roughness;
+            let a2 = a * a;
+            let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+            let d_ggx = a2 / max(3.14159265 * denom * denom, 1e-6);
+            let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+            let g_v = ndotv / (ndotv * (1.0 - k) + k);
+            let g_l = ndotl / (ndotl * (1.0 - k) + k);
+            spec = d_ggx * g_v * g_l * f / max(4.0 * ndotv * ndotl, 1e-4);
+        }
+        let diff_lambert = (vec3<f32>(1.0) - f) * base * ((1.0 - metallic) * (1.0 - trans_w) / 3.14159265);
+        base_direct = (diff_lambert * (1.0 - sss_w) + spec) * ndotl;
+
+        if (sheen_max > 1e-4) {
+            let d_c = mat5_d_charlie(sheen_rough, ndoth);
+            let v_c = mat5_v_neubelt(ndotv, ndotl);
+            let sheen_albedo_scale = max(
+                1.0 - sheen_max * max(
+                    mat5_sheen_directional_albedo(ndotv, sheen_rough),
+                    mat5_sheen_directional_albedo(ndotl, sheen_rough)
+                ),
+                0.0
+            );
+            base_direct = base_direct * sheen_albedo_scale
+                + sheen_col * (d_c * v_c * ndotl);
+        }
+    }
+
+    // Energy-conserving Dual-Lobe BSSRDF:
+    //  1) Fresnel-transmitted chromatic wrap diffusion (integral <= 1.0, no >1 gain)
+    //  2) Optical-depth-attenuated Henyey-Greenstein backlit transmittance (thin rims glow, thick centers stay grounded)
+    if (sss_w > 1e-4) {
+        let rad = clamp(material.subsurface_params.xyz, vec3<f32>(0.02), vec3<f32>(2.0));
+        let wrap = clamp(rad * 0.50, vec3<f32>(0.04), vec3<f32>(0.80));
+        let ndotl_wrap = clamp(
+            (vec3<f32>(raw_ndotl) + wrap) / ((vec3<f32>(1.0) + wrap) * (vec3<f32>(1.0) + wrap)),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0)
+        );
+        let sss_g = clamp(material.anisotropy_params.w, -0.85, 0.85);
+        let back_dir = normalize(light_dir + n * 0.42);
+        let cos_back = clamp(dot(view_dir, -back_dir), -1.0, 1.0);
+        let hg_den = max(1.0 + sss_g * sss_g - 2.0 * sss_g * cos_back, 0.12);
+        let hg_phase = min((1.0 - sss_g * sss_g) / (4.0 * 3.14159265 * pow(hg_den, 1.5)), 1.0);
+        let optical_depth = mix(0.45, 2.8, ndotv);
+        let medium_tau = exp(-optical_depth / max(rad, vec3<f32>(0.05)));
+        let backlit = max(dot(view_dir, -back_dir), 0.0);
+        let back_scatter = medium_tau * hg_phase * (0.25 + 0.75 * pow(backlit, 2.0)) * 0.35;
+        let f_enter = mat5_thin_film_fresnel(ndotv, base_f0, metallic, thin_film_nm);
+        let sss_diffuse = (vec3<f32>(1.0) - f_enter) * base
+            * (ndotl_wrap * (1.0 / 3.14159265) + back_scatter);
+        base_direct = base_direct + sss_diffuse * (sss_w * (1.0 - trans_w));
+    }
+
+    // Clearcoat top dielectric layer: always attenuates underlying layers (including backlit SSS)
+    if (coat_w > 1e-4) {
+        let c_ndotv = max(dot(n_coat, view_dir), 1e-4);
+        let c_ndotl = max(dot(n_coat, light_dir), 0.0);
+        let cr = (coat_ior - 1.0) / (coat_ior + 1.0);
+        let cf0 = cr * cr;
+        let f_coat_v = cf0 + (1.0 - cf0) * pow(1.0 - c_ndotv, 5.0);
+        if (c_ndotl > 1e-5) {
+            let c_ndoth = max(dot(n_coat, h), 0.0);
+            let f_coat = cf0 + (1.0 - cf0) * pow(1.0 - vdoth, 5.0);
+            let ca = coat_rough * coat_rough;
+            let ca2 = ca * ca;
+            let c_den = c_ndoth * c_ndoth * (ca2 - 1.0) + 1.0;
+            let d_coat = ca2 / max(3.14159265 * c_den * c_den, 1e-6);
+            let ck = (coat_rough + 1.0) * (coat_rough + 1.0) * 0.125;
+            let g_cv = c_ndotv / (c_ndotv * (1.0 - ck) + ck);
+            let g_cl = c_ndotl / (c_ndotl * (1.0 - ck) + ck);
+            let coat_spec = (d_coat * g_cv * g_cl * f_coat) / max(4.0 * c_ndotv * c_ndotl, 1e-4);
+            base_direct = base_direct * (1.0 - coat_w * max(f_coat, f_coat_v))
+                + vec3<f32>(coat_spec * coat_w * c_ndotl);
+        } else {
+            base_direct = base_direct * (1.0 - coat_w * f_coat_v);
+        }
+    }
+    return base_direct;
+}
+
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Derivatives precede alpha discard and per-fragment cascade branches.
+    // Hoist all screen-space derivatives before alpha discard, POM, and cascade branches.
     let wp_dx = dpdx(input.world_position);
     let wp_dy = dpdy(input.world_position);
-    var n = normalize(input.normal);
+    let uv0_dx = dpdx(input.uv0);
+    let uv0_dy = dpdy(input.uv0);
+
     let double_sided = (material.flags.z & 2u) != 0u;
     let to_eye = camera._padding0.yzw - input.world_position;
-    let normal_side = select(1.0, -1.0, double_sided && dot(n, to_eye) < 0.0);
-    let normal_sample = sample_normal(material_uv(input.uv0, 1u));
+    let detail_dist = length(to_eye);
+    var view_dir = normalize(vec3<f32>(sin(camera.yaw), sin(camera.pitch), cos(camera.yaw)));
+    if (dot(to_eye, to_eye) > 1e-12) {
+        view_dir = normalize(to_eye);
+    }
+
+    let n_unflipped = normalize(input.normal);
+    let normal_side = select(1.0, -1.0, double_sided && dot(n_unflipped, to_eye) < 0.0);
+    let n_geom = n_unflipped * normal_side;
+    let t_raw = input.tangent.xyz - n_geom * dot(n_geom, input.tangent.xyz);
+    let t_fallback = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(n_geom.x) > 0.9);
+    let t_geom = select(
+        normalize(cross(t_fallback, n_geom)),
+        normalize(t_raw),
+        dot(t_raw, t_raw) > 1e-6
+    );
+    let b_geom = normalize(cross(n_geom, t_geom)) * input.tangent.w * normal_side;
+
+    let mat5_flags = u32(round(max(material.coat_params.w, 0.0)));
+
+    // MAT5 Steep Parallax Occlusion Mapping (POM) before surface map lookups
+    let height_scale = clamp(material.transmission_params.w, 0.0, 0.15);
+    let pom_uv = mat5_parallax_uv(
+        input.uv0, view_dir, t_geom, b_geom, n_geom, height_scale, detail_dist, mat5_flags
+    );
+
+    var n = n_geom;
+    let normal_sample = sample_normal_grad(
+        material_uv(pom_uv, 1u),
+        material_uv_linear(uv0_dx, 1u),
+        material_uv_linear(uv0_dy, 1u)
+    );
     if (material.texture_flags.y != 0u) {
         let encoded = normal_sample.xyz * 2.0 - vec3<f32>(1.0);
         let normal_scale = bitcast<f32>(material.texture_flags_extra.w);
-        let tangent = normalize(input.tangent.xyz);
-        let bitangent = normalize(cross(n, tangent)) * input.tangent.w;
-        n = normalize(tangent * (encoded.x * normal_scale)
-            + bitangent * (encoded.y * normal_scale) + n * encoded.z);
+        n = normalize(
+            t_geom * (encoded.x * normal_scale)
+            + b_geom * (encoded.y * normal_scale)
+            + n_geom * encoded.z
+        );
     }
-    let detail_dist = length(to_eye);
+    let mat5_active = material.detail_params.w > 0.5;
     let detail_fade = (1.0 - smoothstep(18.0, 85.0, detail_dist));
     let relief_roughness_mask = smoothstep(0.18, 0.55, material.factors.y);
     let relief_weight = detail_fade * relief_roughness_mask;
+    let use_legacy_relief = !mat5_active && material.texture_flags.y == 0u && relief_weight > 0.01;
     let proc_relief = select(
         vec4<f32>(0.0, 0.0, 0.0, 0.5),
         mesh_procedural_relief(input.world_position),
-        material.texture_flags.y == 0u && relief_weight > 0.01
+        use_legacy_relief
     );
-    if (material.texture_flags.y == 0u && relief_weight > 0.01 && material.flags.x == 0u) {
+    if (use_legacy_relief && material.flags.x == 0u) {
         let g = proc_relief.xyz;
         let surf_grad = g - n * dot(g, n);
         n = normalize(n - surf_grad * (1.35 * relief_weight));
     }
-    n *= normal_side;
+
+    // MAT5 World-Scale Micro-Detail normal & roughness breakup with Nyquist pixel-footprint anti-aliasing
+    // and hemisphere-flip guard (`dot(n, n_geom) >= 0.05`).
+    let detail_scale_m = material.detail_params.x;
+    let detail_n_str = material.detail_params.y;
+    let detail_r_str = material.detail_params.z;
+    var micro_rough_delta = 0.0;
+    if (detail_scale_m > 1e-4 && (detail_n_str > 1e-4 || detail_r_str > 1e-4)) {
+        let pixel_footprint = max(length(wp_dx), length(wp_dy));
+        let nyquist_fade = 1.0 - smoothstep(0.25, 0.85, pixel_footprint / max(detail_scale_m, 0.005));
+        let d_dist_fade = 1.0 - smoothstep(
+            12.0 * detail_scale_m + 6.0,
+            55.0 * detail_scale_m + 30.0,
+            detail_dist
+        );
+        let d_mip_fade = nyquist_fade * d_dist_fade;
+        if (d_mip_fade > 0.005) {
+            let md = mat5_world_micro_detail(input.world_position, detail_scale_m);
+            if (detail_n_str > 1e-4) {
+                let surf_g = md.xyz - n * dot(md.xyz, n);
+                let n_cand = normalize(n - surf_g * (0.28 * detail_n_str * d_mip_fade));
+                // Prevent hemisphere inversion at high detail_normal_strength
+                let dot_ng = dot(n_cand, n_geom);
+                if (dot_ng < 0.05) {
+                    n = normalize(n_cand + n_geom * (0.05 - dot_ng + 0.05));
+                } else {
+                    n = n_cand;
+                }
+            }
+            micro_rough_delta = (md.w - 0.5) * detail_r_str * d_mip_fade;
+        }
+    }
+
+    // Orthonormal shading tangent basis preserving mirrored-UV handedness, rotated by anisotropy_rotation
+    let t_shade_raw = t_geom - n * dot(n, t_geom);
+    let t_shade = select(t_geom, normalize(t_shade_raw), dot(t_shade_raw, t_shade_raw) > 1e-6);
+    let b_shade = normalize(cross(n, t_shade)) * input.tangent.w * normal_side;
+    let aniso_cos = material.anisotropy_params.y;
+    let aniso_sin = material.anisotropy_params.z;
+    let aniso_t = normalize(t_shade * aniso_cos + b_shade * aniso_sin);
+    let aniso_b = normalize(-t_shade * aniso_sin + b_shade * aniso_cos);
 
     // Configurable directional key/sun light:
     // _padding1.w = sun_dir_x, _padding2.x = sun_dir_y, _padding2.y = sun_dir_z
@@ -574,8 +991,6 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     let key = normalize(sun_dir);
 
-    // CameraState supplies defaults. Preserve explicit zero intensities so hosts
-    // can disable direct and ambient illumination for diagnostic/unlit fixtures.
     let sun_int = camera._padding2.z;
     let amb_int = camera._padding2.w;
 
@@ -584,18 +999,26 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let vertex_alpha = select(1.0, input.color.a, use_vertex_color);
     let base_sample = select(
         vec4<f32>(1.0),
-        sample_base_color(material_uv(input.uv0, 0u)),
+        sample_base_color_grad(
+            material_uv(pom_uv, 0u),
+            material_uv_linear(uv0_dx, 0u),
+            material_uv_linear(uv0_dy, 0u)
+        ),
         material.texture_flags.x != 0u
     );
     let emissive_sample = select(
         vec3<f32>(1.0),
-        sample_emissive(material_uv(input.uv0, 4u)).rgb,
+        sample_emissive_grad(
+            material_uv(pom_uv, 4u),
+            material_uv_linear(uv0_dx, 4u),
+            material_uv_linear(uv0_dy, 4u)
+        ).rgb,
         material.texture_flags_extra.x != 0u
     );
     let is_foliage = (material.coverage.x == 1u) || ((material.flags.z & 1u) != 0u && double_sided);
     let foliage_mask = select(0.0, 1.0, is_foliage);
     var base = material.base_color.rgb * vertex_rgb * base_sample.rgb;
-    if (material.texture_flags.x == 0u && material.flags.x == 0u && !is_foliage && relief_weight > 0.01) {
+    if (!mat5_active && material.texture_flags.x == 0u && material.flags.x == 0u && !is_foliage && relief_weight > 0.01) {
         let micro_var = mix(0.86, 1.14, proc_relief.w);
         base *= mix(1.0, micro_var, 0.55 * relief_weight);
     }
@@ -603,8 +1026,6 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (material.coverage.x == 1u && sampled_alpha < material.factors.w) {
         discard;
     }
-    // Opaque and surviving mask fragments are fully covered. Blend surfaces preserve authored
-    // base/vertex/texture alpha and are sorted in a separate read-only-depth pass.
     let alpha = select(1.0, sampled_alpha, material.coverage.x == 2u);
     let ndotl = max(dot(n, key), 0.0);
     let csm_visibility = cascaded_shadow_visibility(
@@ -618,14 +1039,16 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     );
     let ao_sample = select(
         1.0,
-        sample_occlusion(material_uv(input.uv0, 3u)).r,
+        sample_occlusion_grad(
+            material_uv(pom_uv, 3u),
+            material_uv_linear(uv0_dx, 3u),
+            material_uv_linear(uv0_dy, 3u)
+        ).r,
         material.texture_flags.w != 0u
     );
     let ao_strength = bitcast<f32>(material.texture_flags_extra.z);
     let baked_visibility = mix(1.0, ao_sample, ao_strength);
     let gtao = screen_space_gtao_sample(input.clip_position, n, input.camera_depth);
-    // Combining by minimum treats baked material AO and dynamic scene GTAO as alternate
-    // visibility bounds instead of multiplying both and counting the same crevice twice.
     let ambient_visibility = min(baked_visibility, gtao.visibility);
     let sun_visibility = select(
         csm_visibility,
@@ -635,23 +1058,25 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let emissive = material.emissive.rgb * emissive_sample;
 
     let mr_sample = select(
-        // G and B multiply authored roughness and metallic factors. An absent
-        // map is neutral in both channels, preserving factor-only metals.
         vec4<f32>(0.0, 1.0, 1.0, 1.0),
-        sample_metallic_roughness(material_uv(input.uv0, 2u)),
+        sample_metallic_roughness_grad(
+            material_uv(pom_uv, 2u),
+            material_uv_linear(uv0_dx, 2u),
+            material_uv_linear(uv0_dy, 2u)
+        ),
         material.texture_flags.z != 0u
     );
+    let legacy_rough_jitter = select(
+        0.0,
+        (proc_relief.w - 0.5) * 0.12 * detail_fade,
+        !mat5_active && material.texture_flags.z == 0u
+    );
     let roughness = clamp(
-        material.factors.y * mr_sample.g
-            + select(0.0, (proc_relief.w - 0.5) * 0.12 * detail_fade, material.texture_flags.z == 0u),
+        material.factors.y * mr_sample.g + legacy_rough_jitter + micro_rough_delta,
         0.045,
         1.0
     );
     let metallic = clamp(material.factors.x * mr_sample.b, 0.0, 1.0);
-    var view_dir = normalize(vec3<f32>(sin(camera.yaw), sin(camera.pitch), cos(camera.yaw)));
-    if (dot(to_eye, to_eye) > 1e-12) {
-        view_dir = normalize(to_eye);
-    }
     let environment_radiance = sample_environment_lighting(
         input.world_position,
         n,
@@ -685,8 +1110,6 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if (material.flags.x == 1u) {
-        // Portable animated-film fallback: stable three-band diffuse with authored base and
-        // emissive factors. An authored ramp texture remains a separate, explicitly gated path.
         var band = 0.20;
         if (ndotl >= 0.66) {
             band = 1.0;
@@ -710,38 +1133,71 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(apply_atmosphere(col, input.world_position, key), alpha);
     }
 
-    // Direct-light GGX metallic-roughness baseline. All factors are linear; the output attachment
-    // owns display encoding. Environment/probe lighting is a bounded material contribution.
-    let dielectric_f0 = clamp(material.factors.z, 0.0, 1.0) * 0.04;
-    let half_dir = normalize(key + view_dir + vec3<f32>(0.0, 0.0, 1e-8));
+    // Physical MAT5 / PBR metallic-roughness + optical layers
+    let ior = clamp(material.transmission_params.y, 1.0, 3.0);
+    let ior_r = (ior - 1.0) / (ior + 1.0);
+    let dielectric_f0 = clamp(material.factors.z, 0.0, 1.0) * (ior_r * ior_r);
     let ndotv = max(dot(n, view_dir), 1e-4);
-    let ndoth = max(dot(n, half_dir), 0.0);
-    let vdoth = max(dot(view_dir, half_dir), 0.0);
-    let alpha_g = roughness * roughness;
-    let alpha_g2 = alpha_g * alpha_g;
-    let denom = ndoth * ndoth * (alpha_g2 - 1.0) + 1.0;
-    let distribution = alpha_g2 / max(3.14159265 * denom * denom, 1e-6);
-    let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
-    let geometry_v = ndotv / (ndotv * (1.0 - k) + k);
-    let geometry_l = ndotl / (ndotl * (1.0 - k) + k);
-    let f0 = mix(vec3<f32>(dielectric_f0), base, metallic);
-    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdoth, 5.0);
-    let specular = distribution * geometry_v * geometry_l * fresnel
-        / max(4.0 * ndotv * ndotl, 1e-4);
-    let diffuse = (vec3<f32>(1.0) - fresnel) * base * ((1.0 - metallic) / 3.14159265);
-    // Split-sum cubemap Image-Based Lighting with GTAO bent-normal directional skylight & Jimenez
-    // multi-bounce AO (clamped by unoccluded hemisphere irradiance for strict energy conservation).
+    let base_f0 = mix(vec3<f32>(dielectric_f0), base, metallic);
+    let thin_film_nm = material.attenuation_color_film.w;
+    let n_coat = normalize(mix(n_geom, n, 0.15));
+
+    let sun_brdf = mat5_eval_direct_brdf(
+        n, n_coat, aniso_t, aniso_b, view_dir, key, base, metallic, roughness, base_f0, ndotv
+    );
+
+    // Split-sum cubemap IBL with GTAO bent-normal skylight, Jimenez multi-bounce AO,
+    // Anisotropic bent-reflection IBL, Clearcoat IBL, Charlie Sheen IBL, BSSRDF IBL,
+    // and Beer-Lambert Refractive Transmission IBL.
     let canopy_inner_ao = mix(1.0, mix(0.42, 1.0, smoothstep(-0.35, 0.75, n.y)), foliage_mask);
-    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
-    let k_d_ibl = max(vec3<f32>(1.0) - fresnel_env, vec3<f32>(0.0)) * (1.0 - metallic);
+    let trans_w = clamp(material.transmission_params.x, 0.0, 1.0) * (1.0 - metallic);
+    let sss_w = clamp(material.subsurface_params.w, 0.0, 1.0) * (1.0 - metallic);
+    let coat_w = clamp(material.coat_params.x, 0.0, 1.0);
+    let coat_rough = clamp(material.coat_params.y, 0.045, 1.0);
+    let coat_ior = clamp(material.coat_params.z, 1.0, 3.0);
+    let sheen_col = material.sheen_params.xyz;
+    let sheen_max = max(sheen_col.x, max(sheen_col.y, sheen_col.z));
+    let sheen_rough = clamp(material.sheen_params.w, 0.05, 1.0);
+    let aniso = clamp(material.anisotropy_params.x, -0.98, 0.98);
+
+    // Evaluate roughness-attenuated environment Fresnel (with Airy thin-film when active)
+    let fresnel_ndotv = mat5_thin_film_fresnel(ndotv, base_f0, metallic, thin_film_nm);
+    let fresnel_env = mix(
+        base_f0 + (max(vec3<f32>(1.0 - roughness), base_f0) - base_f0) * pow(1.0 - ndotv, 5.0),
+        fresnel_ndotv,
+        smoothstep(0.0, 25.0, thin_film_nm) * (1.0 - 0.5 * roughness)
+    );
+
+    let k_d_ibl = max(vec3<f32>(1.0) - fresnel_env, vec3<f32>(0.0)) * (1.0 - metallic) * (1.0 - trans_w);
     let irradiance_n = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, n, 0.0).rgb;
     let irradiance_bent = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, gtao.bent_normal, 0.0).rgb;
     let multi_bounce_ao = gtao_multi_bounce(ambient_visibility, base);
     let irradiance_effective = min(irradiance_bent * multi_bounce_ao, irradiance_n);
     let ibl_diffuse_gain = max(amb_int, 0.0) * 1.15;
-    let ambient = k_d_ibl * base * irradiance_effective * ibl_diffuse_gain * canopy_inner_ao;
+    var ambient = k_d_ibl * base * irradiance_effective * ibl_diffuse_gain * canopy_inner_ao;
+    if (sss_w > 1e-4) {
+        // Convex energy-conserving blend with AO-gated back-hemisphere irradiance (no double counting)
+        let sss_rad = clamp(material.subsurface_params.xyz, vec3<f32>(0.02), vec3<f32>(2.0));
+        let irr_back = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, -n, 0.0).rgb * multi_bounce_ao;
+        let back_blend = clamp(sss_rad * (0.28 * sss_w * (1.0 - 0.65 * ndotv)), vec3<f32>(0.0), vec3<f32>(0.45));
+        let blended_irr = mix(irradiance_effective, irr_back, back_blend);
+        ambient = k_d_ibl * base * blended_irr * ibl_diffuse_gain * canopy_inner_ao;
+    }
 
-    let refl_dir = reflect(-view_dir, n);
+    // Unbent isotropic reflection direction (used for Sheen IBL) and bent reflection for Anisotropic IBL
+    let iso_refl_dir = reflect(-view_dir, n);
+    var ibl_refl_n = n;
+    if (abs(aniso) > 1e-4) {
+        let aniso_dir = select(aniso_t, aniso_b, aniso >= 0.0);
+        let aniso_perp = cross(aniso_dir, view_dir);
+        let bent_raw = cross(aniso_perp, aniso_dir);
+        let bent_len = length(bent_raw);
+        let bent_aniso = select(n, bent_raw / max(bent_len, 1e-5), bent_len > 1e-4);
+        let bend_factor = abs(aniso) * clamp(5.0 * roughness, 0.0, 1.0) * 0.65;
+        ibl_refl_n = normalize(mix(n, bent_aniso, bend_factor));
+    }
+    let refl_dir = reflect(-view_dir, ibl_refl_n);
+    let brdf_ndotv = select(ndotv, max(dot(ibl_refl_n, view_dir), 0.001), abs(aniso) > 1e-4);
     let max_reflection_lod = 4.0;
     let prefiltered_spec = textureSampleLevel(
         ibl_specular_cube,
@@ -752,7 +1208,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let brdf = textureSampleLevel(
         ibl_brdf_lut,
         ibl_sampler,
-        vec2<f32>(clamp(ndotv, 0.001, 0.999), clamp(roughness, 0.04, 0.999)),
+        vec2<f32>(clamp(brdf_ndotv, 0.001, 0.999), clamp(roughness, 0.04, 0.999)),
         0.0
     ).rg;
     let ibl_spec_gain = clamp(max(amb_int, 0.0) * 2.5 + max(sun_int, 0.0) * 0.25, 0.0, 1.0);
@@ -761,11 +1217,100 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         0.0,
         1.0
     );
-    let spec_fresnel = f0 * brdf.x + vec3<f32>(brdf.y);
-    let sky_spec = prefiltered_spec * spec_fresnel
+    let spec_fresnel_base = base_f0 * brdf.x + vec3<f32>(brdf.y);
+    let spec_fresnel = select(
+        spec_fresnel_base,
+        mat5_thin_film_fresnel(brdf_ndotv, base_f0, metallic, thin_film_nm) * (brdf.x + brdf.y),
+        thin_film_nm > 1.0
+    );
+    var sky_spec = prefiltered_spec * spec_fresnel
         * ibl_spec_gain * spec_occlusion * (1.0 - 0.88 * foliage_mask);
+
+    // Refractive Transmission + Beer-Lambert Volume Attenuation IBL.
+    // Note: WP-SOTA-12 implements cubemap IBL refraction + Beer-Lambert volume absorption;
+    // screen-space scene-color refraction pass is scoped to WP-SOTA-16 post-processing.
+    var transmission_ibl = vec3<f32>(0.0);
+    if (trans_w > 1e-4) {
+        let thin_walled = (mat5_flags & 1u) != 0u;
+        var refract_dir = -view_dir;
+        if (!thin_walled) {
+            let r1 = refract(-view_dir, n, 1.0 / ior);
+            if (dot(r1, r1) > 1e-4) {
+                refract_dir = normalize(mix(r1, -view_dir - n * (1.0 - 1.0 / ior) * 0.55, 0.35));
+            }
+        }
+        let refracted_env = textureSampleLevel(
+            ibl_specular_cube,
+            ibl_sampler,
+            refract_dir,
+            clamp(roughness * 3.5, 0.0, 4.0)
+        ).rgb;
+        let atten_col = clamp(material.attenuation_color_film.xyz, vec3<f32>(0.002), vec3<f32>(1.0));
+        let atten_dist = material.transmission_params.z;
+        // Per material_section.rs contract: attenuation_distance == 0 means zero volume absorption.
+        var volume_tau = vec3<f32>(1.0);
+        if (atten_dist > 1e-4) {
+            let path_thickness = select(mix(0.45, 1.85, ndotv), 0.15, thin_walled);
+            let sigma_a = -log(atten_col) / atten_dist;
+            volume_tau = exp(-sigma_a * path_thickness);
+        }
+        let trans_fresnel = max(vec3<f32>(1.0) - fresnel_env, vec3<f32>(0.0));
+        transmission_ibl = refracted_env * base * volume_tau * trans_fresnel
+            * (trans_w * ibl_spec_gain);
+    }
+
+    // Sheen IBL (unbent isotropic reflection lookup, energy-conserving base albedo scaling, no magic gain)
+    var sheen_ibl = vec3<f32>(0.0);
+    if (sheen_max > 1e-4) {
+        let e_sheen = mat5_sheen_directional_albedo(ndotv, sheen_rough);
+        let sheen_env = textureSampleLevel(
+            ibl_specular_cube,
+            ibl_sampler,
+            iso_refl_dir,
+            mix(2.4, 4.0, sheen_rough)
+        ).rgb;
+        let sheen_light = mix(irradiance_effective * ibl_diffuse_gain, sheen_env * ibl_spec_gain, 0.65);
+        sheen_ibl = sheen_col * e_sheen * sheen_light * spec_occlusion;
+        let base_scale = max(1.0 - sheen_max * e_sheen, 0.0);
+        ambient = ambient * base_scale;
+        sky_spec = sky_spec * base_scale;
+    }
+
+    // Clearcoat IBL with directional-reflectance base attenuation and coat-roughness specular occlusion
+    var coat_ibl = vec3<f32>(0.0);
+    if (coat_w > 1e-4) {
+        let c_ndotv = max(dot(n_coat, view_dir), 1e-4);
+        let cr = (coat_ior - 1.0) / (coat_ior + 1.0);
+        let cf0 = cr * cr;
+        let c_refl = reflect(-view_dir, n_coat);
+        let c_prefiltered = textureSampleLevel(
+            ibl_specular_cube,
+            ibl_sampler,
+            c_refl,
+            coat_rough * max_reflection_lod
+        ).rgb;
+        let c_brdf = textureSampleLevel(
+            ibl_brdf_lut,
+            ibl_sampler,
+            vec2<f32>(clamp(c_ndotv, 0.001, 0.999), clamp(coat_rough, 0.04, 0.999)),
+            0.0
+        ).rg;
+        let coat_spec_occlusion = clamp(
+            pow(c_ndotv + ambient_visibility, exp2(-16.0 * coat_rough - 1.0)) - 1.0 + ambient_visibility,
+            0.0,
+            1.0
+        );
+        let coat_dir_refl = clamp(cf0 * c_brdf.x + c_brdf.y, 0.0, 1.0);
+        coat_ibl = c_prefiltered * (coat_dir_refl * coat_w * ibl_spec_gain * coat_spec_occlusion);
+        let coat_atten = max(1.0 - coat_w * coat_dir_refl, 0.0);
+        ambient = ambient * coat_atten;
+        sky_spec = sky_spec * coat_atten;
+        sheen_ibl = sheen_ibl * coat_atten;
+        transmission_ibl = transmission_ibl * coat_atten;
+    }
+
     if (aov_mode == 6u) {
-        let indirect_radiance = environment_radiance + ambient + sky_spec;
+        let indirect_radiance = environment_radiance + ambient + sky_spec + sheen_ibl + coat_ibl + transmission_ibl;
         return vec4<f32>(clamp(indirect_radiance, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
     }
     if (aov_mode == 7u) {
@@ -784,8 +1329,6 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let sggx_velvet = (pow(1.0 - ndotv, 2.8) / max(ndotv + roughness, 0.25)) * (0.14 + 0.36 * ndotl);
     let trans_phase = pow(back_l, 2.6) * (0.38 + 0.62 * (1.0 - ndotl));
     let foliar_rad4 = prospect_tau4 * (trans_phase * 0.62) + (wax_f0_4 * 1.15 + prospect_tau4 * 0.22) * (sggx_velvet * 0.14);
-    // Calibrated from Ref 05 (backlit eucalyptus canopy): warm golden-olive PROSPECT-D translucency
-    // + subtle glaucous cuticular wax sheen (Ref 01, 06) without chalky wash.
     let foliar_tristimulus = vec3<f32>(
         dot(foliar_rad4, vec4<f32>(0.08, 0.34, 0.46, 0.16)),
         dot(foliar_rad4, vec4<f32>(0.06, 0.72, 0.20, 0.02)),
@@ -796,16 +1339,20 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         input.clip_position,
         input.world_position,
         n,
+        n_coat,
+        aniso_t,
+        aniso_b,
         view_dir,
         base,
         metallic,
         roughness,
-        f0,
+        base_f0,
         ndotv,
         spec_fresnel
     );
     let col = environment_radiance
-        + ambient + sky_spec + (diffuse + specular) * (ndotl * sun_int * sun_visibility)
+        + ambient + sky_spec + sheen_ibl + coat_ibl + transmission_ibl
+        + sun_brdf * (sun_int * sun_visibility)
         + local_direct + foliage_scatter + emissive;
     return vec4<f32>(apply_atmosphere(col, input.world_position, key), alpha);
 }
@@ -915,6 +1462,7 @@ fn eval_ltc_area_rect(
     light: SceneLight,
     world_pos: vec3<f32>,
     n: vec3<f32>,
+    n_coat: vec3<f32>,
     view_dir: vec3<f32>,
     base: vec3<f32>,
     metallic: f32,
@@ -995,9 +1543,48 @@ fn eval_ltc_area_rect(
     let spec_count = ltc_clip_poly_z_pos(spec_in, clamp_count, &spec_clipped);
     let spec_ff = ltc_form_factor_poly(spec_clipped, spec_count);
 
-    let k_d = max(vec3<f32>(1.0) - spec_fresnel, vec3<f32>(0.0)) * (1.0 - metallic);
+    let trans_w = clamp(material.transmission_params.x, 0.0, 1.0) * (1.0 - metallic);
+    let sss_w = clamp(material.subsurface_params.w, 0.0, 1.0) * (1.0 - metallic);
+    let sheen_col = material.sheen_params.xyz;
+    let sheen_max = max(sheen_col.x, max(sheen_col.y, sheen_col.z));
+    let sheen_rough = clamp(material.sheen_params.w, 0.05, 1.0);
+    let coat_w = clamp(material.coat_params.x, 0.0, 1.0);
+    let coat_rough = clamp(material.coat_params.y, 0.045, 1.0);
+    let coat_ior = clamp(material.coat_params.z, 1.0, 3.0);
+
+    let k_d = max(vec3<f32>(1.0) - spec_fresnel, vec3<f32>(0.0)) * (1.0 - metallic) * (1.0 - trans_w);
+    let sss_rad = clamp(material.subsurface_params.xyz, vec3<f32>(0.02), vec3<f32>(2.0));
+    let diff_term = k_d * base * (diff_ff * (1.0 - sss_w) + diff_ff * sss_w * mix(vec3<f32>(1.0), clamp(sss_rad, vec3<f32>(0.2), vec3<f32>(1.0)), 0.45));
+    var out_col = diff_term + spec_fresnel * spec_ff;
+
+    if (sheen_max > 1e-4) {
+        let e_sheen = mat5_sheen_directional_albedo(ndotv, sheen_rough);
+        let sheen_scale = max(1.0 - sheen_max * e_sheen, 0.0);
+        out_col = out_col * sheen_scale + sheen_col * (e_sheen * diff_ff);
+    }
+
+    if (coat_w > 1e-4) {
+        let c_ndotv = max(dot(n_coat, view_dir), 1e-4);
+        let cr = (coat_ior - 1.0) / (coat_ior + 1.0);
+        let cf0 = cr * cr;
+        let f_coat = cf0 + (1.0 - cf0) * pow(1.0 - c_ndotv, 5.0);
+        let c_rough2 = coat_rough * coat_rough;
+        let c_zr = normalize(mix(r_local, vec3<f32>(0.0, 0.0, 1.0), c_rough2 * c_rough2));
+        let c_xr = cross(y_r, c_zr);
+        let c_inv_alpha = 1.0 / clamp(c_rough2, 0.018, 1.0);
+        var c_spec_in: array<vec3<f32>, 5>;
+        for (var k = 0u; k < clamp_count; k = k + 1u) {
+            let p = clipped_h[k];
+            c_spec_in[k] = vec3<f32>(dot(p, c_xr) * c_inv_alpha, dot(p, y_r) * c_inv_alpha, dot(p, c_zr));
+        }
+        var c_spec_clipped: array<vec3<f32>, 6>;
+        let c_spec_count = ltc_clip_poly_z_pos(c_spec_in, clamp_count, &c_spec_clipped);
+        let c_spec_ff = ltc_form_factor_poly(c_spec_clipped, c_spec_count);
+        out_col = out_col * max(1.0 - coat_w * f_coat, 0.0) + vec3<f32>(coat_w * f_coat * c_spec_ff);
+    }
+
     let radiance = light.color_intensity.rgb * light.color_intensity.w * atten;
-    return (k_d * base * diff_ff + spec_fresnel * spec_ff) * radiance;
+    return out_col * radiance;
 }
 
 fn eval_area_disk_or_sphere(
@@ -1005,11 +1592,14 @@ fn eval_area_disk_or_sphere(
     is_disk: bool,
     world_pos: vec3<f32>,
     n: vec3<f32>,
+    n_coat: vec3<f32>,
+    aniso_t: vec3<f32>,
+    aniso_b: vec3<f32>,
     view_dir: vec3<f32>,
     base: vec3<f32>,
     metallic: f32,
     roughness: f32,
-    f0: vec3<f32>,
+    base_f0: vec3<f32>,
     ndotv: f32
 ) -> vec3<f32> {
     let center = light.position_radius.xyz;
@@ -1032,7 +1622,7 @@ fn eval_area_disk_or_sphere(
             return vec3<f32>(0.0);
         }
     }
-    // Karis representative-point area specular broadening with energy normalization
+    // Karis representative-point area specular broadening with MAT5 BSDF parity
     let refl = reflect(-view_dir, n);
     let center_to_ray = dot(to_center, refl) * refl - to_center;
     let closest_pt = to_center + center_to_ray * clamp(shape_r / max(length(center_to_ray), 1e-4), 0.0, 1.0);
@@ -1042,22 +1632,28 @@ fn eval_area_disk_or_sphere(
     let norm = (a * a) / max(a_prime * a_prime, 1e-4);
     let rough_eff = sqrt(a_prime);
     let l_diff = to_center / max(d_center, 1e-4);
-    let ndotl_d = max(dot(n, l_diff), 0.0);
-    let diff = base * ((1.0 - metallic) / 3.14159265) * ndotl_d;
-    let spec_full = eval_ggx_brdf_radiance(n, view_dir, l_spec, vec3<f32>(0.0), 1.0, rough_eff, f0, ndotv) * norm;
+    let brdf_diff_and_layers = mat5_eval_direct_brdf(
+        n, n_coat, aniso_t, aniso_b, view_dir, l_diff, base, metallic, rough_eff, base_f0, ndotv
+    );
+    let spec_rep = mat5_eval_direct_brdf(
+        n, n_coat, aniso_t, aniso_b, view_dir, l_spec, vec3<f32>(0.0), 1.0, rough_eff, base_f0, ndotv
+    ) * norm;
     let radiance = light.color_intensity.rgb * light.color_intensity.w * atten * emitter_factor;
-    return (diff + spec_full) * radiance;
+    return (brdf_diff_and_layers + spec_rep * 0.5) * radiance;
 }
 
 fn evaluate_clustered_lights(
     clip_pos: vec4<f32>,
     world_pos: vec3<f32>,
     n: vec3<f32>,
+    n_coat: vec3<f32>,
+    aniso_t: vec3<f32>,
+    aniso_b: vec3<f32>,
     view_dir: vec3<f32>,
     base: vec3<f32>,
     metallic: f32,
     roughness: f32,
-    f0: vec3<f32>,
+    base_f0: vec3<f32>,
     ndotv: f32,
     spec_fresnel: vec3<f32>
 ) -> vec3<f32> {
@@ -1104,7 +1700,9 @@ fn evaluate_clustered_lights(
             let ltype = u32(round(light.direction_type.w));
             if (ltype == 0u) {
                 let l_dir = normalize(light.direction_type.xyz);
-                let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
+                let brdf = mat5_eval_direct_brdf(
+                    n, n_coat, aniso_t, aniso_b, view_dir, l_dir, base, metallic, roughness, base_f0, ndotv
+                );
                 accum = accum + brdf * light.color_intensity.rgb * light.color_intensity.w;
             } else if (ltype == 1u || ltype == 2u) {
                 let to_light = light.position_radius.xyz - world_pos;
@@ -1143,17 +1741,19 @@ fn evaluate_clustered_lights(
                         );
                     }
                     if (local_vis > 1e-4) {
-                        let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
+                        let brdf = mat5_eval_direct_brdf(
+                            n, n_coat, aniso_t, aniso_b, view_dir, l_dir, base, metallic, roughness, base_f0, ndotv
+                        );
                         accum = accum + brdf * light.color_intensity.rgb * (light.color_intensity.w * atten * local_vis);
                     }
                 }
             } else if (ltype == 3u) {
                 accum = accum + eval_ltc_area_rect(
-                    light, world_pos, n, view_dir, base, metallic, roughness, ndotv, spec_fresnel
+                    light, world_pos, n, n_coat, view_dir, base, metallic, roughness, ndotv, spec_fresnel
                 );
             } else {
                 accum = accum + eval_area_disk_or_sphere(
-                    light, ltype == 4u, world_pos, n, view_dir, base, metallic, roughness, f0, ndotv
+                    light, ltype == 4u, world_pos, n, n_coat, aniso_t, aniso_b, view_dir, base, metallic, roughness, base_f0, ndotv
                 );
             }
         }
