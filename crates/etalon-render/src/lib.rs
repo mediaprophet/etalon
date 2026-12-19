@@ -71,6 +71,8 @@ pub mod compute_readback;
 pub mod vbd_spatial_filter;
 
 #[cfg(feature = "gpu")]
+pub mod biome_scatter;
+#[cfg(feature = "gpu")]
 pub mod indirect_cull;
 pub mod instance_culling;
 #[cfg(feature = "gpu")]

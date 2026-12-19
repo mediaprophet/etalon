@@ -234,3 +234,144 @@ fn foliage_unpack_physiological_iovr_rgb_trans(
     );
     return vec4<f32>(c_final, trans_final);
 }
+
+// ============================================================================
+// WP-SOTA-10: GPU-Driven Terrain-Grounded Grass Scatter + Indirect Draw Emitter
+// ============================================================================
+
+struct GrassScatterUniform {
+    bounds_and_cell: vec4<f32>,    // min_x, min_z, max_x, max_z
+    grid_and_water: vec4<f32>,     // grid_w, grid_h, water_level_y, water_margin_y
+    slope_and_blade: vec4<f32>,    // min_normal_y, cell_size_m, min_height_m, max_height_m
+    counts_and_seed: vec4<u32>,    // cells_x, cells_z, max_blades, index_count
+    density_and_width: vec4<f32>,  // density_threshold, max_blades_per_cell, min_half_w, max_half_w
+    wind_and_lean: vec4<f32>,      // min_lean, max_lean, root_sink_m, cell_origin_offset
+};
+
+struct GrassBladeInstanceGpu {
+    root_height: vec4<f32>,
+    dir_width: vec4<f32>,
+    tint_phase: vec4<f32>,
+};
+
+struct GrassDrawIndirectCmdGpu {
+    index_count: u32,
+    instance_count: atomic<u32>,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+};
+
+@group(1) @binding(0) var<uniform> grass_scatter: GrassScatterUniform;
+@group(1) @binding(1) var<storage, read> terrain_samples: array<vec4<f32>>;
+@group(1) @binding(2) var<storage, read_write> out_grass_blades: array<GrassBladeInstanceGpu>;
+@group(1) @binding(3) var<storage, read_write> grass_indirect_cmd: GrassDrawIndirectCmdGpu;
+
+fn cell_hash_u32(cx: i32, cz: i32, salt: u32) -> f32 {
+    var h = bitcast<u32>(cx) * 0x9E3779B1u;
+    h = h ^ (bitcast<u32>(cz) * 0x85EBCA77u);
+    h = h ^ (salt * 0xC2B2AE3Du);
+    h = h ^ (h >> 15u);
+    h = h * 0x2C1B3C6Du;
+    h = h ^ (h >> 12u);
+    h = h * 0x297A2D39u;
+    h = h ^ (h >> 15u);
+    return f32(h & 0x00FFFFFFu) / 16777216.0;
+}
+
+fn sample_terrain_height_normal(wx: f32, wz: f32) -> vec4<f32> {
+    let min_x = grass_scatter.bounds_and_cell.x;
+    let min_z = grass_scatter.bounds_and_cell.y;
+    let max_x = grass_scatter.bounds_and_cell.z;
+    let max_z = grass_scatter.bounds_and_cell.w;
+    let gw = max(u32(grass_scatter.grid_and_water.x), 2u);
+    let gh = max(u32(grass_scatter.grid_and_water.y), 2u);
+    let u = clamp((wx - min_x) / max(max_x - min_x, 1e-4), 0.0, 1.0) * f32(gw - 1u);
+    let v = clamp((wz - min_z) / max(max_z - min_z, 1e-4), 0.0, 1.0) * f32(gh - 1u);
+    let x0 = min(u32(floor(u)), gw - 1u);
+    let z0 = min(u32(floor(v)), gh - 1u);
+    let x1 = min(x0 + 1u, gw - 1u);
+    let z1 = min(z0 + 1u, gh - 1u);
+    let fx = fract(u);
+    let fz = fract(v);
+    let s00 = terrain_samples[z0 * gw + x0];
+    let s10 = terrain_samples[z0 * gw + x1];
+    let s01 = terrain_samples[z1 * gw + x0];
+    let s11 = terrain_samples[z1 * gw + x1];
+    let s0 = mix(s00, s10, fx);
+    let s1 = mix(s01, s11, fx);
+    let res = mix(s0, s1, fz);
+    let n = normalize(res.yzw + vec3<f32>(0.0, 1e-5, 0.0));
+    return vec4<f32>(res.x, n.x, n.y, n.z);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn biome_grass_scatter_indirect(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let cell_idx = gid.x;
+    let cells_x = grass_scatter.counts_and_seed.x;
+    let cells_z = grass_scatter.counts_and_seed.y;
+    let total_cells = cells_x * cells_z;
+    if (cell_idx >= total_cells) {
+        return;
+    }
+
+    let ix = i32(cell_idx % cells_x) - i32(cells_x / 2u);
+    let iz = i32(cell_idx / cells_x) - i32(cells_z / 2u);
+    let cell_size = grass_scatter.slope_and_blade.y;
+    let base_x = f32(ix) * cell_size;
+    let base_z = f32(iz) * cell_size;
+
+    let clump_density = cell_hash_u32(ix, iz, 5u);
+    if (clump_density < grass_scatter.density_and_width.x) {
+        return;
+    }
+
+    let min_x = grass_scatter.bounds_and_cell.x + 0.30;
+    let min_z = grass_scatter.bounds_and_cell.y + 0.30;
+    let max_x = grass_scatter.bounds_and_cell.z - 0.30;
+    let max_z = grass_scatter.bounds_and_cell.w - 0.30;
+    let water_cutoff = grass_scatter.grid_and_water.z + grass_scatter.grid_and_water.w;
+    let min_ny = grass_scatter.slope_and_blade.x;
+    let max_blades_cap = min(grass_scatter.counts_and_seed.z, arrayLength(&out_grass_blades));
+
+    let blades_in_cell = 8u + u32(clump_density * grass_scatter.density_and_width.y);
+    for (var b: u32 = 0u; b < blades_in_cell; b = b + 1u) {
+        let rx = cell_hash_u32(ix, iz, 100u + b * 3u);
+        let rz = cell_hash_u32(ix, iz, 101u + b * 3u);
+        let rv = cell_hash_u32(ix, iz, 102u + b * 3u);
+        let wx = base_x + (rx - 0.5) * cell_size * 1.15;
+        let wz = base_z + (rz - 0.5) * cell_size * 1.15;
+        if (wx < min_x || wx > max_x || wz < min_z || wz > max_z) {
+            continue;
+        }
+        let sample = sample_terrain_height_normal(wx, wz);
+        let wy = sample.x;
+        let ny = sample.z;
+        // GPU rejection gates: zero grass underwater/wet-mud and zero grass on steep cliffs.
+        if (wy <= water_cutoff || ny < min_ny) {
+            continue;
+        }
+
+        let slot = atomicAdd(&grass_indirect_cmd.instance_count, 1u);
+        if (slot >= max_blades_cap) {
+            atomicMin(&grass_indirect_cmd.instance_count, max_blades_cap);
+            return;
+        }
+
+        let yaw = rx * 6.2831853;
+        let h = mix(grass_scatter.slope_and_blade.z, grass_scatter.slope_and_blade.w, rv);
+        let half_w = mix(grass_scatter.density_and_width.z, grass_scatter.density_and_width.w, 1.0 - rv);
+        let lean = mix(grass_scatter.wind_and_lean.x, grass_scatter.wind_and_lean.y, rz);
+        let warm = rv * 0.45 + clump_density * 0.25;
+        let tint = vec3<f32>(
+            0.15 + 0.14 * warm,
+            0.27 + 0.13 * (1.0 - warm * 0.4),
+            0.08 + 0.04 * (1.0 - warm),
+        );
+        out_grass_blades[slot] = GrassBladeInstanceGpu(
+            vec4<f32>(wx, wy - grass_scatter.wind_and_lean.z, wz, h),
+            vec4<f32>(cos(yaw), sin(yaw), half_w, lean),
+            vec4<f32>(tint, (rx + rz) * 6.2831853),
+        );
+    }
+}

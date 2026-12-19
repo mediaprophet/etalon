@@ -117,10 +117,11 @@ pub enum AovOutputMode {
     Ao = 4,
     Shadow = 5,
     Indirect = 6,
+    LodHeatmap = 7,
 }
 
 impl AovOutputMode {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Beauty,
         Self::Albedo,
         Self::Normal,
@@ -128,6 +129,7 @@ impl AovOutputMode {
         Self::Ao,
         Self::Shadow,
         Self::Indirect,
+        Self::LodHeatmap,
     ];
 
     pub const fn as_u32(self) -> u32 {
@@ -147,6 +149,7 @@ impl AovOutputMode {
             4 => Some(Self::Ao),
             5 => Some(Self::Shadow),
             6 => Some(Self::Indirect),
+            7 => Some(Self::LodHeatmap),
             _ => None,
         }
     }
@@ -160,6 +163,7 @@ impl AovOutputMode {
             Self::Ao => "ao",
             Self::Shadow => "shadow",
             Self::Indirect => "indirect",
+            Self::LodHeatmap => "lod_heatmap",
         }
     }
 }

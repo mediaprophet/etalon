@@ -131,6 +131,7 @@ fn sphere_passes_hzb_cpu(
     radius: f32,
     camera_pos: [f32; 3],
     focal_px: f32,
+    viewport_height: f32,
     view_proj: &[[f32; 4]; 4],
     hzb: &HzbPyramidView<'_>,
 ) -> bool {
@@ -158,9 +159,10 @@ fn sphere_passes_hzb_cpu(
     }
 
     let proj_radius_px = (radius * focal_px) / dist.max(0.1);
-    let footprint_px = (proj_radius_px * 2.0).max(1.0);
+    let hzb_scale = (hzb.base_height.max(1) as f32) / viewport_height.max(1.0);
+    let footprint_hzb = (proj_radius_px * 2.0 * hzb_scale).max(1.0);
     let mip_level =
-        (footprint_px.log2().ceil().max(0.0) as usize).min(hzb.mip_count.saturating_sub(1));
+        (footprint_hzb.log2().ceil().max(0.0) as usize).min(hzb.mip_count.saturating_sub(1));
     let hzb_farthest = hzb.sample_farthest_depth([uv_x, uv_y], mip_level);
 
     let inv_dist = 1.0 / dist;
@@ -187,6 +189,42 @@ pub fn cull_and_select_lod_indirect_zero_heap(
     view_proj: &[[f32; 4]; 4],
     camera_pos: [f32; 3],
     focal_length_px: f32,
+    hzb_pyramid: Option<&HzbPyramidView<'_>>,
+    out_draw_commands: &mut [DrawIndexedIndirectCommand],
+    out_visible_mesh_indices: &mut [u32],
+    out_visible_holo_indices: &mut [u32],
+    out_visible_surfel_indices: &mut [u32],
+    out_selected_lods: Option<&mut [u8]>,
+) -> IndirectCullStreamCounts {
+    let vp_h = hzb_pyramid.map_or(1080.0, |h| h.base_height.max(1) as f32);
+    cull_and_select_lod_indirect_with_viewport_zero_heap(
+        instances,
+        assets,
+        view_proj,
+        camera_pos,
+        focal_length_px,
+        vp_h,
+        DEFAULT_LOD_THRESHOLDS_PX,
+        hzb_pyramid,
+        out_draw_commands,
+        out_visible_mesh_indices,
+        out_visible_holo_indices,
+        out_visible_surfel_indices,
+        out_selected_lods,
+    )
+}
+
+/// Zero-heap CPU/GPU parity culling with explicit viewport height (for HZB mip-0 texel scaling)
+/// and custom screen-space LOD thresholds `[LOD0, LOD1, LOD2]`.
+#[allow(clippy::too_many_arguments)]
+pub fn cull_and_select_lod_indirect_with_viewport_zero_heap(
+    instances: &[InstanceCullDescriptor],
+    assets: &[ResidentAssetEntry],
+    view_proj: &[[f32; 4]; 4],
+    camera_pos: [f32; 3],
+    focal_length_px: f32,
+    viewport_height: f32,
+    lod_thresholds_px: [f32; 3],
     hzb_pyramid: Option<&HzbPyramidView<'_>>,
     out_draw_commands: &mut [DrawIndexedIndirectCommand],
     out_visible_mesh_indices: &mut [u32],
@@ -230,6 +268,7 @@ pub fn cull_and_select_lod_indirect_zero_heap(
                 world_radius,
                 camera_pos,
                 focal_length_px,
+                viewport_height,
                 view_proj,
                 hzb,
             ) {
@@ -243,7 +282,7 @@ pub fn cull_and_select_lod_indirect_zero_heap(
         let lod_tier = select_lod_tier_with_hysteresis(
             effective_proj_px,
             prev_lod,
-            DEFAULT_LOD_THRESHOLDS_PX,
+            lod_thresholds_px,
             DEFAULT_LOD_HYSTERESIS,
         );
         if let Some(ref mut lods) = selected_lods {

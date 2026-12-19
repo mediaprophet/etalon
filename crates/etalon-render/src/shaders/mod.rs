@@ -23,6 +23,17 @@ pub const TERRAIN_WGSL: &str = concat!(
 );
 pub const TERRAIN_SHADOW_WGSL: &str = include_str!("terrain_shadow.wgsl");
 pub const TERRAIN_AO_PREPASS_WGSL: &str = include_str!("terrain_ao_prepass.wgsl");
+pub const SLAB_CULL_INDIRECT_WGSL: &str = include_str!("slab_cull_indirect.wgsl");
+pub const SLAB_MESH_WGSL: &str = concat!(
+    include_str!("shadow_receiver.wgsl"),
+    include_str!("slab_mesh.wgsl")
+);
+pub const SLAB_SHADOW_WGSL: &str = include_str!("slab_shadow.wgsl");
+pub const SLAB_AO_PREPASS_WGSL: &str = include_str!("slab_ao_prepass.wgsl");
+pub const BIOME_GRASS_WGSL: &str = concat!(
+    include_str!("shadow_receiver.wgsl"),
+    include_str!("biome_grass.wgsl")
+);
 pub const SKY_WGSL: &str = include_str!("sky.wgsl");
 pub const OUTPUT_TRANSFORM_WGSL: &str = include_str!("output_transform.wgsl");
 pub const OUTPUT_WGSL: &str = concat!(
@@ -125,6 +136,11 @@ mod emf_tests {
             ("terrain", super::TERRAIN_WGSL),
             ("terrain_shadow", super::TERRAIN_SHADOW_WGSL),
             ("terrain_ao_prepass", super::TERRAIN_AO_PREPASS_WGSL),
+            ("slab_cull_indirect", super::SLAB_CULL_INDIRECT_WGSL),
+            ("slab_mesh", super::SLAB_MESH_WGSL),
+            ("slab_shadow", super::SLAB_SHADOW_WGSL),
+            ("slab_ao_prepass", super::SLAB_AO_PREPASS_WGSL),
+            ("biome_grass", super::BIOME_GRASS_WGSL),
             ("sky", super::SKY_WGSL),
             ("output_transform", super::OUTPUT_TRANSFORM_WGSL),
             ("output_composite", super::OUTPUT_WGSL),
@@ -171,7 +187,18 @@ mod emf_tests {
             .unwrap_or_else(|e| panic!("Prism validation failed for `{name}`: {e:?}"));
             if matches!(
                 *name,
-                "mesh" | "water" | "bloom" | "terrain" | "terrain_shadow" | "terrain_ao_prepass"
+                "mesh"
+                    | "water"
+                    | "bloom"
+                    | "terrain"
+                    | "terrain_shadow"
+                    | "terrain_ao_prepass"
+                    | "slab_cull_indirect"
+                    | "slab_mesh"
+                    | "slab_shadow"
+                    | "slab_ao_prepass"
+                    | "biome_grass"
+                    | "foliage_lod"
             ) {
                 let constants = prism::back::PipelineConstants::default();
                 let (lowered_module, lowered_info) =
@@ -193,7 +220,7 @@ mod emf_tests {
             }
         }
 
-        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, bloom, and terrain.
+        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, bloom, terrain, slab_mesh, and biome_grass.
         for (label, wgsl_src, entry, stage) in [
             (
                 "mesh_vs",
@@ -228,6 +255,30 @@ mod emf_tests {
             (
                 "terrain_fs",
                 super::TERRAIN_WGSL,
+                "fragment_main",
+                prism::ShaderStage::Fragment,
+            ),
+            (
+                "slab_mesh_vs",
+                super::SLAB_MESH_WGSL,
+                "vertex_main",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "slab_mesh_fs",
+                super::SLAB_MESH_WGSL,
+                "fragment_main",
+                prism::ShaderStage::Fragment,
+            ),
+            (
+                "biome_grass_vs",
+                super::BIOME_GRASS_WGSL,
+                "vertex_main",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "biome_grass_fs",
+                super::BIOME_GRASS_WGSL,
                 "fragment_main",
                 prism::ShaderStage::Fragment,
             ),

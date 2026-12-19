@@ -674,6 +674,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let indirect_radiance = environment_radiance + ambient + sky_spec;
         return vec4<f32>(clamp(indirect_radiance, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
     }
+    if (aov_mode == 7u) {
+        return vec4<f32>(0.14, 0.84, 0.28, alpha);
+    }
     // Branchless 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
     // ([0.445, 0.545, 0.610, 0.675] um) + restrained cuticular wax sheen (no chalky wash).
     let back_l = max(dot(view_dir, -key), 0.0);

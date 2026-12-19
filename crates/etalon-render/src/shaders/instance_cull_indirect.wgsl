@@ -141,6 +141,38 @@ fn sphere_passes_frustum(center: vec3<f32>, radius: f32) -> bool {
     return true;
 }
 
+fn sample_hzb_lod(uv: vec2<f32>, mip: i32) -> f32 {
+    let m = clamp(mip, 0, 6);
+    var dims = vec2<f32>(textureDimensions(hzb_pyramid, 0));
+    if (m == 0) {
+        let t = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+        return textureLoad(hzb_pyramid, t, 0).r;
+    } else if (m == 1) {
+        dims = vec2<f32>(textureDimensions(hzb_pyramid, 1));
+        let t = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+        return textureLoad(hzb_pyramid, t, 1).r;
+    } else if (m == 2) {
+        dims = vec2<f32>(textureDimensions(hzb_pyramid, 2));
+        let t = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+        return textureLoad(hzb_pyramid, t, 2).r;
+    } else if (m == 3) {
+        dims = vec2<f32>(textureDimensions(hzb_pyramid, 3));
+        let t = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+        return textureLoad(hzb_pyramid, t, 3).r;
+    } else if (m == 4) {
+        dims = vec2<f32>(textureDimensions(hzb_pyramid, 4));
+        let t = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+        return textureLoad(hzb_pyramid, t, 4).r;
+    } else if (m == 5) {
+        dims = vec2<f32>(textureDimensions(hzb_pyramid, 5));
+        let t = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+        return textureLoad(hzb_pyramid, t, 5).r;
+    }
+    dims = vec2<f32>(textureDimensions(hzb_pyramid, 6));
+    let t = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+    return textureLoad(hzb_pyramid, t, 6).r;
+}
+
 fn sphere_passes_hzb(world_center: vec3<f32>, radius: f32) -> bool {
     if (u_cull.counts_and_flags.z == 0u) {
         return true;
@@ -163,13 +195,11 @@ fn sphere_passes_hzb(world_center: vec3<f32>, radius: f32) -> bool {
     }
 
     let proj_radius_px = (radius * u_cull.camera_pos_and_focal_px.w) / max(dist_z, 0.1);
-    let footprint_px = max(proj_radius_px * 2.0, 1.0);
+    let hzb_scale = u_cull.viewport_and_hzb_dims.w / max(u_cull.viewport_and_hzb_dims.y, 1.0);
+    let footprint_hzb = max(proj_radius_px * 2.0 * hzb_scale, 1.0);
     let max_mip = f32(max(u_cull.counts_and_flags.y, 1u) - 1u);
-    let mip_level = clamp(ceil(log2(footprint_px)), 0.0, max_mip);
-    let mip_i32 = i32(mip_level);
-    let mip_dims = vec2<f32>(textureDimensions(hzb_pyramid, mip_i32));
-    let texel = clamp(vec2<i32>(uv * mip_dims), vec2<i32>(0), vec2<i32>(mip_dims) - vec2<i32>(1));
-    let hzb_farthest_depth = textureLoad(hzb_pyramid, texel, mip_i32).r;
+    let mip_level = clamp(ceil(log2(footprint_hzb)), 0.0, max_mip);
+    let hzb_farthest_depth = sample_hzb_lod(uv, i32(mip_level));
 
     // Nearest point of sphere toward camera in clip space
     let cam_dir = normalize(u_cull.camera_pos_and_focal_px.xyz - world_center);

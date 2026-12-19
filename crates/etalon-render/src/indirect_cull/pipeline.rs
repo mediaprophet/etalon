@@ -176,4 +176,128 @@ impl IndirectCullPipelineGpu {
             hzb_mip_count,
         }
     }
+
+    /// Returns the base dimension of the HZB mip 0 texture.
+    pub fn hzb_base_dim(&self) -> u32 {
+        self.hzb_texture.width()
+    }
+
+    /// Uploads a CPU-built HZB depth pyramid mip chain (`build_hzb_mip_chain_zero_heap`) into `hzb_texture`.
+    pub fn upload_hzb_pyramid(
+        &self,
+        queue: &etalon::Queue,
+        mip_texels: &[f32],
+        mip_slices: &[(usize, u32, u32)],
+        mip_count: usize,
+    ) {
+        let levels = mip_count
+            .min(self.hzb_mip_count as usize)
+            .min(mip_slices.len());
+        for (mip, &(offset, w, h)) in mip_slices.iter().take(levels).enumerate() {
+            let count = (w as usize).saturating_mul(h as usize);
+            if count == 0 || offset + count > mip_texels.len() {
+                continue;
+            }
+            let bytes = bytemuck::cast_slice(&mip_texels[offset..offset + count]);
+            queue.write_texture(
+                etalon::TexelCopyTextureInfo {
+                    texture: &self.hzb_texture,
+                    mip_level: mip as u32,
+                    origin: etalon::Origin3d::ZERO,
+                    aspect: etalon::TextureAspect::All,
+                },
+                bytes,
+                etalon::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
+                },
+                etalon::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+
+    /// Uploads cull uniforms and instance descriptors, resets stream counters, and dispatches
+    /// `instance_cull_indirect.wgsl` against `asset_table_buffer`. Returns workgroup dispatches.
+    pub fn dispatch_cull(
+        &self,
+        device: &etalon::Device,
+        queue: &etalon::Queue,
+        encoder: &mut etalon::CommandEncoder,
+        asset_table_buffer: &etalon::Buffer,
+        uniforms: &CullUniformsGpu,
+        instances: &[InstanceCullDescriptor],
+    ) -> u64 {
+        let count = instances.len().min(self.max_instances as usize);
+        if count == 0 {
+            return 0;
+        }
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(uniforms));
+        queue.write_buffer(
+            &self.instance_buf,
+            0,
+            bytemuck::cast_slice(&instances[..count]),
+        );
+        let zero_counts = IndirectCullStreamCounts::default();
+        queue.write_buffer(&self.counters_buf, 0, bytemuck::bytes_of(&zero_counts));
+
+        let bind_group = device.create_bind_group(&etalon::BindGroupDescriptor {
+            label: Some("qualia_indirect_cull_bg"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                etalon::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 1,
+                    resource: self.instance_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 2,
+                    resource: asset_table_buffer.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 3,
+                    resource: self.draw_commands_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 4,
+                    resource: self.visible_mesh_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 5,
+                    resource: self.visible_holo_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 6,
+                    resource: self.visible_surfel_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 7,
+                    resource: self.counters_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 8,
+                    resource: etalon::BindingResource::TextureView(&self.hzb_view),
+                },
+            ],
+        });
+
+        let workgroups = (count as u32).div_ceil(64).max(1);
+        {
+            let mut pass = encoder.begin_compute_pass(&etalon::ComputePassDescriptor {
+                label: Some("qualia-hzb-indirect-cull"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        }
+        1
+    }
 }

@@ -859,6 +859,9 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
     if (aov_mode == 5u) {
         return vec4<f32>(vec3<f32>(clamp(sun_visibility, 0.0, 1.0)), 1.0);
     }
+    if (aov_mode == 7u) {
+        return vec4<f32>(0.18, 0.24, 0.28, 1.0);
+    }
 
     // Cook-Torrance GGX direct sun + split-sum cubemap IBL + clustered local lights.
     let f0 = mix(vec3<f32>(0.04), base, metallic);
