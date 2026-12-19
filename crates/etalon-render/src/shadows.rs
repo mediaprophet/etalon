@@ -200,10 +200,11 @@ impl<R> LocalShadowAtlasTarget<R> {
     }
 }
 
-/// Creates a tiny 1×1×4 `Depth32Float` `D2Array` fallback texture view for when CSM allocation is refused.
+/// Creates a tiny 1×1×4 `Depth32Float` fallback texture plus both a `D2Array` view (for CSM) and
+/// a `D2` layer-0 view (for local shadow atlas fallback without aliasing `scene_depth`).
 pub fn create_fallback_csm_array_texture(
     device: &etalon::Device,
-) -> (etalon::Texture, etalon::TextureView) {
+) -> (etalon::Texture, etalon::TextureView, etalon::TextureView) {
     let texture = device.create_texture(&etalon::TextureDescriptor {
         label: Some("qualia-sun-shadow-csm4-fallback"),
         size: etalon::Extent3d {
@@ -218,7 +219,7 @@ pub fn create_fallback_csm_array_texture(
         usage: etalon::TextureUsages::RENDER_ATTACHMENT | etalon::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let view = texture.create_view(&etalon::TextureViewDescriptor {
+    let array_view = texture.create_view(&etalon::TextureViewDescriptor {
         label: Some("qualia-sun-shadow-csm4-fallback-view"),
         format: Some(etalon::TextureFormat::Depth32Float),
         dimension: Some(etalon::TextureViewDimension::D2Array),
@@ -229,7 +230,18 @@ pub fn create_fallback_csm_array_texture(
         array_layer_count: Some(CSM_4_CASCADE_COUNT as u32),
         ..Default::default()
     });
-    (texture, view)
+    let d2_view = texture.create_view(&etalon::TextureViewDescriptor {
+        label: Some("qualia-local-shadow-atlas-fallback-view"),
+        format: Some(etalon::TextureFormat::Depth32Float),
+        dimension: Some(etalon::TextureViewDimension::D2),
+        aspect: etalon::TextureAspect::DepthOnly,
+        base_mip_level: 0,
+        mip_level_count: Some(1),
+        base_array_layer: 0,
+        array_layer_count: Some(1),
+        ..Default::default()
+    });
+    (texture, array_view, d2_view)
 }
 
 /// `compare_sampler`.

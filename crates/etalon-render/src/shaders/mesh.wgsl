@@ -103,6 +103,8 @@ struct AoUniform {
     camera_up: vec4<f32>,
     params: vec4<f32>,
     depth: vec4<f32>,
+    sun_and_contact: vec4<f32>,
+    prev_view_projection: mat4x4<f32>,
 };
 @group(0) @binding(6) var dynamic_ao_map: texture_2d<f32>;
 @group(0) @binding(7) var dynamic_ao_surface: texture_2d<f32>;
@@ -511,7 +513,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // base/vertex/texture alpha and are sorted in a separate read-only-depth pass.
     let alpha = select(1.0, sampled_alpha, material.coverage.x == 2u);
     let ndotl = max(dot(n, key), 0.0);
-    let sun_visibility = cascaded_shadow_visibility(
+    let csm_visibility = cascaded_shadow_visibility(
         input.world_position,
         wp_dx,
         wp_dy,
@@ -527,11 +529,15 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     );
     let ao_strength = bitcast<f32>(material.texture_flags_extra.z);
     let baked_visibility = mix(1.0, ao_sample, ao_strength);
-    // Combining by minimum treats baked material AO and dynamic scene AO as alternate
+    let gtao = screen_space_gtao_sample(input.clip_position, n, input.camera_depth);
+    // Combining by minimum treats baked material AO and dynamic scene GTAO as alternate
     // visibility bounds instead of multiplying both and counting the same crevice twice.
-    let ambient_visibility = min(baked_visibility, screen_space_ao_visibility(
-        input.clip_position, n, input.camera_depth
-    ));
+    let ambient_visibility = min(baked_visibility, gtao.visibility);
+    let sun_visibility = select(
+        csm_visibility,
+        min(csm_visibility, gtao.contact_shadow),
+        material.flags.w != 0u
+    );
     let emissive = material.emissive.rgb * emissive_sample;
 
     let mr_sample = select(
@@ -629,15 +635,17 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let specular = distribution * geometry_v * geometry_l * fresnel
         / max(4.0 * ndotv * ndotl, 1e-4);
     let diffuse = (vec3<f32>(1.0) - fresnel) * base * ((1.0 - metallic) / 3.14159265);
-    // Split-sum cubemap Image-Based Lighting: cosine-weighted diffuse irradiance + 5-mip GGX
-    // prefiltered specular cubemap + 2D split-sum BRDF LUT (canonical Karis/Filament f0 * scale + bias),
-    // gated by active scene lighting so zero-light unlit probe fixtures remain strictly dark.
+    // Split-sum cubemap Image-Based Lighting with GTAO bent-normal directional skylight & Jimenez
+    // multi-bounce AO (clamped by unoccluded hemisphere irradiance for strict energy conservation).
     let canopy_inner_ao = mix(1.0, mix(0.42, 1.0, smoothstep(-0.35, 0.75, n.y)), foliage_mask);
     let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
     let k_d_ibl = max(vec3<f32>(1.0) - fresnel_env, vec3<f32>(0.0)) * (1.0 - metallic);
-    let irradiance_sample = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, n, 0.0).rgb;
+    let irradiance_n = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, n, 0.0).rgb;
+    let irradiance_bent = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, gtao.bent_normal, 0.0).rgb;
+    let multi_bounce_ao = gtao_multi_bounce(ambient_visibility, base);
+    let irradiance_effective = min(irradiance_bent * multi_bounce_ao, irradiance_n);
     let ibl_diffuse_gain = max(amb_int, 0.0) * 1.15;
-    let ambient = k_d_ibl * base * irradiance_sample * ibl_diffuse_gain * ambient_visibility * canopy_inner_ao;
+    let ambient = k_d_ibl * base * irradiance_effective * ibl_diffuse_gain * canopy_inner_ao;
 
     let refl_dir = reflect(-view_dir, n);
     let max_reflection_lod = 4.0;
@@ -1322,16 +1330,46 @@ fn sample_local_shadow_atlas(
 }
 
 const AODEPTH_LOG1P_BA16: f32 = 1.0;
-fn screen_space_ao_visibility(position: vec4<f32>, normal: vec3<f32>, depth: f32) -> f32 {
+
+struct GtaoSample {
+    visibility: f32,
+    bent_normal: vec3<f32>,
+    contact_shadow: f32,
+};
+
+fn decode_oct_normal(rg: vec2<f32>) -> vec3<f32> {
+    let encoded = rg * 2.0 - vec2<f32>(1.0);
+    var normal = vec3<f32>(encoded, 1.0 - abs(encoded.x) - abs(encoded.y));
+    let fold = clamp(-normal.z, 0.0, 1.0);
+    normal.x += select(-fold, fold, normal.x >= 0.0);
+    normal.y += select(-fold, fold, normal.y >= 0.0);
+    return normalize(normal);
+}
+
+// Jimenez et al. (2016) multi-bounce diffuse ambient occlusion approximation.
+fn gtao_multi_bounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
+    let x = clamp(visibility, 0.0, 1.0);
+    if (x >= 0.999) {
+        return vec3<f32>(1.0);
+    }
+    let a = 2.0404 * albedo - vec3<f32>(0.3324);
+    let b = -4.7951 * albedo + vec3<f32>(0.6417);
+    let c = 2.7552 * albedo + vec3<f32>(0.6903);
+    return clamp(x * ((x * a + b) * x + c), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn screen_space_gtao_sample(position: vec4<f32>, normal: vec3<f32>, depth: f32) -> GtaoSample {
+    let n = normalize(normal);
     if (dynamic_ao.params.w < 0.5 || dynamic_ao.camera_forward.w != AODEPTH_LOG1P_BA16) {
-        return 1.0;
+        return GtaoSample(1.0, n, 1.0);
     }
     let ao_position = position.xy * 0.5 - vec2<f32>(0.5);
     let base = vec2<i32>(floor(ao_position));
     let fraction = fract(ao_position);
     let dims = vec2<i32>(dynamic_ao.viewport.xy);
-    let n = normalize(normal);
-    var total = 0.0;
+    var vis_total = 0.0;
+    var cs_total = 0.0;
+    var bent_total = vec3<f32>(0.0);
     var total_weight = 0.0;
     for (var y = 0; y < 2; y = y + 1) {
         for (var x = 0; x < 2; x = x + 1) {
@@ -1341,26 +1379,28 @@ fn screen_space_ao_visibility(position: vec4<f32>, normal: vec3<f32>, depth: f32
                 | u32(round(surface.a * 255.0));
             if (depth_code == 0u) { continue; }
             let stored_depth = exp2(f32(depth_code - 1u) * dynamic_ao.depth.y) - 1.0;
-            let encoded_normal = surface.rg * 2.0 - vec2<f32>(1.0);
-            var stored_normal = vec3<f32>(
-                encoded_normal,
-                1.0 - abs(encoded_normal.x) - abs(encoded_normal.y)
-            );
-            let fold = clamp(-stored_normal.z, 0.0, 1.0);
-            stored_normal.x += select(-fold, fold, stored_normal.x >= 0.0);
-            stored_normal.y += select(-fold, fold, stored_normal.y >= 0.0);
-            stored_normal = normalize(stored_normal);
-            let ao = textureLoad(dynamic_ao_map, coord, 0).r;
+            let stored_normal = decode_oct_normal(surface.rg);
+            let ao_texel = textureLoad(dynamic_ao_map, coord, 0);
             let wx = select(1.0 - fraction.x, fraction.x, x == 1);
             let wy = select(1.0 - fraction.y, fraction.y, y == 1);
             let bilateral = exp(-abs(stored_depth - depth) * 96.0)
                 * pow(max(dot(n, stored_normal), 0.0), 16.0);
             let weight = wx * wy * bilateral;
-            total += ao * weight;
+            vis_total += ao_texel.r * weight;
+            cs_total += ao_texel.a * weight;
+            bent_total += decode_oct_normal(ao_texel.gb) * weight;
             total_weight += weight;
         }
     }
-    return select(1.0, total / max(total_weight, 1e-6), total_weight > 1e-5);
+    if (total_weight <= 1e-5) {
+        return GtaoSample(1.0, n, 1.0);
+    }
+    let inv_w = 1.0 / total_weight;
+    let vis = clamp(vis_total * inv_w, 0.0, 1.0);
+    let cs = clamp(cs_total * inv_w, 0.0, 1.0);
+    let raw_bent = select(n, normalize(bent_total), dot(bent_total, bent_total) > 1e-6);
+    let bent = normalize(mix(n, raw_bent, 0.75));
+    return GtaoSample(vis, bent, cs);
 }
 
 

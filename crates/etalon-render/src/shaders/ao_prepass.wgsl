@@ -21,6 +21,8 @@ struct AoUniform {
     camera_up: vec4<f32>,
     params: vec4<f32>,
     depth: vec4<f32>,
+    sun_and_contact: vec4<f32>,
+    prev_view_projection: mat4x4<f32>,
 };
 @group(0) @binding(2) var<uniform> ao: AoUniform;
 struct Material {
