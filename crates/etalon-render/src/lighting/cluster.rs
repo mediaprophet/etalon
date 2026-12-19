@@ -85,9 +85,26 @@ impl SceneLightGpu {
                 intensity.max(0.0),
             ],
             direction_type: [d[0], d[1], d[2], LIGHT_TYPE_SPOT],
-            shape_or_cone: [inner.cos(), outer.cos(), 0.0, 0.0],
+            shape_or_cone: [inner.cos(), outer.cos(), 1.0, 0.0],
             area_bitangent_height: [0.0; 4],
         }
+    }
+
+    /// Enables or disables local shadow-atlas casting for Point (`1`) and Spot (`2`) lights.
+    #[inline]
+    pub fn with_shadows(mut self, casts_shadows: bool) -> Self {
+        let ltype = self.direction_type[3].round() as u32;
+        if ltype == 1 || ltype == 2 {
+            self.shape_or_cone[2] = if casts_shadows { 1.0 } else { 0.0 };
+        }
+        self
+    }
+
+    /// Returns true if this local Spot or Point light should allocate a local shadow atlas tile.
+    #[inline]
+    pub fn casts_shadows(&self) -> bool {
+        let ltype = self.direction_type[3].round() as u32;
+        (ltype == 1 || ltype == 2) && self.shape_or_cone[2] > 0.5 && self.color_intensity[3] > 0.0
     }
 
     #[allow(clippy::too_many_arguments)]

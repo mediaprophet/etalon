@@ -2,6 +2,10 @@
 //! invariants can run in a tiny host test harness even when native GPU linking is unavailable.
 
 pub const SHADOW_RESOLUTION_CANDIDATES: [u32; 3] = [1024, 512, 256];
+pub const CSM_4_RESOLUTION_CANDIDATES: [u32; 3] = [2048, 1024, 512];
+pub const LOCAL_SHADOW_ATLAS_RESOLUTION_CANDIDATES: [u32; 3] = [2048, 1024, 512];
+pub const LOCAL_SHADOW_ATLAS_GRID_DIM: u32 = 4;
+pub const MAX_LOCAL_SHADOW_SLOTS: usize = 8;
 pub const SHADOW_CASCADE_COUNT: usize = 2;
 pub const CSM_4_CASCADE_COUNT: usize = 4;
 
@@ -201,6 +205,71 @@ impl<const MAX_SLOTS: usize> ShadowAtlasAllocator<MAX_SLOTS> {
         self.slots[idx] = slot;
         Some(slot)
     }
+}
+
+/// Builds a right-handed `[0, 1]` depth perspective view-projection matrix for a spotlight shadow tile.
+#[inline]
+pub fn spot_light_view_projection(
+    position: [f32; 3],
+    direction: [f32; 3],
+    outer_cone_cos: f32,
+    radius: f32,
+) -> [[f32; 4]; 4] {
+    let dir = normalize_or(direction, [0.0, -1.0, 0.0]);
+    let up = if dir[1].abs() > 0.96 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let target = add(position, dir);
+    let view = crate::spatial_math::camera::look_at_rh(position, target, up);
+    let half_angle = outer_cone_cos.clamp(0.05, 0.998).acos();
+    let tan_half_fov = (half_angle * 1.04).clamp(0.08, 1.48).tan();
+    let far = if radius.is_finite() {
+        radius.max(0.5)
+    } else {
+        12.0
+    };
+    let near = (far * 0.02).clamp(0.05, 0.25);
+    let proj = crate::spatial_math::camera::perspective_rh_zo(tan_half_fov, 1.0, near, far);
+    crate::spatial_math::camera::mat4_mul_col(proj, view)
+}
+
+/// Builds a right-handed `[0, 1]` depth `90°` perspective view-projection matrix for one of the 6
+/// omnidirectional point-light cubemap faces (`0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z`).
+#[inline]
+pub fn point_light_face_view_projection(
+    position: [f32; 3],
+    face_index: u32,
+    radius: f32,
+) -> [[f32; 4]; 4] {
+    const FACE_DIRS: [[f32; 3]; 6] = [
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+    ];
+    const FACE_UPS: [[f32; 3]; 6] = [
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
+    let idx = (face_index as usize).min(5);
+    let target = add(position, FACE_DIRS[idx]);
+    let view = crate::spatial_math::camera::look_at_rh(position, target, FACE_UPS[idx]);
+    let far = if radius.is_finite() {
+        radius.max(0.5)
+    } else {
+        12.0
+    };
+    let near = (far * 0.02).clamp(0.05, 0.25);
+    let proj = crate::spatial_math::camera::perspective_rh_zo(1.0, 1.0, near, far);
+    crate::spatial_math::camera::mat4_mul_col(proj, view)
 }
 
 /// Fit near/far camera ranges into stable sun maps. The enclosing sphere is rotation invariant;

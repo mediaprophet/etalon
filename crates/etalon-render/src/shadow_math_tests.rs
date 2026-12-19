@@ -187,3 +187,27 @@ fn shadow_atlas_allocator_tiles_non_overlapping_uv_rects_zero_heap() {
     assert_eq!(s0.atlas_uv_rect, [0.0, 0.0, 0.25, 0.25]);
     assert_eq!(s1.atlas_uv_rect, [0.25, 0.0, 0.25, 0.25]);
 }
+
+#[test]
+fn spot_and_point_shadow_projections_map_in_front_points_into_unit_depth() {
+    assert_eq!(super::CSM_4_RESOLUTION_CANDIDATES, [2048, 1024, 512]);
+    let spot_vp = super::spot_light_view_projection(
+        [0.0, 3.0, 0.0],
+        [0.0, -1.0, 0.0],
+        25.0_f32.to_radians().cos(),
+        8.0,
+    );
+    let clip_near = super::transform_point(spot_vp, [0.0, 2.0, 0.0, 1.0]);
+    let clip_far = super::transform_point(spot_vp, [0.0, 0.0, 0.0, 1.0]);
+    let z_near = clip_near[2] / clip_near[3];
+    let z_far = clip_far[2] / clip_far[3];
+    assert!(clip_near[3] > 0.0 && clip_far[3] > 0.0);
+    assert!(
+        z_near > 0.0 && z_near < z_far && z_far < 1.0,
+        "spot depth must increase with distance: near={z_near} far={z_far}"
+    );
+    for face in 0..6 {
+        let vp = super::point_light_face_view_projection([1.0, 2.0, -1.0], face, 10.0);
+        assert!(vp.iter().flatten().all(|v| v.is_finite()));
+    }
+}

@@ -1,9 +1,10 @@
-struct ShadowUniform {
-    light_view_projection: array<mat4x4<f32>, 2>,
-    params: vec4<f32>, // enabled, inverse size, receiver bias, camera split depth
+struct Csm4ShadowUniform {
+    light_view_projection: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    params: vec4<f32>, // enabled, inverse size, receiver bias, blend band fraction
 };
 
-@group(0) @binding(0) var<uniform> shadow: ShadowUniform;
+@group(0) @binding(0) var<uniform> shadow: Csm4ShadowUniform;
 @group(1) @binding(0) var<uniform> model: mat4x4<f32>;
 struct MeshInstance {
     world_from_local: mat4x4<f32>,
@@ -174,6 +175,38 @@ fn shadow_vertex_far(
     var output: ShadowVertexOutput;
     let instance = mesh_instances[instance_index];
     output.clip_position = shadow.light_view_projection[1] * model * instance.world_from_local * vec4<f32>(position, 1.0);
+    output.color = color;
+    output.uv0 = uv0;
+    output.semantic_id = instance.semantic_id;
+    return output;
+}
+
+@vertex
+fn shadow_vertex_cascade_2(
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) uv0: vec2<f32>,
+    @builtin(instance_index) instance_index: u32
+) -> ShadowVertexOutput {
+    var output: ShadowVertexOutput;
+    let instance = mesh_instances[instance_index];
+    output.clip_position = shadow.light_view_projection[2] * model * instance.world_from_local * vec4<f32>(position, 1.0);
+    output.color = color;
+    output.uv0 = uv0;
+    output.semantic_id = instance.semantic_id;
+    return output;
+}
+
+@vertex
+fn shadow_vertex_cascade_3(
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) uv0: vec2<f32>,
+    @builtin(instance_index) instance_index: u32
+) -> ShadowVertexOutput {
+    var output: ShadowVertexOutput;
+    let instance = mesh_instances[instance_index];
+    output.clip_position = shadow.light_view_projection[3] * model * instance.world_from_local * vec4<f32>(position, 1.0);
     output.color = color;
     output.uv0 = uv0;
     output.semantic_id = instance.semantic_id;

@@ -85,14 +85,15 @@ struct EnvironmentLighting {
 };
 @group(2) @binding(13) var<uniform> environment: EnvironmentLighting;
 
-struct ShadowUniform {
-    light_view_projection: array<mat4x4<f32>, 2>,
-    params: vec4<f32>, // enabled, inverse size, receiver bias, cascade split depth
+struct Csm4ShadowUniform {
+    light_view_projection: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    params: vec4<f32>, // enabled, inverse size, receiver bias, blend band fraction
 };
-@group(0) @binding(2) var sun_shadow_near: texture_depth_2d;
-@group(0) @binding(3) var sun_shadow_far: texture_depth_2d;
+@group(0) @binding(2) var sun_shadow_csm: texture_depth_2d_array;
+@group(0) @binding(3) var local_shadow_atlas: texture_depth_2d;
 @group(0) @binding(4) var sun_shadow_sampler: sampler_comparison;
-@group(0) @binding(5) var<uniform> sun_shadow: ShadowUniform;
+@group(0) @binding(5) var<uniform> sun_shadow: Csm4ShadowUniform;
 
 struct AoUniform {
     viewport: vec4<f32>,
@@ -136,8 +137,21 @@ struct ClusterLightMasksUniform {
     masks: array<vec4<u32>, 1024>,
 };
 
+struct LocalShadowAtlasSlot {
+    light_view_projection: mat4x4<f32>,
+    atlas_uv_rect: vec4<f32>,
+    light_and_bias_params: vec4<f32>,
+};
+
+struct LocalShadowAtlasUniform {
+    atlas_params: vec4<f32>, // active_slot_count, inv_atlas_res, pcf_radius_texels, normal_bias
+    sun_extra: vec4<f32>,    // active_cascades, pcss_light_size, camera_near, pcss_enabled
+    slots: array<LocalShadowAtlasSlot, 8>,
+};
+
 @group(0) @binding(14) var<uniform> scene_lights: SceneLightsUniform;
 @group(0) @binding(15) var<uniform> cluster_masks: ClusterLightMasksUniform;
+@group(0) @binding(16) var<uniform> local_shadow_uniform: LocalShadowAtlasUniform;
 
 fn material_uv(uv: vec2<f32>, role: u32) -> vec2<f32> {
     let offset_scale = material.uv_transform[role * 2u];
@@ -340,12 +354,10 @@ struct VertexOutput {
     @location(1) color: vec4<f32>,
     @location(2) tangent: vec4<f32>,
     @location(3) uv0: vec2<f32>,
-    @location(4) sun_shadow_near_position: vec4<f32>,
-    @location(5) sun_shadow_far_position: vec4<f32>,
-    @location(6) camera_depth: f32,
-    @location(7) world_position: vec3<f32>,
-    @interpolate(flat) @location(8) semantic_id: vec2<u32>,
-    @interpolate(flat) @location(9) instance_index: u32,
+    @location(4) camera_depth: f32,
+    @location(5) world_position: vec3<f32>,
+    @interpolate(flat) @location(6) semantic_id: vec2<u32>,
+    @interpolate(flat) @location(7) instance_index: u32,
 };
 
 @vertex
@@ -380,8 +392,6 @@ fn vertex_main(
     output.instance_index = instance_index;
     output.color = color;
     output.uv0 = uv0;
-    output.sun_shadow_near_position = sun_shadow.light_view_projection[0] * vec4<f32>(world, 1.0);
-    output.sun_shadow_far_position = sun_shadow.light_view_projection[1] * vec4<f32>(world, 1.0);
     let camera_eye = camera._padding0.yzw;
     let camera_forward = normalize(camera._padding1.xyz - camera_eye);
     output.camera_depth = dot(world - camera_eye, camera_forward);
@@ -429,10 +439,8 @@ fn mesh_procedural_relief(p: vec3<f32>) -> vec4<f32> {
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Derivatives precede alpha discard and per-fragment cascade branches.
-    let near_receiver = shadow_receiver_coordinates(input.sun_shadow_near_position);
-    let far_receiver = shadow_receiver_coordinates(input.sun_shadow_far_position);
-    let near_plane = shadow_receiver_gradient(dpdx(near_receiver), dpdy(near_receiver), sun_shadow.params.y, sun_shadow.params.z);
-    let far_plane = shadow_receiver_gradient(dpdx(far_receiver), dpdy(far_receiver), sun_shadow.params.y, sun_shadow.params.z);
+    let wp_dx = dpdx(input.world_position);
+    let wp_dy = dpdy(input.world_position);
     var n = normalize(input.normal);
     let double_sided = (material.flags.z & 2u) != 0u;
     let to_eye = camera._padding0.yzw - input.world_position;
@@ -504,11 +512,11 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let alpha = select(1.0, sampled_alpha, material.coverage.x == 2u);
     let ndotl = max(dot(n, key), 0.0);
     let sun_visibility = cascaded_shadow_visibility(
-        input.sun_shadow_near_position,
-        input.sun_shadow_far_position,
+        input.world_position,
+        wp_dx,
+        wp_dy,
         input.camera_depth,
-        near_plane,
-        far_plane,
+        input.clip_position.xy,
         n,
         key
     );
@@ -791,8 +799,8 @@ fn ltc_form_factor_poly(pts: array<vec3<f32>, 6>, count: u32) -> f32 {
     var vsum = vec3<f32>(0.0);
     for (var i = 0u; i < count; i = i + 1u) {
         let j = select(i + 1u, 0u, i + 1u >= count);
-        let v1 = normalize(pts[i]);
-        let v2 = normalize(pts[j]);
+        let v1 = pts[i] / max(length(pts[i]), 1e-6);
+        let v2 = pts[j] / max(length(pts[j]), 1e-6);
         vsum = vsum + ltc_integrate_edge_vec(v1, v2);
     }
     return clamp(abs(vsum.z), 0.0, 1.0);
@@ -1011,8 +1019,28 @@ fn evaluate_clustered_lights(
                     atten = atten * t * t;
                 }
                 if (atten > 1e-5) {
-                    let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
-                    accum = accum + brdf * light.color_intensity.rgb * (light.color_intensity.w * atten);
+                    var local_vis = 1.0;
+                    if (material.flags.w != 0u && light.shape_or_cone.z > 0.5 && local_shadow_uniform.atlas_params.x > 0.5) {
+                        var face_idx = 0u;
+                        if (ltype == 1u) {
+                            let from_light = world_pos - light.position_radius.xyz;
+                            let ad = abs(from_light);
+                            if (ad.x >= ad.y && ad.x >= ad.z) {
+                                face_idx = select(1u, 0u, from_light.x >= 0.0);
+                            } else if (ad.y >= ad.z) {
+                                face_idx = select(3u, 2u, from_light.y >= 0.0);
+                            } else {
+                                face_idx = select(5u, 4u, from_light.z >= 0.0);
+                            }
+                        }
+                        local_vis = sample_local_shadow_atlas(
+                            light_idx, face_idx, world_pos, n, l_dir, clip_pos.xy
+                        );
+                    }
+                    if (local_vis > 1e-4) {
+                        let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
+                        accum = accum + brdf * light.color_intensity.rgb * (light.color_intensity.w * atten * local_vis);
+                    }
                 }
             } else if (ltype == 3u) {
                 accum = accum + eval_ltc_area_rect(
@@ -1070,63 +1098,227 @@ fn apply_atmosphere(rgb: vec3<f32>, world_position: vec3<f32>, sun_dir: vec3<f32
     return mix(rgb, aerial_color, fog_amount);
 }
 
+fn shadow_ign_angle(pixel_xy: vec2<f32>) -> f32 {
+    let ign = fract(52.9829189 * fract(dot(pixel_xy, vec2<f32>(0.06711056, 0.00583715))));
+    return ign * 6.283185307;
+}
+
+fn sample_csm_cascade_pcss(
+    cascade_idx: u32,
+    world_pos: vec3<f32>,
+    wp_dx: vec3<f32>,
+    wp_dy: vec3<f32>,
+    pixel_xy: vec2<f32>,
+    normal: vec3<f32>,
+    light: vec3<f32>
+) -> f32 {
+    let m = sun_shadow.light_view_projection[cascade_idx];
+    let texel = sun_shadow.params.y;
+    let ndotl = max(dot(normal, light), 0.0);
+    // Exact orthographic world-space texel size from light_view_projection X-axis scale:
+    let inv_half_extent = max(length(vec3<f32>(m[0].x, m[1].x, m[2].x)), 1e-4);
+    let world_texel = (2.0 * texel) / inv_half_extent;
+    // Normal-offset bias eliminates grazing-face self-shadowing without peter-panning flat receivers.
+    let normal_offset = normal * (world_texel * (0.75 + 1.85 * (1.0 - ndotl)));
+    let clip = m * vec4<f32>(world_pos + normal_offset, 1.0);
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    let recv = shadow_receiver_coordinates(clip);
+    if (recv.z < 0.0 || recv.z > 1.0 || any(recv.xy < vec2<f32>(0.0)) || any(recv.xy > vec2<f32>(1.0))) {
+        return 1.0;
+    }
+    let d_clip_x = (m * vec4<f32>(wp_dx, 0.0)).xyz;
+    let d_clip_y = (m * vec4<f32>(wp_dy, 0.0)).xyz;
+    let d_recv_x = vec3<f32>(d_clip_x.x * 0.5, -d_clip_x.y * 0.5, d_clip_x.z);
+    let d_recv_y = vec3<f32>(d_clip_y.x * 0.5, -d_clip_y.y * 0.5, d_clip_y.z);
+    let plane = shadow_receiver_gradient(d_recv_x, d_recv_y, texel, sun_shadow.params.z);
+    let rot_angle = shadow_ign_angle(pixel_xy);
+    let layer = i32(cascade_idx);
+
+    let pcss_enabled = local_shadow_uniform.sun_extra.w > 0.5;
+    if (!pcss_enabled) {
+        // Low-tier H0/H1 fallback: 4-tap IGN-rotated Vogel disk PCF.
+        var vis_fast = 0.0;
+        let r_fast = 1.5 * texel;
+        for (var i = 0u; i < 4u; i = i + 1u) {
+            let r = sqrt((f32(i) + 0.5) / 4.0) * r_fast;
+            let theta = f32(i) * 2.3999632 + rot_angle;
+            let s_uv = clamp(recv.xy + vec2<f32>(cos(theta), sin(theta)) * r, vec2<f32>(0.0), vec2<f32>(1.0));
+            let tap = (s_uv - recv.xy) / texel;
+            let cmp = shadow_receiver_compare_depth(
+                recv.z, plane, tap, fract(s_uv / texel - vec2<f32>(0.5)), ndotl, sun_shadow.params.z
+            );
+            vis_fast += textureSampleCompareLevel(sun_shadow_csm, sun_shadow_sampler, s_uv, layer, cmp);
+        }
+        return vis_fast * 0.25;
+    }
+
+    // Multi-depth stratified blocker search using hardware comparison sampling (0 extra TUs,
+    // 100% WebGL2 GLSL ES 3.00 compatible): distinguishes tight contact blockers from elevated
+    // casters to drive physical variable-penumbra filtering.
+    let cascade_scale = 1.0 / (1.0 + f32(cascade_idx) * 0.65);
+    let grazing_scale = smoothstep(0.05, 0.45, ndotl);
+    let search_radius = max(1.5, 6.5 * cascade_scale * mix(0.35, 1.0, grazing_scale)) * texel;
+    let tiers = vec4<f32>(0.004, 0.012, 0.026, 0.055);
+    var blocker_dz_sum = 0.0;
+    var blocker_weight = 0.0;
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        let r = sqrt((f32(k) + 0.5) / 8.0) * search_radius;
+        let theta = f32(k) * 2.3999632 + rot_angle;
+        let s_uv = clamp(recv.xy + vec2<f32>(cos(theta), sin(theta)) * r, vec2<f32>(0.0), vec2<f32>(1.0));
+        let tap = (s_uv - recv.xy) / texel;
+        let base_cmp = shadow_receiver_compare_depth(
+            recv.z, plane, tap, fract(s_uv / texel - vec2<f32>(0.5)), ndotl, sun_shadow.params.z
+        );
+        let tier_idx = k & 3u;
+        var dz = tiers.x;
+        if (tier_idx == 1u) { dz = tiers.y; }
+        else if (tier_idx == 2u) { dz = tiers.z; }
+        else if (tier_idx == 3u) { dz = tiers.w; }
+        let lit = textureSampleCompareLevel(
+            sun_shadow_csm, sun_shadow_sampler, s_uv, layer, max(base_cmp - dz, 0.0)
+        );
+        let blocked = 1.0 - lit;
+        blocker_dz_sum += blocked * dz;
+        blocker_weight += blocked;
+    }
+    let avg_dz = select(0.0, blocker_dz_sum / max(blocker_weight, 1e-4), blocker_weight > 0.001);
+    let light_size = max(local_shadow_uniform.sun_extra.y, 0.25);
+    let max_penumbra = max(2.25, 9.0 * cascade_scale) * mix(0.35, 1.0, grazing_scale);
+    let penumbra_texels = clamp(
+        1.0 + light_size * avg_dz * 260.0 * cascade_scale * mix(0.35, 1.0, grazing_scale),
+        1.0,
+        max(max_penumbra, 1.0)
+    );
+    let filter_radius = penumbra_texels * texel;
+
+    var visibility = 0.0;
+    for (var i = 0u; i < 12u; i = i + 1u) {
+        let r = sqrt((f32(i) + 0.5) / 12.0) * filter_radius;
+        let theta = f32(i) * 2.3999632 + rot_angle + 0.7853982;
+        let s_uv = clamp(recv.xy + vec2<f32>(cos(theta), sin(theta)) * r, vec2<f32>(0.0), vec2<f32>(1.0));
+        let tap = (s_uv - recv.xy) / texel;
+        let cmp = shadow_receiver_compare_depth(
+            recv.z, plane, tap, fract(s_uv / texel - vec2<f32>(0.5)), ndotl, sun_shadow.params.z
+        );
+        visibility += textureSampleCompareLevel(sun_shadow_csm, sun_shadow_sampler, s_uv, layer, cmp);
+    }
+    return visibility / 12.0;
+}
+
 fn cascaded_shadow_visibility(
-    near_clip: vec4<f32>,
-    far_clip: vec4<f32>,
+    world_pos: vec3<f32>,
+    wp_dx: vec3<f32>,
+    wp_dy: vec3<f32>,
     camera_depth: f32,
-    near_plane: vec3<f32>,
-    far_plane: vec3<f32>,
+    pixel_xy: vec2<f32>,
     normal: vec3<f32>,
     light: vec3<f32>
 ) -> f32 {
     if (sun_shadow.params.x < 0.5 || material.flags.w == 0u) {
         return 1.0;
     }
-    let split = sun_shadow.params.w;
-    let overlap = clamp(split * 0.08, 0.5, 4.0);
-    let near_visibility = sample_shadow_map(sun_shadow_near, near_clip, near_plane, normal, light);
-    if (camera_depth <= split - overlap) {
-        return near_visibility;
+    let active_cascades = clamp(u32(round(local_shadow_uniform.sun_extra.x)), 1u, 4u);
+    let band_frac = clamp(sun_shadow.params.w, 0.02, 0.45);
+    let d = max(camera_depth, 0.0);
+    var prev_split = max(local_shadow_uniform.sun_extra.z, 0.05);
+    var c0 = active_cascades - 1u;
+    var c1 = c0;
+    var blend = 0.0;
+
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        if (i >= active_cascades) {
+            break;
+        }
+        var split_end = sun_shadow.cascade_splits.w;
+        if (i == 0u) { split_end = sun_shadow.cascade_splits.x; }
+        else if (i == 1u) { split_end = sun_shadow.cascade_splits.y; }
+        else if (i == 2u) { split_end = sun_shadow.cascade_splits.z; }
+        if (d <= split_end || i + 1u == active_cascades) {
+            c0 = i;
+            c1 = i;
+            if (i + 1u < active_cascades) {
+                let span = max(split_end - prev_split, 1e-3);
+                let band_start = split_end - span * band_frac;
+                if (d > band_start) {
+                    let t = clamp((d - band_start) / (span * band_frac), 0.0, 1.0);
+                    blend = t * t * (3.0 - 2.0 * t);
+                    c1 = i + 1u;
+                }
+            }
+            break;
+        }
+        prev_split = split_end;
     }
-    let far_visibility = sample_shadow_map(sun_shadow_far, far_clip, far_plane, normal, light);
-    if (camera_depth >= split + overlap) {
-        return far_visibility;
+
+    let vis0 = sample_csm_cascade_pcss(c0, world_pos, wp_dx, wp_dy, pixel_xy, normal, light);
+    if (c1 == c0 || blend <= 1e-4) {
+        return vis0;
     }
-    let blend = smoothstep(split - overlap, split + overlap, camera_depth);
-    return mix(near_visibility, far_visibility, blend);
+    let vis1 = sample_csm_cascade_pcss(c1, world_pos, wp_dx, wp_dy, pixel_xy, normal, light);
+    return mix(vis0, vis1, blend);
 }
 
-fn sample_shadow_map(
-    shadow_map: texture_depth_2d,
-    light_clip: vec4<f32>,
-    plane: vec3<f32>,
+fn sample_local_shadow_atlas(
+    light_idx: u32,
+    face_idx: u32,
+    world_pos: vec3<f32>,
     normal: vec3<f32>,
-    light: vec3<f32>
+    light_dir: vec3<f32>,
+    pixel_xy: vec2<f32>
 ) -> f32 {
-    if (light_clip.w <= 0.0) {
-        return 1.0;
-    }
-    let ndc = light_clip.xyz / light_clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if (ndc.z < 0.0 || ndc.z > 1.0 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
-        return 1.0;
-    }
-    let texel = sun_shadow.params.y;
-    var visibility = 0.0;
-    for (var y = -1; y <= 1; y = y + 1) {
-        for (var x = -1; x <= 1; x = x + 1) {
-            let offset = vec2<f32>(f32(x), f32(y)) * texel;
-            let sample_uv = clamp(uv + offset, vec2<f32>(0.0), vec2<f32>(1.0));
-            let compare_depth = shadow_receiver_compare_depth(ndc.z, plane, (sample_uv - uv) / texel, fract(sample_uv / texel - vec2<f32>(0.5)), dot(normal, light), sun_shadow.params.z);
-            visibility += textureSampleCompareLevel(
-                shadow_map,
-                sun_shadow_sampler,
-                sample_uv,
-                compare_depth
-            );
+    let slot_count = min(u32(round(local_shadow_uniform.atlas_params.x)), 8u);
+    var found = false;
+    var slot: LocalShadowAtlasSlot;
+    for (var s = 0u; s < 8u; s = s + 1u) {
+        if (s >= slot_count) {
+            break;
+        }
+        let cand = local_shadow_uniform.slots[s];
+        if (cand.light_and_bias_params.w > 0.5
+            && u32(round(cand.light_and_bias_params.x)) == light_idx
+            && u32(round(cand.light_and_bias_params.y)) == face_idx)
+        {
+            slot = cand;
+            found = true;
+            break;
         }
     }
-    return visibility / 9.0;
+    if (!found) {
+        return 1.0;
+    }
+    let normal_bias = local_shadow_uniform.atlas_params.w;
+    let biased_pos = world_pos + normal * normal_bias;
+    let clip = slot.light_view_projection * vec4<f32>(biased_pos, 1.0);
+    if (clip.w <= 1e-4) {
+        return 1.0;
+    }
+    let ndc = clip.xyz / clip.w;
+    let local_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (ndc.z < 0.0 || ndc.z > 1.0 || any(local_uv < vec2<f32>(0.0)) || any(local_uv > vec2<f32>(1.0))) {
+        return 1.0;
+    }
+    let inv_atlas = local_shadow_uniform.atlas_params.y;
+    let pcf_radius = max(local_shadow_uniform.atlas_params.z, 1.0) * inv_atlas;
+    let rect = slot.atlas_uv_rect;
+    let pad = 1.5 * inv_atlas;
+    let uv_min = rect.xy + vec2<f32>(pad);
+    let uv_max = rect.xy + rect.zw - vec2<f32>(pad);
+    let base_uv = clamp(rect.xy + local_uv * rect.zw, uv_min, uv_max);
+    let ndotl = max(dot(normal, light_dir), 0.0);
+    let depth_bias = slot.light_and_bias_params.z * (1.0 + 2.0 * (1.0 - ndotl));
+    let cmp_depth = clamp(ndc.z - depth_bias, 0.0, 1.0);
+    let rot_angle = shadow_ign_angle(pixel_xy);
+
+    var vis = 0.0;
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        let r = sqrt((f32(i) + 0.5) / 8.0) * pcf_radius;
+        let theta = f32(i) * 2.3999632 + rot_angle;
+        let s_uv = clamp(base_uv + vec2<f32>(cos(theta), sin(theta)) * r, uv_min, uv_max);
+        vis += textureSampleCompareLevel(local_shadow_atlas, sun_shadow_sampler, s_uv, cmp_depth);
+    }
+    return vis * 0.125;
 }
 
 const AODEPTH_LOG1P_BA16: f32 = 1.0;
