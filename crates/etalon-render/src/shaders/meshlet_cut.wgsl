@@ -44,6 +44,9 @@ struct MeshletCutCounters {
 @group(0) @binding(3) var<storage, read_write> counters: MeshletCutCounters;
 
 fn project_error_px(sphere: vec4<f32>, error_m: f32, cam_pos: vec3<f32>, proj_scale: f32) -> f32 {
+    if (!(error_m >= 0.0)) {
+        return 1.0e30;
+    }
     if (error_m <= 0.0) {
         return 0.0;
     }

@@ -57,6 +57,10 @@ struct AoUniform {
 struct AtmosphereUniform {
     fog_color_density: vec4<f32>,
     height: vec4<f32>,
+    wind_origin_temp: vec4<f32>,
+    wind_dims_rh: vec4<f32>,
+    wind_vel_gust: vec4<f32>,
+    wind_time_press: vec4<f32>,
 };
 
 struct SceneLight {
@@ -228,14 +232,27 @@ fn vertex_main(
     let half_w = dir_width.z * width_taper;
     let lean = dir_width.w;
 
-    // Multi-frequency traveling wind gust field along wind_dir_speed.
-    let sim_t = wind.time_and_params.x;
-    let gust_freq = max(wind.wind_dir_speed.w, 0.25);
-    let gust_strength = wind.time_and_params.y;
-    let wave_coord = dot(root.xz, wind.wind_dir_speed.xz) * 0.35 + tint_phase.w;
-    let wind_wave = (sin(sim_t * gust_freq + wave_coord) * 0.65
-        + sin(sim_t * gust_freq * 2.3 + wave_coord * 1.9) * 0.35) * gust_strength;
-    let wind_bend = wind.wind_dir_speed.xyz * (wind_wave * h * 0.38);
+    // WP-SOTA-16 shared CorrelatedWindField advected curl/gust (`dot(world_pos.xz, u_hat) - |u| * t`).
+    let atmo_wind = atmosphere.wind_vel_gust.xyz;
+    let atmo_speed = length(atmo_wind);
+    let use_atmo_wind = atmo_speed > 1.0e-4;
+    let base_wind = select(wind.wind_dir_speed.xyz * max(wind.wind_dir_speed.w, 0.25), atmo_wind, use_atmo_wind);
+    let speed = max(length(base_wind), 1.0e-4);
+    let sim_t = select(wind.time_and_params.x, atmosphere.wind_time_press.x, use_atmo_wind && atmosphere.wind_time_press.x > 0.0);
+    let turb = select(clamp(wind.time_and_params.y, 0.0, 2.0), clamp(atmosphere.wind_vel_gust.w, 0.0, 2.0), use_atmo_wind);
+    let xz_len = length(base_wind.xz);
+    let u_hat = select(vec2<f32>(1.0, 0.0), base_wind.xz / max(xz_len, 1.0e-5), xz_len > 1.0e-5);
+    let perp = vec2<f32>(-u_hat.y, u_hat.x);
+    let rel_root = root - atmosphere.wind_origin_temp.xyz;
+    let advected = dot(rel_root.xz, u_hat) - speed * sim_t + tint_phase.w * 0.25;
+    let cross_c = dot(rel_root.xz, perp);
+    let phase_a = advected * 0.27 + cross_c * 0.11;
+    let phase_b = advected * 0.61 - cross_c * 0.37 + rel_root.y * 0.23;
+    let gust_long = (0.65 * sin(phase_a) + 0.35 * cos(phase_b)) * turb;
+    let curl_lat = (0.55 * cos(phase_a * 0.85 + 1.1) - 0.45 * sin(cross_c * 0.43 - speed * sim_t * 0.35)) * turb;
+    let bend_mag = clamp(speed * 0.075, 0.0, 0.85) * h;
+    let bend_xz = u_hat * (0.45 + 0.35 * gust_long) * bend_mag + perp * (0.22 * curl_lat * bend_mag);
+    let wind_bend = vec3<f32>(bend_xz.x, -0.10 * length(bend_xz), bend_xz.y);
 
     // Cubic Bézier spine: p0 -> p1 -> p2 -> p3 with gravity arch & wind bend.
     let p0 = root;

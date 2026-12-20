@@ -97,14 +97,19 @@ pub mod texture_precomputed;
 
 pub mod anchor_vision;
 pub mod control;
+pub mod correlated_wind;
 pub mod frame_lock;
 pub mod frame_quality;
+pub mod froxel_fog;
 pub mod geo_viewport;
 pub mod gpu_timestamp_profiler;
 pub mod ibl_cubemap;
 pub mod live_presence;
 pub mod meshlet_dag;
+pub mod observer_lenses;
+pub mod post_optics;
 pub mod prism_webgl2;
+pub mod readback_pool;
 pub mod shaders;
 pub mod skeletal;
 pub mod spatial_math;
@@ -119,9 +124,26 @@ pub mod verification_telemetry;
 pub mod water_surface;
 pub mod webizen_core;
 
+pub use correlated_wind::{
+    advect_particulate_step, aerodynamic_drag_load_n_m, aerodynamic_resistance_s_m,
+    convective_heat_transfer_h, convective_sensible_flux_w_m2,
+    cox_munk_anisotropic_water_roughness, cox_munk_slope_variance, evaporative_latent_flux_w_m2,
+    flutter_energy_to_qac_rms, flutter_kinetic_energy_j, magnus_saturation_vapor_pressure_pa,
+    sample_advected_gust_wind, thermal_buoyancy_updraft_m_s, validate_direction_envelopes,
+    wind_phase_lag_s, AtmosphereWindExtensionGpu, FluidPressureFieldGpu, FlutterEnergyReadbackGpu,
+    InstructiveDirectionEnvelopeGpu, ALL_COHORTS_MASK, DIRECTION_MODE_AURA, DIRECTION_MODE_PULSE,
+    FLUTTER_ENERGY_COHORT_SLOTS, MAX_ACTIVE_WIND_ENVELOPES, WIND_FIELD_WGSL,
+};
 pub use frame_lock::{
     CompanionDeviceRole, CompanionSyncMessage, ConicalDomeWedge, FrameLockPacket, FrustumWedge,
     FRAME_LOCK_MAGIC, FRAME_LOCK_VERSION,
+};
+pub use froxel_fog::{
+    evaluate_froxel_column_cpu, froxel_dimensions_for_tier, froxel_slice_depth_m,
+    henyey_greenstein_phase, rayleigh_phase, FroxelFogError, FroxelFogUniform, FroxelHardwareTier,
+    FroxelSunShadowUniform, FROXEL_FLAG_SHADOW_ENABLED, FROXEL_FLAG_WIND_PLUME_ENABLED,
+    FROXEL_COMPOSITE_WGSL, FROXEL_KNOWN_FLAGS, FROXEL_VOLUMETRIC_FOG_WGSL, REFRACTION_GLASS_WGSL,
+    SKY_SYNC_MIE_G,
 };
 #[cfg(feature = "gpu")]
 pub use gpu_timestamp_profiler::GpuTimestampProfiler;
@@ -139,9 +161,33 @@ pub use meshlet_dag::{
     COHORT_FLAG_ACOUSTIC_EMITTER, COHORT_FLAG_THERMAL_ACTIVE, COHORT_FLAG_WIND_COUPLED,
     COHORT_KNOWN_FLAGS, MESHLET_ROOT_ERROR_SENTINEL,
 };
+pub use observer_lenses::{
+    compute_stokes_dolp_aolp, compute_stokes_dop, evaluate_observer_lens, ironbow_lwir_ramp,
+    okabe_ito_ramp, ObserverLensError, ObserverLensMode, ObserverLensUniform, ObserverSampleInput,
+    LENS_FLAG_CVD_OKABE_ITO, LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE,
+    LENS_FLAG_SHOW_POLARIZATION_ANGLE, LENS_KNOWN_FLAGS,
+};
+pub use post_optics::{
+    amd_cas_sharpen_5tap, apply_subpixel_jitter_to_projection, cas_sharpness_for_tier,
+    catmull_rom_5tap_weights, compute_coc_px, halton_jitter_2_3, halton_radical_inverse,
+    unjitter_projection, variance_clip_3x3, AutoExposureSummaryGpu, AutoExposureUniform,
+    PostOpticsError, PostOpticsUniform, AUTO_EXPOSURE_HISTOGRAM_WGSL, POST_OPTICS_FLAG_BLOOM,
+    POST_OPTICS_FLAG_CAS, POST_OPTICS_FLAG_DOF, POST_OPTICS_FLAG_LUT_3D,
+    POST_OPTICS_FLAG_MOTION_BLUR, POST_OPTICS_KNOWN_FLAGS, POST_OPTICS_WGSL,
+};
+#[cfg(feature = "gpu")]
+pub use readback_pool::ReadbackStagingPool;
+pub use readback_pool::{
+    FrameEncoderBudgetGuard, ReadbackChannelKind, ReadbackPoolConfig, ReadbackPoolError,
+    ReadbackPoolRingState, ReadbackPoolTelemetry, ReadbackSlotState,
+    AUTO_EXPOSURE_STATS_READBACK_BYTES, FLUTTER_ENERGY_READBACK_BYTES,
+    MAX_COMMAND_ENCODERS_PER_FRAME, MESHLET_COUNTERS_READBACK_BYTES, READBACK_POOL_MAX_TOTAL_BYTES,
+    READBACK_POOL_SLOTS, READBACK_SLOT_MAX_BYTES, THERMAL_PROBE_MAX_READBACK_BYTES,
+};
 pub use spectral::matter64_emf::{
     EmfWaveState, Matter64Record, SpectralConservationError, SpectralOpticalBands,
     ThermalEnvUniform, ThermalNodeTopology, WaveMatterPreset, WavebandProfile,
+    THERMAL_ENV_FLAG_LATENT_EVAP, THERMAL_ENV_FLAG_WIND_CONVECTION,
 };
 pub use verification_telemetry::{
     strict_no_fallback_enabled, AovOutputMode, PassTraceEntry, RenderFallbackCounters,

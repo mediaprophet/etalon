@@ -54,6 +54,10 @@ struct AoUniform {
 struct AtmosphereUniform {
     fog_color_density: vec4<f32>,
     height: vec4<f32>,
+    wind_origin_temp: vec4<f32>,
+    wind_dims_rh: vec4<f32>,
+    wind_vel_gust: vec4<f32>,
+    wind_time_press: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -106,6 +110,9 @@ struct AquaDynamicsUniform {
 @group(2) @binding(0) var<uniform> water: WaterUniform;
 @group(2) @binding(1) var<uniform> aqua_env: AquaEnvironmentUniform;
 @group(2) @binding(2) var<uniform> aqua_dyn: AquaDynamicsUniform;
+@group(2) @binding(3) var water_opaque_copy: texture_2d<f32>;
+@group(2) @binding(4) var water_scene_depth: texture_2d<f32>;
+@group(2) @binding(5) var water_refract_sampler: sampler;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -1126,18 +1133,43 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let caustic_mask = trans_luma * (1.0 - depth_factor * 0.80) * profile.caustic_clarity * veil_clear * bed_ndl * clamp(sun_dir.y * 1.4, 0.12, 1.0);
     let caustics = vec3<f32>(0.96, 0.93, 0.76) * (caustic_val * caustic_mask * 0.32 * bed_ao);
 
-    let base_tint = water_body * (0.93 + ripple_energy * 0.14) + subsurface + caustics;
+    var base_tint = water_body * (0.93 + ripple_energy * 0.14) + subsurface + caustics;
+
+    // WP-SOTA-16 Underwater Screen-Space Refraction (5/14 WebGL2 TUs; clamped integer depth load).
+    if (water.viewport.w > 0.5) {
+        let vp_w = max(water.viewport.x, 1.0);
+        let vp_h = max(water.viewport.y, 1.0);
+        let screen_uv = clamp(input.clip_position.xy / vec2<f32>(vp_w, vp_h), vec2<f32>(0.001), vec2<f32>(0.999));
+        let ior_water = 1.333;
+        let refract_amp = (1.0 - 1.0 / ior_water) * clamp(0.03 + 0.045 * (1.0 - depth_factor), 0.015, 0.075);
+        let refr_uv = clamp(screen_uv + normal.xz * refract_amp, vec2<f32>(0.001), vec2<f32>(0.999));
+        let depth_dims = vec2<i32>(textureDimensions(water_scene_depth, 0));
+        let max_px = max(depth_dims - vec2<i32>(1), vec2<i32>(0));
+        let refr_px = clamp(vec2<i32>(refr_uv * vec2<f32>(depth_dims)), vec2<i32>(0), max_px);
+        let bg_depth = textureLoad(water_scene_depth, refr_px, 0).r;
+        let safe_uv = select(screen_uv, refr_uv, bg_depth >= input.clip_position.z - 1.0e-4);
+        let bed_refracted = max(textureSampleLevel(water_opaque_copy, water_refract_sampler, safe_uv, 0.0).rgb, vec3<f32>(0.0));
+        let bed_trans = clamp(trans_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+        base_tint = mix(base_tint, bed_refracted * bed_trans + inscatter_rgb * 0.65 + caustics, clamp(trans_luma * 0.85, 0.0, 0.85));
+    }
+
+    // WP-SOTA-16 Coupling 6: Cox-Munk (1954) capillary slope variance from CorrelatedWindField.
+    let cm_wind_speed = length(atmosphere.wind_vel_gust.xyz);
+    let cm_sigma2_along = 0.00316 * cm_wind_speed;
+    let cm_sigma2_cross = 0.003 + 0.00192 * cm_wind_speed;
+    let base_water_r = clamp(
+        0.025 + ripple_energy * 0.14 + eff_aeration * 0.28 + (1.0 - dist_atten) * 0.10,
+        0.02,
+        0.75
+    );
+    let cm_r_iso = sqrt(base_water_r * base_water_r + cm_sigma2_along + cm_sigma2_cross);
+    let water_roughness = select(base_water_r, clamp(cm_r_iso, 0.02, 0.85), cm_wind_speed > 1.0e-4);
 
     // Prefiltered cubemap IBL reflection along R = reflect(-V, N_water) modulated by wave roughness and Fresnel.
     let reflected_ray = reflect(-view_dir, normal);
     let refl_sample_dir = safe_norm3(
         vec3<f32>(reflected_ray.x, max(reflected_ray.y, -0.04), reflected_ray.z),
         vec3<f32>(0.0, 1.0, 0.0)
-    );
-    let water_roughness = clamp(
-        0.025 + ripple_energy * 0.14 + eff_aeration * 0.28 + (1.0 - dist_atten) * 0.10,
-        0.02,
-        0.75
     );
     let ibl_refl = textureSampleLevel(
         ibl_specular_cube,
@@ -1151,8 +1183,16 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         atmosphere.height.w > 0.5
     );
     let reflected_tint = mix(ibl_refl, atmosphere.fog_color_density.rgb, horizon_fog_mix);
+    // Cox-Munk wind-coupled capillary GGX sun-glint.
+    let glint_h = safe_norm3(sun_dir + view_dir, normal);
+    let glint_ndoth = max(dot(normal, glint_h), 0.0);
+    let glint_ndotl = max(dot(normal, sun_dir), 0.0);
+    let glint_a2 = max(water_roughness * water_roughness, 0.0004);
+    let glint_d_den = glint_ndoth * glint_ndoth * (glint_a2 - 1.0) + 1.0;
+    let glint_d = glint_a2 / max(3.14159265 * glint_d_den * glint_d_den, 1.0e-5);
+    let glint_spec = vec3<f32>(1.0, 0.96, 0.88) * min(glint_d * glint_ndotl * 0.14 * (1.0 + 0.12 * cm_wind_speed), 8.0);
     let tier_refl_scale = select(0.88, 1.0, tier >= 0.5);
-    var surface_rgb = mix(base_tint, reflected_tint, reflection_rgb * tier_refl_scale);
+    var surface_rgb = mix(base_tint, reflected_tint, reflection_rgb * tier_refl_scale) + glint_spec * reflection_rgb;
 
     // Comprehensive physical foam: shoreline swash, obstacle bow/wake, dynamic entity wakes, cascades/plunge, lotic streaks, rapids boil, Jacobian whitecaps, surf bores, and eddy accumulation
     let shore_band = clamp(0.18 + profile.shoaling * 0.22 + eff_aeration * 0.08, 0.14, 0.45);

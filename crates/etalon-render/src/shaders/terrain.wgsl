@@ -53,6 +53,10 @@ struct AoUniform {
 struct AtmosphereUniform {
     fog_color_density: vec4<f32>,
     height: vec4<f32>,
+    wind_origin_temp: vec4<f32>,
+    wind_dims_rh: vec4<f32>,
+    wind_vel_gust: vec4<f32>,
+    wind_time_press: vec4<f32>,
 };
 
 struct SceneLight {

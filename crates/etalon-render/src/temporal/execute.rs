@@ -108,6 +108,14 @@ impl<R> TemporalResolveGpu<R> {
         &self.resolved_view
     }
 
+    /// Configure 3x3 variance clip gamma (`[1.25, 1.5]`), AMD CAS sharpness (`[0, 0.5]`, `0` on H6),
+    /// and current-frame sub-pixel Halton jitter offset in pixels.
+    pub fn set_taa_tuning(&mut self, variance_gamma: f32, cas_sharpness: f32, jitter_px: [f32; 2]) {
+        self.variance_gamma = variance_gamma.clamp(1.25, 1.5);
+        self.cas_sharpness = cas_sharpness.clamp(0.0, 0.5);
+        self.jitter_px = jitter_px;
+    }
+
     /// Record one resolve and, when requested, publish colour and linear depth history.
     ///
     /// Every producer view is mandatory. The method returns `false` for an extent
@@ -150,6 +158,12 @@ impl<R> TemporalResolveGpu<R> {
                 MAX_HISTORY_WEIGHT,
                 history_bit + reset_bit,
             ],
+            taa_tuning: [
+                self.variance_gamma,
+                self.cas_sharpness,
+                self.jitter_px[0],
+                self.jitter_px[1],
+            ],
         };
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&params));
 
@@ -164,6 +178,10 @@ impl<R> TemporalResolveGpu<R> {
                 texture_entry(4, inputs.motion_vectors),
                 texture_entry(5, inputs.reactive_mask),
                 buffer_entry(6, &self.params_buf),
+                etalon::BindGroupEntry {
+                    binding: 8,
+                    resource: etalon::BindingResource::Sampler(&self.history_sampler),
+                },
             ],
         });
         {

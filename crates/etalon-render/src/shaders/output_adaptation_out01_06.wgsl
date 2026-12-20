@@ -55,12 +55,29 @@ struct OutputAdaptationUniforms {
     harding_and_atlas_params: vec4<f32>,
 };
 
+// WP-SOTA-16: Frozen 64-byte ObserverLensUniform matching observer_lenses.rs byte-for-byte.
+struct ObserverLensUniform {
+    mode: u32,
+    flags: u32,
+    target_band_min_hz: f32,
+    target_band_max_hz: f32,
+    temp_min_k: f32,
+    temp_max_k: f32,
+    uv_sensitivity_gain: f32,
+    exposure_scale: f32,
+    geomagnetic_field_ut: vec4<f32>,
+    stokes_display_params: vec4<f32>, // x: dolp_gain, y: chroma_weight, z: unused, w: lut_strength [0,1]
+};
+
 @group(0) @binding(0) var u_sampler: sampler;
 @group(0) @binding(1) var u_current_tex: texture_2d<f32>;
 @group(0) @binding(2) var u_prev_tex: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> u_params: OutputAdaptationUniforms;
 // Accessed exclusively by `cs_output_adaptation_pass`; unused and omitted in WebGL2 VS/FS compilation.
 @group(0) @binding(4) var<storage, read_write> cs_output_pixels: array<vec4<f32>>;
+@group(0) @binding(5) var<uniform> u_observer_lens: ObserverLensUniform;
+@group(0) @binding(6) var u_aux_emf_tex: texture_2d<f32>;
+@group(0) @binding(7) var u_lut_3d: texture_3d<f32>;
 
 struct OutputVsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -619,6 +636,128 @@ fn oa_sample_webgl2_atlas_rec2020(uv: vec2<f32>, submode_id: u32) -> vec3<f32> {
     return select(shaded_2020, diag_2020, submode_id == 1u);
 }
 
+fn oa_cie_xyz_to_linear_srgb(xyz: vec3<f32>) -> vec3<f32> {
+    let c = max(xyz, vec3<f32>(0.0));
+    return max(
+        vec3<f32>(
+            dot(c, vec3<f32>(3.2404542, -1.5371385, -0.4985314)),
+            dot(c, vec3<f32>(-0.9692660, 1.8760108, 0.0415560)),
+            dot(c, vec3<f32>(0.0556434, -0.2040259, 1.0572252))
+        ),
+        vec3<f32>(0.0)
+    );
+}
+
+fn oa_input_to_linear_srgb(raw_rgb: vec3<f32>, flags: u32) -> vec3<f32> {
+    let is_xyz = (flags & OA_FLAG_INPUT_IS_CIE_XYZ) != 0u;
+    let is_2020 = (flags & OA_FLAG_INPUT_IS_REC2020) != 0u;
+    let from_xyz = oa_cie_xyz_to_linear_srgb(raw_rgb);
+    let from_2020 = oa_rec2020_to_linear_srgb(raw_rgb);
+    let direct_srgb = max(raw_rgb, vec3<f32>(0.0));
+    let non_xyz = select(direct_srgb, from_2020, is_2020);
+    return select(non_xyz, from_xyz, is_xyz);
+}
+
+fn oa_ironbow_ramp(t_in: f32) -> vec3<f32> {
+    let t = clamp(t_in, 0.0, 1.0) * 4.0;
+    let c0 = vec3<f32>(0.020, 0.010, 0.085);
+    let c1 = vec3<f32>(0.320, 0.045, 0.360);
+    let c2 = vec3<f32>(0.720, 0.140, 0.180);
+    let c3 = vec3<f32>(0.950, 0.480, 0.040);
+    let c4 = vec3<f32>(1.000, 0.960, 0.780);
+    if (t < 1.0) { return mix(c0, c1, t); }
+    if (t < 2.0) { return mix(c1, c2, t - 1.0); }
+    if (t < 3.0) { return mix(c2, c3, t - 2.0); }
+    return mix(c3, c4, clamp(t - 3.0, 0.0, 1.0));
+}
+
+// Colorblind-safe Okabe-Ito 8-stop palette matching observer_lenses.rs::okabe_ito_ramp.
+fn oa_okabe_ito_ramp(t_in: f32) -> vec3<f32> {
+    let t = clamp(t_in, 0.0, 1.0) * 7.0;
+    let c0 = vec3<f32>(0.015, 0.015, 0.025);
+    let c1 = vec3<f32>(0.000, 0.165, 0.445);
+    let c2 = vec3<f32>(0.095, 0.480, 0.780);
+    let c3 = vec3<f32>(0.000, 0.340, 0.175);
+    let c4 = vec3<f32>(0.620, 0.215, 0.410);
+    let c5 = vec3<f32>(0.680, 0.115, 0.000);
+    let c6 = vec3<f32>(0.780, 0.345, 0.000);
+    let c7 = vec3<f32>(0.880, 0.780, 0.065);
+    if (t < 1.0) { return mix(c0, c1, t); }
+    if (t < 2.0) { return mix(c1, c2, t - 1.0); }
+    if (t < 3.0) { return mix(c2, c3, t - 2.0); }
+    if (t < 4.0) { return mix(c3, c4, t - 3.0); }
+    if (t < 5.0) { return mix(c4, c5, t - 4.0); }
+    if (t < 6.0) { return mix(c5, c6, t - 5.0); }
+    return mix(c6, c7, clamp(t - 6.0, 0.0, 1.0));
+}
+
+fn oa_apply_observer_lens_and_lut_rec2020(uv: vec2<f32>, raw_rgb: vec3<f32>, flags: u32) -> vec3<f32> {
+    let aux = textureSampleLevel(u_aux_emf_tex, u_sampler, uv, 0.0);
+    let mode = u_observer_lens.mode;
+    let exp_s = select(1.0, max(u_observer_lens.exposure_scale, 1.0e-4), u_observer_lens.exposure_scale > 0.0);
+    var rgb_srgb = oa_input_to_linear_srgb(raw_rgb, flags);
+    var use_srgb_lens = false;
+
+    if (mode == 1u) {
+        // Pollinator / Avian UV (300-400 nm)
+        let uv_band = max(aux.r, 0.0) * max(u_observer_lens.uv_sensitivity_gain, 0.1);
+        rgb_srgb = vec3<f32>(
+            uv_band * 1.15,
+            0.45 * rgb_srgb.g + 0.15 * rgb_srgb.b,
+            0.55 * rgb_srgb.b + 0.65 * uv_band
+        ) * exp_s;
+        use_srgb_lens = true;
+    } else if (mode == 2u) {
+        // Thermal LWIR (8-14 um) radiometric ironbow scaled by temp_min_k..temp_max_k.
+        let t_min = max(u_observer_lens.temp_min_k, 1.0);
+        let t_span = max(u_observer_lens.temp_max_k - t_min, 1.0e-3);
+        let t_k = mix(270.0, 350.0, clamp(aux.g, 0.0, 1.0));
+        let t_norm = clamp((t_k - t_min) / t_span, 0.0, 1.0);
+        rgb_srgb = oa_ironbow_ramp(t_norm) * exp_s;
+        use_srgb_lens = true;
+    } else if (mode == 3u) {
+        // Stokes Polarization (DoLP + AoLP)
+        let dolp = clamp(aux.b * max(u_observer_lens.stokes_display_params.x, 1.0), 0.0, 1.5);
+        let aolp = (aux.a * 2.0 - 1.0) * OA_PI * 0.5;
+        let cw = clamp(u_observer_lens.stokes_display_params.y, 0.0, 1.0);
+        let hue = vec3<f32>(0.5 + 0.5 * cos(2.0 * aolp), 0.5 + 0.5 * sin(2.0 * aolp), 0.5 - 0.5 * cos(2.0 * aolp));
+        rgb_srgb = dolp * mix(vec3<f32>(1.0), hue, cw) * exp_s;
+        use_srgb_lens = true;
+    } else if (mode == 4u) {
+        // Geomagnetic Inclination computed from 3D dipole vector B = (Bx, By, Bz).
+        let luma = dot(rgb_srgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let b_vec = u_observer_lens.geomagnetic_field_ut.xyz;
+        let b_horiz = max(length(vec2<f32>(b_vec.x, b_vec.z)), 1.0e-5);
+        let dip_from_vec = atan2(b_vec.y, b_horiz);
+        let dip_rad = select(u_observer_lens.geomagnetic_field_ut.w, dip_from_vec, length(b_vec) > 1.0e-4);
+        let incl_t = clamp(0.5 + 0.5 * sin(dip_rad + uv.y * 2.4 - uv.x * 1.2 + aux.a), 0.0, 1.0);
+        rgb_srgb = mix(vec3<f32>(luma * 0.45), oa_okabe_ito_ramp(incl_t), 0.72) * exp_s;
+        use_srgb_lens = true;
+    } else if (mode == 5u) {
+        // Assistive Cross-Spectrum Lens (CVD-safe Okabe-Ito)
+        let band_t = clamp(max(aux.a, dot(rgb_srgb, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.0, 1.0);
+        rgb_srgb = oa_okabe_ito_ramp(band_t) * exp_s;
+        use_srgb_lens = true;
+    }
+
+    var rec2020 = select(
+        oa_input_to_rec2020(raw_rgb, flags),
+        oa_cie_xyz_to_rec2020(oa_linear_srgb_to_cie_xyz(rgb_srgb)),
+        use_srgb_lens
+    );
+
+    // Optional 32^3 3D LUT color grading (single-pass owner; strength in stokes_display_params.w).
+    let lut_w = clamp(u_observer_lens.stokes_display_params.w, 0.0, 1.0);
+    if (lut_w > 1.0e-4) {
+        let shaped = max(rec2020, vec3<f32>(0.0)) / (max(rec2020, vec3<f32>(0.0)) + vec3<f32>(1.0));
+        let uvw = clamp(shaped * (31.0 / 32.0) + vec3<f32>(0.5 / 32.0), vec3<f32>(0.5 / 32.0), vec3<f32>(31.5 / 32.0));
+        let graded_s = clamp(textureSampleLevel(u_lut_3d, u_sampler, uvw, 0.0).rgb, vec3<f32>(0.0), vec3<f32>(0.9995));
+        let graded_hdr = graded_s / max(vec3<f32>(1.0) - graded_s, vec3<f32>(5.0e-4));
+        rec2020 = mix(rec2020, graded_hdr, lut_w);
+    }
+    return rec2020;
+}
+
 fn evaluate_output_adaptation(uv_in: vec2<f32>, pixel_xy: vec2<f32>, aa_uv_fw: f32) -> vec4<f32> {
     let uv = clamp(uv_in, vec2<f32>(0.0), vec2<f32>(1.0));
     let mode_id = u32(u_params.mode_flags.x);
@@ -628,7 +767,8 @@ fn evaluate_output_adaptation(uv_in: vec2<f32>, pixel_xy: vec2<f32>, aa_uv_fw: f
 
     let hw_profile = oa_resolve_hw_profile(flags);
     let transfer_mode = oa_resolve_transfer_mode(mode_id, submode_id, flags);
-    let exposure_scale = u_params.exposure_dither_nits_frame.x;
+    // Prevent double exposure multiplication when ObserverLens modes 1..=5 already apply exposure_scale.
+    let exposure_scale = select(u_params.exposure_dither_nits_frame.x, 1.0, u_observer_lens.mode != 0u);
     let dither_strength = u_params.exposure_dither_nits_frame.y;
     let ref_white_nits = u_params.exposure_dither_nits_frame.z;
     let frame_index = u_params.exposure_dither_nits_frame.w;
@@ -640,7 +780,7 @@ fn evaluate_output_adaptation(uv_in: vec2<f32>, pixel_xy: vec2<f32>, aa_uv_fw: f
 
     if (mode_id == OA_MODE_OUT01_REC2020_HDR) {
         let src = textureSampleLevel(u_current_tex, u_sampler, uv, 0.0);
-        let rec2020_in = oa_input_to_rec2020(src.rgb, flags);
+        let rec2020_in = oa_apply_observer_lens_and_lut_rec2020(uv, src.rgb, flags);
         graded_2020 = oa_grade_and_tonemap_rec2020(rec2020_in, exposure_scale, wb_gains, tonemap_id);
         out_alpha = src.a;
     } else if (mode_id == OA_MODE_OUT02_FULLDOME_FISHEYE) {
@@ -656,20 +796,21 @@ fn evaluate_output_adaptation(uv_in: vec2<f32>, pixel_xy: vec2<f32>, aa_uv_fw: f
             let s3 = textureSampleLevel(u_current_tex, u_sampler, clamp(s_uv + vec2<f32>(0.25 * eps, -eps), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
             raw_dome = (s0 + s1 + s2 + s3) * 0.25;
         }
-        let rec2020_in = oa_input_to_rec2020(raw_dome, flags) * inside_dome;
+        let rec2020_in = oa_apply_observer_lens_and_lut_rec2020(s_uv, raw_dome, flags) * inside_dome;
         graded_2020 = oa_grade_and_tonemap_rec2020(rec2020_in, exposure_scale, wb_gains, tonemap_id) * inside_dome;
         out_alpha = inside_dome;
     } else if (mode_id == OA_MODE_OUT03_PLENOPTIC_QUILT) {
         let quilt_raw = oa_plenoptic_quilt_sample(uv, submode_id);
-        let rec2020_in = oa_input_to_rec2020(quilt_raw, flags);
+        let rec2020_in = oa_apply_observer_lens_and_lut_rec2020(uv, quilt_raw, flags);
         graded_2020 = oa_grade_and_tonemap_rec2020(rec2020_in, exposure_scale, wb_gains, tonemap_id);
     } else if (mode_id == OA_MODE_OUT04_FOVEATED_XR) {
         let fovea_2020 = oa_foveated_xr_sample(uv, submode_id, hw_profile, flags);
-        graded_2020 = oa_grade_and_tonemap_rec2020(fovea_2020, exposure_scale, wb_gains, tonemap_id);
+        let rec2020_in = oa_apply_observer_lens_and_lut_rec2020(uv, fovea_2020, OA_FLAG_INPUT_IS_REC2020);
+        graded_2020 = oa_grade_and_tonemap_rec2020(rec2020_in, exposure_scale, wb_gains, tonemap_id);
     } else if (mode_id == OA_MODE_OUT05_HARDING_TEMPORAL) {
         let curr_raw = textureSampleLevel(u_current_tex, u_sampler, uv, 0.0).rgb;
         let prev_raw = textureSampleLevel(u_prev_tex, u_sampler, uv, 0.0).rgb;
-        let curr_2020 = oa_input_to_rec2020(curr_raw, flags);
+        let curr_2020 = oa_apply_observer_lens_and_lut_rec2020(uv, curr_raw, flags);
         let curr_disp_2020 = oa_grade_and_tonemap_rec2020(curr_2020, exposure_scale, wb_gains, tonemap_id);
         let prev_disp_2020 = oa_decode_prev_to_rec2020(
             prev_raw,
@@ -688,7 +829,8 @@ fn evaluate_output_adaptation(uv_in: vec2<f32>, pixel_xy: vec2<f32>, aa_uv_fw: f
     } else {
         // OA_MODE_OUT06_WEBGL2_ATLAS (5u)
         let atlas_2020 = oa_sample_webgl2_atlas_rec2020(uv, submode_id);
-        graded_2020 = oa_grade_and_tonemap_rec2020(atlas_2020, exposure_scale, wb_gains, tonemap_id);
+        let rec2020_in = oa_apply_observer_lens_and_lut_rec2020(uv, atlas_2020, OA_FLAG_INPUT_IS_REC2020);
+        graded_2020 = oa_grade_and_tonemap_rec2020(rec2020_in, exposure_scale, wb_gains, tonemap_id);
     }
 
     let final_rgb = oa_encode_display(

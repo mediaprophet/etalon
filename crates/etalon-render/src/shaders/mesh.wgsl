@@ -132,7 +132,11 @@ struct AoUniform {
 
 struct AtmosphereUniform {
     fog_color_density: vec4<f32>, // linear RGB + extinction density
-    height: vec4<f32>, // base height, falloff, maximum opacity, enabled
+    height: vec4<f32>,            // base height, falloff, maximum opacity, enabled
+    wind_origin_temp: vec4<f32>,  // xyz = grid origin (m), w = ambient_temp_k
+    wind_dims_rh: vec4<f32>,      // xyz = grid extent (m), w = relative_humidity [0, 1]
+    wind_vel_gust: vec4<f32>,     // xyz = macro wind u (m/s), w = turbulence_intensity
+    wind_time_press: vec4<f32>,   // x = sim_time_s, y = pressure_trough_pa, z = buoyancy_scale, w = flags
 };
 @group(0) @binding(9) var<uniform> atmosphere: AtmosphereUniform;
 @group(0) @binding(10) var ibl_irradiance_cube: texture_cube<f32>;
@@ -738,12 +742,29 @@ fn vertex_main(
         }
     }
     if ((material.flags.z & 1u) != 0u) {
-        // Wind belongs to the material/render path: broad, slow canopy motion
-        // that fades near the ground and stays deterministic for a given frame.
+        // WP-SOTA-16 shared CorrelatedWindField advected curl/gust (`dot(world_pos.xz, u_hat) - |u| * t`).
         let height_weight = clamp(local_position.y * 0.8, 0.08, 1.0);
-        let time = camera._padding0.x;
-        local_position.x += sin(time * 1.35 + position.z * 0.62) * 0.12 * height_weight;
-        local_position.z += cos(time * 1.05 + position.x * 0.48) * 0.045 * height_weight;
+        let base_wind = atmosphere.wind_vel_gust.xyz;
+        let wind_speed = length(base_wind);
+        let sim_t = select(camera._padding0.x, atmosphere.wind_time_press.x, atmosphere.wind_time_press.x > 0.0);
+        let eff_wind = select(vec3<f32>(1.2, 0.0, 0.35), base_wind, wind_speed > 1.0e-4);
+        let eff_speed = max(length(eff_wind), 1.0e-4);
+        let xz_len = length(eff_wind.xz);
+        let u_hat = select(vec2<f32>(1.0, 0.0), eff_wind.xz / max(xz_len, 1.0e-5), xz_len > 1.0e-5);
+        let perp = vec2<f32>(-u_hat.y, u_hat.x);
+        let approx_world = (model * instance.world_from_local * vec4<f32>(local_position, 1.0)).xyz;
+        let rel_p = approx_world - atmosphere.wind_origin_temp.xyz;
+        let advected = dot(rel_p.xz, u_hat) - eff_speed * sim_t;
+        let cross_c = dot(rel_p.xz, perp);
+        let turb = select(0.25, clamp(atmosphere.wind_vel_gust.w, 0.0, 2.0), wind_speed > 1.0e-4);
+        let phase_a = advected * 0.27 + cross_c * 0.11;
+        let phase_b = advected * 0.61 - cross_c * 0.37 + rel_p.y * 0.23;
+        let gust_long = (0.65 * sin(phase_a) + 0.35 * cos(phase_b)) * turb;
+        let curl_lat = (0.55 * cos(phase_a * 0.85 + 1.1) - 0.45 * sin(cross_c * 0.43 - eff_speed * sim_t * 0.35)) * turb;
+        let bend_scale = clamp(eff_speed * 0.025, 0.0, 0.35) * height_weight;
+        let disp_xz = u_hat * (1.0 + 0.35 * gust_long) * bend_scale + perp * (0.22 * curl_lat * bend_scale);
+        local_position.x += disp_xz.x;
+        local_position.z += disp_xz.y;
     }
     let instance_model = model * instance.world_from_local;
     let world = (instance_model * vec4<f32>(local_position, 1.0)).xyz;

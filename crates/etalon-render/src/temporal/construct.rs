@@ -65,12 +65,13 @@ impl<R> TemporalResolveGpu<R> {
             label: Some("qualia-temporal-resolve-layout"),
             entries: &[
                 float_texture_entry(0),
-                float_texture_entry(1),
+                filterable_float_texture_entry(1),
                 float_texture_entry(2),
                 float_texture_entry(3),
                 float_texture_entry(4),
                 float_texture_entry(5),
                 uniform_entry(6, PARAMS_BYTES),
+                filtering_sampler_entry(8),
             ],
         });
         let publish_depth_layout =
@@ -114,6 +115,16 @@ impl<R> TemporalResolveGpu<R> {
             address_mode_w: etalon::AddressMode::ClampToEdge,
             mag_filter: etalon::FilterMode::Nearest,
             min_filter: etalon::FilterMode::Nearest,
+            mipmap_filter: etalon::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let history_sampler = device.create_sampler(&etalon::SamplerDescriptor {
+            label: Some("qualia-temporal-history-catmull-rom-sampler"),
+            address_mode_u: etalon::AddressMode::ClampToEdge,
+            address_mode_v: etalon::AddressMode::ClampToEdge,
+            address_mode_w: etalon::AddressMode::ClampToEdge,
+            mag_filter: etalon::FilterMode::Linear,
+            min_filter: etalon::FilterMode::Linear,
             mipmap_filter: etalon::MipmapFilterMode::Nearest,
             ..Default::default()
         });
@@ -185,6 +196,7 @@ impl<R> TemporalResolveGpu<R> {
             params_buf,
             depth_producer_params_buf,
             depth_sampler,
+            history_sampler,
             output_params_buf,
             history_texture,
             history_view,
@@ -196,6 +208,9 @@ impl<R> TemporalResolveGpu<R> {
             history_depth_view,
             width,
             height,
+            variance_gamma: 1.35,
+            cas_sharpness: 0.0,
+            jitter_px: [0.0, 0.0],
             history_valid: false,
             resolved_ready: false,
             submission_state: TemporalSubmissionState::Idle,

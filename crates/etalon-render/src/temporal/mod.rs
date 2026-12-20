@@ -12,7 +12,7 @@ const DEPTH_HISTORY_FORMAT: etalon::TextureFormat = etalon::TextureFormat::Rgba1
 const DEPTH_DISOCCLUSION_THRESHOLD: f32 = 0.01;
 const MAX_MOTION_FOR_HISTORY: f32 = 2.0;
 const MAX_HISTORY_WEIGHT: f32 = 0.9;
-const PARAMS_BYTES: u64 = 32;
+const PARAMS_BYTES: u64 = 48;
 const OUTPUT_PARAMS_BYTES: u64 = 32;
 const DEPTH_PRODUCER_PARAMS_BYTES: u64 = 16;
 const LINEAR_DEPTH_FORMAT: etalon::TextureFormat = etalon::TextureFormat::Rgba16Float;
@@ -22,6 +22,7 @@ const LINEAR_DEPTH_FORMAT: etalon::TextureFormat = etalon::TextureFormat::Rgba16
 struct TemporalParams {
     viewport: [f32; 4],
     controls: [f32; 4],
+    taa_tuning: [f32; 4],
 }
 
 #[repr(C)]
@@ -136,6 +137,7 @@ pub struct TemporalResolveGpu<R> {
     params_buf: etalon::Buffer,
     depth_producer_params_buf: etalon::Buffer,
     depth_sampler: etalon::Sampler,
+    history_sampler: etalon::Sampler,
     output_params_buf: etalon::Buffer,
     history_texture: etalon::Texture,
     history_view: etalon::TextureView,
@@ -147,6 +149,9 @@ pub struct TemporalResolveGpu<R> {
     history_depth_view: etalon::TextureView,
     width: u32,
     height: u32,
+    variance_gamma: f32,
+    cas_sharpness: f32,
+    jitter_px: [f32; 2],
     history_valid: bool,
     resolved_ready: bool,
     submission_state: TemporalSubmissionState,

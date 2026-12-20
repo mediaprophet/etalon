@@ -47,11 +47,33 @@ pub(super) fn float_texture_entry(binding: u32) -> etalon::BindGroupLayoutEntry 
     }
 }
 
+pub(super) fn filterable_float_texture_entry(binding: u32) -> etalon::BindGroupLayoutEntry {
+    etalon::BindGroupLayoutEntry {
+        binding,
+        visibility: etalon::ShaderStages::FRAGMENT,
+        ty: etalon::BindingType::Texture {
+            sample_type: etalon::TextureSampleType::Float { filterable: true },
+            view_dimension: etalon::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 pub(super) fn sampler_entry(binding: u32) -> etalon::BindGroupLayoutEntry {
     etalon::BindGroupLayoutEntry {
         binding,
         visibility: etalon::ShaderStages::FRAGMENT,
         ty: etalon::BindingType::Sampler(etalon::SamplerBindingType::NonFiltering),
+        count: None,
+    }
+}
+
+pub(super) fn filtering_sampler_entry(binding: u32) -> etalon::BindGroupLayoutEntry {
+    etalon::BindGroupLayoutEntry {
+        binding,
+        visibility: etalon::ShaderStages::FRAGMENT,
+        ty: etalon::BindingType::Sampler(etalon::SamplerBindingType::Filtering),
         count: None,
     }
 }

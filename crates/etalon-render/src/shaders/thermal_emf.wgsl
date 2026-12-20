@@ -70,10 +70,12 @@ struct ThermalEnvUniform {
     dt_s: f32,
     node_count: u32,
     waveband_profile_id: u32,
-    pad0: u32,
+    pad0: u32, // bit 0: wind convection h_c(u), bit 1: Magnus/Jarvis latent evap LE
     pad1: u32,
     pad2: u32,
     thermal_band_params: vec4<f32>,
+    wind_and_humidity: vec4<f32>, // x: wind_speed_m_s, y: relative_humidity [0,1], z: plume_height_m, w: h_min
+    evap_params: vec4<f32>,       // x: r_a0, y: k_u, z: stomatal_r_s, w: moisture_evap_scale
 };
 
 @group(0) @binding(0) var<uniform> env: ThermalEnvUniform;
@@ -90,10 +92,25 @@ const PLANCK_C1: f32 = 1.191043e8;
 const PLANCK_C2: f32 = 14387.769;
 const FLAG_EXPOSED_SURFACE: u32 = 1u;
 const FLAG_COUPLED_NEIGHBOR: u32 = 2u;
+const ENV_FLAG_WIND_CONVECTION: u32 = 1u;
+const ENV_FLAG_LATENT_EVAP: u32 = 2u;
 
 fn pow4_f32(x: f32) -> f32 {
     let x2 = x * x;
     return x2 * x2;
+}
+
+fn magnus_es_pa(temp_k: f32) -> f32 {
+    let tc = clamp(temp_k, 150.0, 400.0) - 273.15;
+    return 610.78 * exp((17.27 * tc) / max(tc + 237.3, 1.0));
+}
+
+fn wind_convective_h(t_s: f32, t_a: f32, wind_speed: f32, h_min: f32) -> f32 {
+    let dt_abs = abs(t_s - t_a);
+    let h_nat = select(0.0, 1.31 * pow(max(dt_abs, 1.0e-8), 0.33333334), dt_abs > 1.0e-8);
+    let h_forced = 5.7 + 3.8 * max(wind_speed, 0.0);
+    let h_floor = clamp(h_min, 0.0, 250.0);
+    return clamp(max(h_floor, sqrt(h_nat * h_nat + h_forced * h_forced)), 0.0, 250.0);
 }
 
 fn planck_band_radiance(wavelength_um: f32, temp_k: f32) -> f32 {
@@ -160,12 +177,27 @@ fn cs_thermal_emf_step(@builtin(global_invocation_id) gid: vec3<u32>) {
         p_abs + eps_lwir * STEFAN_BOLTZMANN * (t_sky4 - t_s4),
         exposed
     );
+    let use_wind_h = (env.pad0 & ENV_FLAG_WIND_CONVECTION) != 0u;
+    let h_eff = select(
+        max(topo.h_conv_w_m2_k, 0.0),
+        wind_convective_h(t_s, env.ambient_temp_k, env.wind_and_humidity.x, env.wind_and_humidity.w),
+        use_wind_h
+    );
     let q_conv = select(
         0.0,
-        -max(topo.h_conv_w_m2_k, 0.0) * (t_s - env.ambient_temp_k),
+        -h_eff * (t_s - env.ambient_temp_k),
         exposed
     );
-    var q_total_w = (q_rad_net + q_conv) * max(topo.area_m2, 0.0);
+    var q_latent = 0.0;
+    if (exposed && (env.pad0 & ENV_FLAG_LATENT_EVAP) != 0u && m.moisture_turgor_ratio > 1.0e-4) {
+        let rh = clamp(env.wind_and_humidity.y, 0.0, 1.0);
+        let vpd = max(magnus_es_pa(t_s) - rh * magnus_es_pa(env.ambient_temp_k), 0.0);
+        let r_a = max(env.evap_params.x, 1.0e-4) / (1.0 + max(env.evap_params.y, 0.0) * max(env.wind_and_humidity.x, 0.0));
+        let denom = max(r_a + max(env.evap_params.z, 0.0), 1.0e-4);
+        let le_raw = ((1.225 * 1005.0 / 66.5) * vpd / denom) * clamp(m.moisture_turgor_ratio, 0.0, 1.0) * max(env.evap_params.w, 0.0);
+        q_latent = -max(le_raw, 0.0);
+    }
+    var q_total_w = (q_rad_net + q_conv + q_latent) * max(topo.area_m2, 0.0);
 
     // Symmetric Fourier conduction between coupled node pair (reads previous-step matter_in).
     if (coupled) {

@@ -90,6 +90,12 @@ pub const RT_RAY_QUERY_GI_WGSL: &str = include_str!("rt_ray_query_gi.wgsl");
 pub const THERMAL_EMF_WGSL: &str = include_str!("thermal_emf.wgsl");
 pub const COHORT_DEFORM_WGSL: &str = include_str!("cohort_deform.wgsl");
 pub const MESHLET_CUT_WGSL: &str = include_str!("meshlet_cut.wgsl");
+pub const WIND_FIELD_WGSL: &str = include_str!("wind_field.wgsl");
+pub const FROXEL_VOLUMETRIC_FOG_WGSL: &str = include_str!("froxel_volumetric_fog.wgsl");
+pub const FROXEL_COMPOSITE_WGSL: &str = include_str!("froxel_composite.wgsl");
+pub const REFRACTION_GLASS_WGSL: &str = include_str!("refraction_glass.wgsl");
+pub const POST_OPTICS_WGSL: &str = include_str!("post_optics.wgsl");
+pub const AUTO_EXPOSURE_HISTOGRAM_WGSL: &str = include_str!("auto_exposure_histogram.wgsl");
 
 pub fn etalon_render_wesl_registry(
 ) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
@@ -185,7 +191,7 @@ mod emf_tests {
             ("EmfWaveState", 80u32),
             ("SpectralOpticalBands", 96u32),
             ("ThermalNodeTopology", 48u32),
-            ("ThermalEnvUniform", 80u32),
+            ("ThermalEnvUniform", 112u32),
         ] {
             let (_, ty) = module
                 .types
@@ -307,6 +313,15 @@ mod emf_tests {
             ("thermal_emf", super::THERMAL_EMF_WGSL),
             ("cohort_deform", super::COHORT_DEFORM_WGSL),
             ("meshlet_cut", super::MESHLET_CUT_WGSL),
+            ("wind_field", super::WIND_FIELD_WGSL),
+            ("froxel_volumetric_fog", super::FROXEL_VOLUMETRIC_FOG_WGSL),
+            ("froxel_composite", super::FROXEL_COMPOSITE_WGSL),
+            ("refraction_glass", super::REFRACTION_GLASS_WGSL),
+            ("post_optics", super::POST_OPTICS_WGSL),
+            (
+                "auto_exposure_histogram",
+                super::AUTO_EXPOSURE_HISTOGRAM_WGSL,
+            ),
         ];
 
         for (name, src) in catalog {
@@ -345,6 +360,7 @@ mod emf_tests {
                     | "slab_ao_prepass"
                     | "biome_grass"
                     | "foliage_lod"
+                    | "froxel_composite"
             ) {
                 let constants = prism::back::PipelineConstants::default();
                 let (lowered_module, lowered_info) =
@@ -450,6 +466,18 @@ mod emf_tests {
                 "svt_feedback_fs",
                 super::SVT_FEEDBACK_WGSL,
                 "fragment_main",
+                prism::ShaderStage::Fragment,
+            ),
+            (
+                "froxel_composite_vs",
+                super::FROXEL_COMPOSITE_WGSL,
+                "vs_froxel_composite",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "froxel_composite_fs",
+                super::FROXEL_COMPOSITE_WGSL,
+                "fs_froxel_composite",
                 prism::ShaderStage::Fragment,
             ),
         ] {
@@ -570,6 +598,9 @@ fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32> {
             ("terrain", super::TERRAIN_WGSL),
             ("terrain_shadow", super::TERRAIN_SHADOW_WGSL),
             ("terrain_ao_prepass", super::TERRAIN_AO_PREPASS_WGSL),
+            ("biome_grass", super::BIOME_GRASS_WGSL),
+            ("refraction_glass", super::REFRACTION_GLASS_WGSL),
+            ("post_optics", super::POST_OPTICS_WGSL),
         ];
         for (label, wgsl) in product_passes {
             let module = prism::front::wgsl::parse_str(wgsl)
@@ -671,5 +702,92 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             assert!(holo_fs.source.starts_with("#version 300 es"));
             assert!(holo_fs.source.contains("gl_FragDepth"));
         }
+    }
+
+    #[test]
+    fn wp_sota_16_shaders_match_frozen_abi_and_member_offsets() {
+        let check_shader = |wgsl: &str, label: &str, specs: &[(&str, u32, &[u32])]| {
+            let module = prism::front::wgsl::parse_str(wgsl)
+                .unwrap_or_else(|e| panic!("{label} parse failed: {e}"));
+            prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{label} Prism validation failed: {e:?}"));
+            for &(name, expected_span, expected_offsets) in specs {
+                let (_, ty) = module
+                    .types
+                    .iter()
+                    .find(|(_, ty)| ty.name.as_deref() == Some(name))
+                    .unwrap_or_else(|| panic!("missing struct `{name}` in `{label}`"));
+                let prism::TypeInner::Struct { members, span } = &ty.inner else {
+                    panic!("expected struct `{name}` in `{label}`");
+                };
+                assert_eq!(*span, expected_span, "`{label}`::{name} span mismatch");
+                assert_eq!(
+                    members.len(),
+                    expected_offsets.len(),
+                    "`{label}`::{name} member count mismatch"
+                );
+                for (member, &off) in members.iter().zip(expected_offsets.iter()) {
+                    assert_eq!(member.offset, off, "`{label}`::{name} member offset mismatch");
+                }
+            }
+        };
+
+        check_shader(
+            super::WIND_FIELD_WGSL,
+            "wind_field.wgsl",
+            &[
+                ("FluidPressureField", 48, &[0, 16, 32]),
+                ("InstructiveDirectionEnvelope", 64, &[0, 16, 32, 48]),
+                ("AtmosphereWindExtension", 64, &[0, 16, 32, 48]),
+            ],
+        );
+        check_shader(
+            super::FROXEL_VOLUMETRIC_FOG_WGSL,
+            "froxel_volumetric_fog.wgsl",
+            &[
+                (
+                    "FroxelFogUniform",
+                    224,
+                    &[0, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208],
+                ),
+                ("SunShadowCascade", 80, &[0, 64]),
+            ],
+        );
+        check_shader(
+            super::POST_OPTICS_WGSL,
+            "post_optics.wgsl",
+            &[("PostOpticsUniform", 96, &[0, 16, 32, 48, 64, 80])],
+        );
+        check_shader(
+            super::AUTO_EXPOSURE_HISTOGRAM_WGSL,
+            "auto_exposure_histogram.wgsl",
+            &[
+                ("AutoExposureUniform", 48, &[0, 16, 32]),
+                ("AutoExposureSummaryGpu", 16, &[0, 4, 8, 12]),
+            ],
+        );
+        check_shader(
+            super::TEMPORAL_RESOLVE_WGSL,
+            "temporal_resolve.wgsl",
+            &[("TemporalParams", 48, &[0, 16, 32])],
+        );
+        check_shader(
+            crate::output_adaptation::OUTPUT_ADAPTATION_WGSL,
+            "output_adaptation_out01_06.wgsl",
+            &[(
+                "ObserverLensUniform",
+                64,
+                &[0, 4, 8, 12, 16, 20, 24, 28, 32, 48],
+            )],
+        );
+        check_shader(
+            super::MESH_WGSL,
+            "mesh.wgsl",
+            &[("AtmosphereUniform", 96, &[0, 16, 32, 48, 64, 80])],
+        );
     }
 }

@@ -613,7 +613,12 @@ pub fn validate_reciprocal_topology(
     Ok(())
 }
 
-/// Uniform environment driving the GPU `thermal_emf.wgsl` radiative-thermal compute pass (80 B).
+/// `ThermalEnvUniform::pad0` bit 0: enable wind-coupled mixed natural+forced convection `h_c(u)`.
+pub const THERMAL_ENV_FLAG_WIND_CONVECTION: u32 = 1 << 0;
+/// `ThermalEnvUniform::pad0` bit 1: enable Magnus/Jarvis evaporative/stomatal latent heat flux `LE`.
+pub const THERMAL_ENV_FLAG_LATENT_EVAP: u32 = 1 << 1;
+
+/// Uniform environment driving the GPU `thermal_emf.wgsl` radiative-thermal compute pass (112 B).
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct ThermalEnvUniform {
@@ -624,15 +629,20 @@ pub struct ThermalEnvUniform {
     pub dt_s: f32,
     pub node_count: u32,
     pub waveband_profile_id: u32,
+    /// Coupling flags (`THERMAL_ENV_FLAG_WIND_CONVECTION | THERMAL_ENV_FLAG_LATENT_EVAP`; `0` = legacy calm).
     pub pad0: u32,
     pub pad1: u32,
     pub pad2: u32,
     /// `[lambda6_center_um, delta_lambda6_um, lambda7_center_um, delta_lambda7_um]` from the
     /// active [`WavebandProfile`].
     pub thermal_band_params: [f32; 4],
+    /// `[wind_speed_m_s, relative_humidity, plume_height_m, h_min_w_m2_k]` (`WP-SOTA-16`).
+    pub wind_and_humidity: [f32; 4],
+    /// `[r_a0_s_m, k_u_s_m, stomatal_r_s_m, moisture_evap_scale]` (`WP-SOTA-16`).
+    pub evap_params: [f32; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<ThermalEnvUniform>() == 80);
+const _: () = assert!(core::mem::size_of::<ThermalEnvUniform>() == 112);
 const _: () = assert!(core::mem::align_of::<ThermalEnvUniform>() == 16);
 
 impl ThermalEnvUniform {
@@ -655,7 +665,28 @@ impl ThermalEnvUniform {
             pad1: 0,
             pad2: 0,
             thermal_band_params: WavebandProfile::BROADBAND_SOLAR_THERMAL.thermal_band_params(),
+            wind_and_humidity: [0.0, 0.45, 2.0, 1.0],
+            evap_params: [80.0, 0.5, 40.0, 1.0],
         }
+    }
+
+    /// Enables `WP-SOTA-16` wind-coupled forced convection and/or Magnus/Jarvis evaporative cooling.
+    #[allow(clippy::too_many_arguments)]
+    pub const fn with_wind_and_evap(
+        mut self,
+        wind_speed_m_s: f32,
+        relative_humidity: f32,
+        plume_height_m: f32,
+        h_min_w_m2_k: f32,
+        r_a0: f32,
+        k_u: f32,
+        stomatal_r_s: f32,
+        flags: u32,
+    ) -> Self {
+        self.pad0 = flags;
+        self.wind_and_humidity = [wind_speed_m_s, relative_humidity, plume_height_m, h_min_w_m2_k];
+        self.evap_params = [r_a0, k_u, stomatal_r_s, 1.0];
+        self
     }
 
     /// Bind an arbitrary validated [`WavebandProfile`] so Planck emission uses its configured bands.
@@ -720,7 +751,46 @@ impl ThermalEnvUniform {
                 self.thermal_band_params[3],
                 self.thermal_band_params[3] > 0.0,
             ),
+            (
+                "wind_speed_m_s",
+                self.wind_and_humidity[0],
+                self.wind_and_humidity[0] >= 0.0,
+            ),
+            (
+                "relative_humidity",
+                self.wind_and_humidity[1],
+                (0.0..=1.0).contains(&self.wind_and_humidity[1]),
+            ),
+            (
+                "plume_height_m",
+                self.wind_and_humidity[2],
+                self.wind_and_humidity[2] >= 0.0,
+            ),
+            (
+                "h_min_w_m2_k",
+                self.wind_and_humidity[3],
+                (0.0..=250.0).contains(&self.wind_and_humidity[3]),
+            ),
+            ("evap_r_a0", self.evap_params[0], self.evap_params[0] > 0.0),
+            ("evap_k_u", self.evap_params[1], self.evap_params[1] >= 0.0),
+            (
+                "evap_stomatal_r_s",
+                self.evap_params[2],
+                self.evap_params[2] >= 0.0,
+            ),
+            (
+                "evap_moisture_scale",
+                self.evap_params[3],
+                self.evap_params[3] >= 0.0,
+            ),
         ];
+        const KNOWN_FLAGS: u32 = THERMAL_ENV_FLAG_WIND_CONVECTION | THERMAL_ENV_FLAG_LATENT_EVAP;
+        if (self.pad0 & !KNOWN_FLAGS) != 0 {
+            return Err(SpectralConservationError::InvalidEnvironment {
+                field: "flags",
+                value: self.pad0 as f32,
+            });
+        }
         for &(field, value, valid) in checks {
             if !value.is_finite() || !valid {
                 return Err(SpectralConservationError::InvalidEnvironment { field, value });
@@ -1138,12 +1208,39 @@ fn eval_node_heat_rate_w(
     } else {
         0.0
     };
+    let h_eff = if (env.pad0 & THERMAL_ENV_FLAG_WIND_CONVECTION) != 0 {
+        f64::from(crate::correlated_wind::convective_heat_transfer_h(
+            t_s as f32,
+            env.ambient_temp_k,
+            env.wind_and_humidity[0],
+            env.wind_and_humidity[3],
+        ))
+    } else {
+        f64::from(topo.h_conv_w_m2_k)
+    };
     let q_conv = if exposed {
-        -f64::from(topo.h_conv_w_m2_k) * (t_s - t_amb)
+        -h_eff * (t_s - t_amb)
     } else {
         0.0
     };
-    let mut q_total_w = (q_rad_net + q_conv) * f64::from(topo.area_m2);
+    let q_latent = if exposed
+        && (env.pad0 & THERMAL_ENV_FLAG_LATENT_EVAP) != 0
+        && m.moisture_turgor_ratio > 1.0e-4
+    {
+        let le = crate::correlated_wind::evaporative_latent_flux_w_m2(
+            t_s as f32,
+            env.ambient_temp_k,
+            env.wind_and_humidity[1],
+            env.wind_and_humidity[0],
+            env.evap_params[0],
+            env.evap_params[1],
+            env.evap_params[2],
+        );
+        -f64::from(le * m.moisture_turgor_ratio.clamp(0.0, 1.0) * env.evap_params[3].max(0.0))
+    } else {
+        0.0
+    };
+    let mut q_total_w = (q_rad_net + q_conv + q_latent) * f64::from(topo.area_m2);
 
     if coupled {
         let j = topo.coupled_node_index as usize;
@@ -1426,7 +1523,7 @@ mod tests {
             72
         );
         assert_eq!(core::mem::offset_of!(EmfWaveState, waveband_profile_id), 76);
-        assert_eq!(core::mem::size_of::<ThermalEnvUniform>(), 80);
+        assert_eq!(core::mem::size_of::<ThermalEnvUniform>(), 112);
     }
 
     #[test]
