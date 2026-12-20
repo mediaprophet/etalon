@@ -69,8 +69,8 @@ impl<R> MeshBuffers<R> {
         };
         let vertex_ro = |label, contents, allow_storage| {
             let mut usage = etalon::BufferUsages::VERTEX | etalon::BufferUsages::COPY_DST;
-            if allow_storage {
-                usage |= storage_flag;
+            if allow_storage && !storage_flag.is_empty() {
+                usage |= storage_flag | etalon::BufferUsages::COPY_SRC;
             }
             device.create_buffer_init(&etalon::util::BufferInitDescriptor {
                 label: Some(label),

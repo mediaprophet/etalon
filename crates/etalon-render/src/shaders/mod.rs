@@ -88,6 +88,8 @@ pub const SSR_HIZ_WGSL: &str = include_str!("ssr_hiz.wgsl");
 pub const RT_BVH_GI_WGSL: &str = include_str!("rt_bvh_gi.wgsl");
 pub const RT_RAY_QUERY_GI_WGSL: &str = include_str!("rt_ray_query_gi.wgsl");
 pub const THERMAL_EMF_WGSL: &str = include_str!("thermal_emf.wgsl");
+pub const COHORT_DEFORM_WGSL: &str = include_str!("cohort_deform.wgsl");
+pub const MESHLET_CUT_WGSL: &str = include_str!("meshlet_cut.wgsl");
 
 pub fn etalon_render_wesl_registry(
 ) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
@@ -103,6 +105,72 @@ pub fn etalon_render_wesl_registry(
 
 #[cfg(test)]
 mod emf_tests {
+    #[test]
+    fn cohort_deform_and_meshlet_cut_shaders_match_frozen_abi() {
+        let deform_mod = prism::front::wgsl::parse_str(super::COHORT_DEFORM_WGSL).unwrap();
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
+        )
+        .validate(&deform_mod)
+        .unwrap();
+        for (name, expected_span, expected_offsets) in [
+            (
+                "CohortDescriptor",
+                32u32,
+                &[0u32, 4, 8, 12, 16, 20, 24, 28][..],
+            ),
+            ("CohortDeformUniform", 64u32, &[0u32, 16, 32, 48][..]),
+            ("CohortRestVertexGpu", 64u32, &[0u32, 16, 32, 48][..]),
+        ] {
+            let (_, ty) = deform_mod
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing struct `{name}` in cohort_deform.wgsl"));
+            let prism::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("expected struct for `{name}`");
+            };
+            assert_eq!(*span, expected_span, "{name} WGSL storage ABI span");
+            assert_eq!(members.len(), expected_offsets.len(), "{name} member count");
+            for (member, &off) in members.iter().zip(expected_offsets.iter()) {
+                assert_eq!(member.offset, off, "{name} member offset mismatch");
+            }
+        }
+
+        let cut_mod = prism::front::wgsl::parse_str(super::MESHLET_CUT_WGSL).unwrap();
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
+        )
+        .validate(&cut_mod)
+        .unwrap();
+        for (name, expected_span, expected_offsets) in [
+            ("MeshletClusterGpu", 80u32, &[0u32, 16, 32, 48, 64][..]),
+            ("MeshletCutUniform", 64u32, &[0u32, 16, 32, 48][..]),
+            ("DrawIndexedIndirectCommand", 20u32, &[0u32, 4, 8, 12, 16][..]),
+            (
+                "MeshletCutCounters",
+                32u32,
+                &[0u32, 4, 8, 12, 16, 20, 24, 28][..],
+            ),
+        ] {
+            let (_, ty) = cut_mod
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing struct `{name}` in meshlet_cut.wgsl"));
+            let prism::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("expected struct for `{name}`");
+            };
+            assert_eq!(*span, expected_span, "{name} WGSL storage ABI span");
+            assert_eq!(members.len(), expected_offsets.len(), "{name} member count");
+            for (member, &off) in members.iter().zip(expected_offsets.iter()) {
+                assert_eq!(member.offset, off, "{name} member offset mismatch");
+            }
+        }
+    }
+
     #[test]
     fn thermal_emf_shader_matches_frozen_matter64_and_emf_wave_state_abi() {
         let module = prism::front::wgsl::parse_str(super::THERMAL_EMF_WGSL).unwrap();
@@ -237,6 +305,8 @@ mod emf_tests {
             ("rt_bvh_gi", super::RT_BVH_GI_WGSL),
             ("rt_ray_query_gi", super::RT_RAY_QUERY_GI_WGSL),
             ("thermal_emf", super::THERMAL_EMF_WGSL),
+            ("cohort_deform", super::COHORT_DEFORM_WGSL),
+            ("meshlet_cut", super::MESHLET_CUT_WGSL),
         ];
 
         for (name, src) in catalog {

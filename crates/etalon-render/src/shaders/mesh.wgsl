@@ -640,6 +640,7 @@ struct VertexOutput {
     @location(5) world_position: vec3<f32>,
     @interpolate(flat) @location(6) semantic_id: vec2<u32>,
     @interpolate(flat) @location(7) instance_index: u32,
+    @interpolate(flat) @location(8) meshlet_lod_tag: u32,
 };
 
 fn pga_dq_rotate_vector(r: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -756,6 +757,7 @@ fn vertex_main(
     );
     output.semantic_id = instance.semantic_id;
     output.instance_index = instance_index;
+    output.meshlet_lod_tag = instance._padding;
     output.color = color;
     output.uv0 = uv0;
     let camera_eye = camera._padding0.yzw;
@@ -1565,6 +1567,26 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let grid_line = smoothstep(0.6, 1.4, edge_px);
             let shaded = band_col * (0.28 + 0.72 * grid_line);
             return vec4<f32>(shaded, alpha);
+        }
+        let lod_nibble = input.meshlet_lod_tag & 0xFu;
+        if (lod_nibble != 0u) {
+            let lod_idx = lod_nibble - 1u;
+            let cluster_id = (input.meshlet_lod_tag >> 8u) & 0xFFFFu;
+            var h = cluster_id ^ 0x9e3779b9u;
+            h = (h ^ (h >> 16u)) * 0x7feb352du;
+            h = (h ^ (h >> 15u)) * 0x846ca68bu;
+            h = h ^ (h >> 16u);
+            let cluster_hash = f32(h & 0xFFFFu) / 65535.0;
+            let cluster_shade = 0.78 + 0.24 * cluster_hash;
+            var lod_col = vec3<f32>(0.20, 0.50, 0.96); // LOD3+ cobalt
+            if (lod_idx == 0u) {
+                lod_col = vec3<f32>(0.14, 0.86, 0.34); // LOD0 emerald
+            } else if (lod_idx == 1u) {
+                lod_col = vec3<f32>(0.90, 0.84, 0.16); // LOD1 gold
+            } else if (lod_idx == 2u) {
+                lod_col = vec3<f32>(0.96, 0.44, 0.14); // LOD2 orange
+            }
+            return vec4<f32>(clamp(lod_col * cluster_shade, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
         }
         return vec4<f32>(0.14, 0.84, 0.28, alpha);
     }

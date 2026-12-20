@@ -103,6 +103,7 @@ pub mod geo_viewport;
 pub mod gpu_timestamp_profiler;
 pub mod ibl_cubemap;
 pub mod live_presence;
+pub mod meshlet_dag;
 pub mod prism_webgl2;
 pub mod shaders;
 pub mod skeletal;
@@ -127,6 +128,16 @@ pub use gpu_timestamp_profiler::GpuTimestampProfiler;
 pub use gpu_timestamp_profiler::{
     decode_timestamp_pairs_to_report, GpuFrameTimingReport, GpuPassTimingSample,
     TARGET_FRAME_BUDGET_MS,
+};
+pub use meshlet_dag::{
+    cpu_select_meshlet_cut, euler_bernoulli_cantilever_deflection_m,
+    euler_bernoulli_cantilever_state_m, euler_bernoulli_deformed_vertex_pos_m,
+    meshlet_error_threshold_px_for_tier, meshlet_projection_scale, pack_meshlet_lod_tag,
+    project_meshlet_error_px, validate_meshlet_clusters_monotonic, CohortDeformUniform,
+    CohortDescriptor, CohortRestVertexGpu, CohortValidationError, MeshletClusterGpu,
+    MeshletCutCountersGpu, MeshletCutUniform, MeshletValidationError,
+    COHORT_FLAG_ACOUSTIC_EMITTER, COHORT_FLAG_THERMAL_ACTIVE, COHORT_FLAG_WIND_COUPLED,
+    COHORT_KNOWN_FLAGS, MESHLET_ROOT_ERROR_SENTINEL,
 };
 pub use spectral::matter64_emf::{
     EmfWaveState, Matter64Record, SpectralConservationError, SpectralOpticalBands,
