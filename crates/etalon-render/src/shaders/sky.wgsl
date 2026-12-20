@@ -152,13 +152,14 @@ fn vertex_main(@builtin(vertex_index) index: u32) -> VertexOutput {
         camera.view_projection[1].y,
         camera.view_projection[2].y
     );
-    let vertical_scale = max(length(vertical), 1.0e-5);
-    let aspect = vertical_scale / max(length(horizontal), 1.0e-5);
-    let tan_half_fov = 1.0 / vertical_scale;
+    let fx = max(dot(horizontal, right), 1.0e-5);
+    let fy = max(dot(vertical, up), 1.0e-5);
+    let cx = -dot(horizontal, forward);
+    let cy = -dot(vertical, forward);
 
     var output: VertexOutput;
     output.position = vec4<f32>(ndc, 1.0, 1.0);
-    output.ray = forward + right * (ndc.x * aspect * tan_half_fov) + up * (ndc.y * tan_half_fov);
+    output.ray = forward + right * ((ndc.x + cx) / fx) + up * ((ndc.y + cy) / fy);
     return output;
 }
 
@@ -170,10 +171,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let ambient = clamp(camera.rest[2].w, 0.0, 1.0);
     let daylight = smoothstep(0.08, 0.36, ambient);
 
-    // 4 stratified visible wavelengths across [425..650] nm with subtle per-pixel IGN stratification
-    let ign = fract(52.9829189 * fract(dot(input.position.xy, vec2<f32>(0.06711056, 0.00583715))));
-    let jitter_nm = (ign - 0.5) * 14.0;
-    let lambdas_nm = vec4<f32>(648.0, 558.0, 488.0, 428.0) + vec4<f32>(jitter_nm);
+    // 4 stratified visible wavelengths across [428..648] nm (world-ray invariant across multi-frustum tiles)
+    let lambdas_nm = vec4<f32>(648.0, 558.0, 488.0, 428.0);
 
     // Extraterrestrial solar (5778 K) + nocturnal airglow/starlight (4300 K + 557.7 nm OI green airglow)
     let solar_toa4 = emf_planck4(lambdas_nm, 5778.0, 5778.0) * (max(sun_radiance, 0.15) * 1.65 * daylight);
@@ -256,9 +255,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let cloud_apparent4 = mix(rad4, cloud_lit4, aerial_fade4);
     rad4 = mix(rad4, cloud_apparent4, total_cloud_alpha);
 
-    // Late-stage observer projection (Wyman CIE 1931 XYZ -> linear display RGB) + triangular IGN anti-banding dither
+    // Late-stage observer projection (Wyman CIE 1931 XYZ -> linear display RGB); final display pass owns dithering
     let linear_rgb = emf_project_d65_linear_srgb(lambdas_nm, rad4);
-    let ign2 = fract(52.9829189 * fract(dot(input.position.xy + vec2<f32>(17.0, 31.0), vec2<f32>(0.06711056, 0.00583715))));
-    let dither = (ign + ign2 - 1.0) * (0.5 / 255.0);
-    return vec4<f32>(max(linear_rgb + vec3<f32>(dither), vec3<f32>(0.0)), 1.0);
+    return vec4<f32>(max(linear_rgb, vec3<f32>(0.0)), 1.0);
 }

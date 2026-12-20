@@ -923,4 +923,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         .expect("mesh.wgsl fragment_main must compile to WebGL2 GLSL ES 3.00");
         assert!(fs.source.contains("#version 300 es"));
     }
+
+    #[test]
+    fn out07_multi_frustum_shader_validates_wgsl_spirv_and_webgl2_es300_within_4_tus() {
+        let report = crate::output_adaptation_out07::validate_out07_shader_prism()
+            .expect("output_adaptation_out07.wgsl must validate across WGSL, SPIR-V, and WebGL2 ES 3.00");
+        assert!(report.spirv_word_count > 0);
+        assert!(report.webgl2_vertex_glsl.contains("#version 300 es"));
+        assert!(report.webgl2_fragment_glsl.contains("#version 300 es"));
+        assert_eq!(report.uniforms_struct_size, 160);
+        assert_eq!(report.uniforms_struct_align, 16);
+    }
 }

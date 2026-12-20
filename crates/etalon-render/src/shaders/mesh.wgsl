@@ -2135,8 +2135,13 @@ fn sample_csm_cascade_pcss(
     let d_clip_y = (m * vec4<f32>(wp_dy, 0.0)).xyz;
     let d_recv_x = vec3<f32>(d_clip_x.x * 0.5, -d_clip_x.y * 0.5, d_clip_x.z);
     let d_recv_y = vec3<f32>(d_clip_y.x * 0.5, -d_clip_y.y * 0.5, d_clip_y.z);
-    let plane = shadow_receiver_gradient(d_recv_x, d_recv_y, texel, sun_shadow.params.z);
-    let rot_angle = shadow_ign_angle(pixel_xy);
+    let seam_safe_pcss = local_shadow_uniform.sun_extra.w > 1.5;
+    let plane = select(
+        shadow_receiver_gradient(d_recv_x, d_recv_y, texel, sun_shadow.params.z),
+        vec3<f32>(0.0),
+        seam_safe_pcss
+    );
+    let rot_angle = select(shadow_ign_angle(pixel_xy), 0.0, seam_safe_pcss);
     let layer = i32(cascade_idx);
 
     let pcss_enabled = local_shadow_uniform.sun_extra.w > 0.5;

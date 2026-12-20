@@ -311,7 +311,8 @@ fn cs_rt_bvh_gi(@builtin(global_invocation_id) gid: vec3<u32>) {
     let origin = world_pos + n * 0.025;
     let px_f = vec2<f32>(f32(gid.x), f32(gid.y));
     let frame_f = rt.eye_and_frame.w;
-    let cur_frame = u32(frame_f) + 1u;
+    let seam_safe = frame_f < 0.0;
+    let cur_frame = u32(max(frame_f, 0.0)) + 1u;
 
     var out_rgb = base_hdr.rgb;
 
@@ -324,7 +325,7 @@ fn cs_rt_bvh_gi(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (center_hit.tri_idx == 0xFFFFFFFFu) {
             let sun_basis = build_tangent_basis(sun_dir);
             var lit_hits = 0.0;
-            let base_ang = ign(px_f, frame_f) * 6.2831853;
+            let base_ang = select(ign(px_f, frame_f) * 6.2831853, 0.0, seam_safe);
             for (var si = 0u; si < 8u; si += 1u) {
                 let r_rad = sqrt((f32(si) + 0.5) * 0.125) * sun_cone;
                 let phi = base_ang + f32(si) * 2.3999632;
@@ -349,7 +350,7 @@ fn cs_rt_bvh_gi(@builtin(global_invocation_id) gid: vec3<u32>) {
     let surfel_strength = rt.weights.z;
     if (surfel_strength > 1e-4) {
         let basis = build_tangent_basis(n);
-        let j_phi = ign(px_f, frame_f + 3.0) * 6.2831853;
+        let j_phi = select(ign(px_f, frame_f + 3.0) * 6.2831853, 0.0, seam_safe);
         var bounce_sum = vec3<f32>(0.0);
         for (var bi = 0u; bi < 4u; bi += 1u) {
             let u1 = (f32(bi) + 0.5) * 0.25;
@@ -364,7 +365,7 @@ fn cs_rt_bvh_gi(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
         let bounce_rad = bounce_sum * 0.25;
-        let cached_rad = accumulate_surfel_atomic(world_pos, n, bounce_rad, cur_frame);
+        let cached_rad = select(accumulate_surfel_atomic(world_pos, n, bounce_rad, cur_frame), bounce_rad, seam_safe);
         out_rgb += cached_rad * ((1.0 - metallic) * surfel_strength * 0.14);
     }
 

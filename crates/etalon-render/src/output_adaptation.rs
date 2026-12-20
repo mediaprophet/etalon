@@ -53,6 +53,8 @@ pub enum OutputAdaptationMode {
     Out05HardingTemporal = 4,
     /// `OUT-06`: WebGL2 1-TU Morton 2x2 packed EMF compat atlas sampling path.
     Out06WebGl2Atlas = 5,
+    /// `OUT-07`: Multi-frustum / multi-display seam-safe adaptation (`output_adaptation_out07.wgsl`).
+    Out07MultiFrustumDisplay = 6,
 }
 
 impl OutputAdaptationMode {
@@ -72,6 +74,7 @@ impl OutputAdaptationMode {
             3 => Some(Self::Out04FoveatedXr),
             4 => Some(Self::Out05HardingTemporal),
             5 => Some(Self::Out06WebGl2Atlas),
+            6 => Some(Self::Out07MultiFrustumDisplay),
             _ => None,
         }
     }
@@ -1227,7 +1230,7 @@ pub fn evaluate_output_adaptation_pixel(
     let mut out_alpha = 1.0f32;
 
     match mode_id {
-        0 => {
+        0 | 6 => {
             let src = current.sample_bilinear_clamped(uv);
             let r2020 = input_to_rec2020([src[0], src[1], src[2]], flags);
             graded_2020 = grade_and_tonemap_rec2020(r2020, exposure_scale, wb_gains, tonemap_id);

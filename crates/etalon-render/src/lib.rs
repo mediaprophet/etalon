@@ -6,6 +6,7 @@ mod ao_normal_tests;
 pub mod emf;
 pub mod hud;
 pub mod output_adaptation;
+pub mod output_adaptation_out07;
 pub mod scene_contract;
 #[cfg(feature = "gpu")]
 pub mod volumetric;
@@ -174,6 +175,13 @@ pub use observer_lenses::{
     okabe_ito_ramp, ObserverLensError, ObserverLensMode, ObserverLensUniform, ObserverSampleInput,
     LENS_FLAG_CVD_OKABE_ITO, LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE,
     LENS_FLAG_SHOW_POLARIZATION_ANGLE, LENS_KNOWN_FLAGS,
+};
+pub use output_adaptation_out07::{
+    evaluate_out07_pixel_reference, validate_out07_shader_prism, MultiFrustumUniforms,
+    OffAxisFrustum, Out07DisplayOetf, Out07Error, OA_MODE_OUT07_MULTI_FRUSTUM,
+    OUT07_FLAG_APPLY_OVERSCAN_CROP, OUT07_FLAG_BYPASS_WARP_AND_BLEND,
+    OUT07_FLAG_ENABLE_HARDING_POST, OUT07_FLAG_HAS_BEZEL_MASK, OUT07_FLAG_USE_LUT_3D,
+    OUT07_FLAG_USE_WARP_MAP, OUTPUT_ADAPTATION_OUT07_WGSL,
 };
 pub use post_optics::{
     amd_cas_sharpen_5tap, apply_subpixel_jitter_to_projection, cas_sharpness_for_tier,

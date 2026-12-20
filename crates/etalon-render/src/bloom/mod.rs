@@ -7,7 +7,7 @@ pub const BLOOM_WGSL: &str = concat!(
 const HDR_FORMAT: etalon::TextureFormat = etalon::TextureFormat::Rgba16Float;
 const BLOOM_THRESHOLD: f32 = 1.0;
 const BLOOM_INTENSITY: f32 = 1.15;
-const BLOOM_STRENGTH: f32 = 0.85;
+pub const BLOOM_STRENGTH: f32 = 0.85;
 const BLOOM_EXPOSURE: f32 = 1.05;
 const KAWASE_OFFSETS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
 
@@ -85,6 +85,7 @@ pub struct BloomChain<R> {
     pub surface_is_srgb: bool,
     pub white_balance_gains: [f32; 3],
     pub tonemap_curve: crate::output_adaptation::OutputTonemapCurve,
+    pub bloom_strength: f32,
     pub dither_strength: f32,
     pub _frame_target_reservation: R,
 }
@@ -438,18 +439,45 @@ pub fn create_bloom_chain<R>(
         surface_is_srgb: surface_format.has_srgb_suffix(),
         white_balance_gains: [1.0; 3],
         tonemap_curve: crate::output_adaptation::OutputTonemapCurve::Agx,
+        bloom_strength: BLOOM_STRENGTH,
         dither_strength: DEFAULT_BLOOM_DITHER_STRENGTH,
         _frame_target_reservation: frame_target_reservation,
     })
 }
 
-/// Writes the bloom uniform.
+/// Writes the bloom uniform with default `BLOOM_STRENGTH`.
 #[allow(clippy::too_many_arguments)]
 pub fn write_bloom_uniform(
     queue: &etalon::Queue,
     buf: &etalon::Buffer,
     offset: f32,
     exposure_scale: f32,
+    surface_is_srgb: bool,
+    white_balance_gains: [f32; 3],
+    tonemap_curve: crate::output_adaptation::OutputTonemapCurve,
+    dither_strength: f32,
+) {
+    write_bloom_uniform_with_strength(
+        queue,
+        buf,
+        offset,
+        exposure_scale,
+        BLOOM_STRENGTH,
+        surface_is_srgb,
+        white_balance_gains,
+        tonemap_curve,
+        dither_strength,
+    );
+}
+
+/// Writes the bloom uniform with an explicit `bloom_strength` (`0.0` under seam-safe `H6MultiDisplay`).
+#[allow(clippy::too_many_arguments)]
+pub fn write_bloom_uniform_with_strength(
+    queue: &etalon::Queue,
+    buf: &etalon::Buffer,
+    offset: f32,
+    exposure_scale: f32,
+    bloom_strength: f32,
     surface_is_srgb: bool,
     white_balance_gains: [f32; 3],
     tonemap_curve: crate::output_adaptation::OutputTonemapCurve,
@@ -464,7 +492,7 @@ pub fn write_bloom_uniform(
         },
         composite: CompositeParamsGpu {
             exposure: exposure_scale,
-            bloom_strength: BLOOM_STRENGTH,
+            bloom_strength,
             surface_is_srgb: if surface_is_srgb { 1.0 } else { 0.0 },
             tonemap_curve: bloom_tonemap_selector(tonemap_curve),
             white_balance_gains,

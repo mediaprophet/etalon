@@ -194,6 +194,8 @@ pub struct RenderPassTrace {
     pub fallback_counters: RenderFallbackCounters,
     #[serde(default, skip_serializing_if = "Option::is_none", flatten)]
     pub anvil_summary: Option<crate::anvil_runtime::AnvilTraceSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster_sync: Option<serde_json::Value>,
     pub passes: Vec<PassTraceEntry>,
 }
 
@@ -221,6 +223,10 @@ impl RenderPassTrace {
 
     pub fn set_anvil_summary(&mut self, summary: Option<crate::anvil_runtime::AnvilTraceSummary>) {
         self.anvil_summary = summary;
+    }
+
+    pub fn set_cluster_sync(&mut self, telemetry: Option<serde_json::Value>) {
+        self.cluster_sync = telemetry;
     }
 
     pub fn record_pass(&mut self, entry: PassTraceEntry) {

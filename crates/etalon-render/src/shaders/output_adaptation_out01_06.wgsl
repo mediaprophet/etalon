@@ -19,6 +19,7 @@ const OA_MODE_OUT03_PLENOPTIC_QUILT: u32 = 2u;
 const OA_MODE_OUT04_FOVEATED_XR: u32 = 3u;
 const OA_MODE_OUT05_HARDING_TEMPORAL: u32 = 4u;
 const OA_MODE_OUT06_WEBGL2_ATLAS: u32 = 5u;
+const OA_MODE_OUT07_MULTI_FRUSTUM: u32 = 6u;
 
 const OA_TRANSFER_SDR: u32 = 0u;
 const OA_TRANSFER_ST2084_PQ: u32 = 1u;
@@ -778,7 +779,7 @@ fn evaluate_output_adaptation(uv_in: vec2<f32>, pixel_xy: vec2<f32>, aa_uv_fw: f
     var graded_2020 = vec3<f32>(0.0);
     var out_alpha = 1.0;
 
-    if (mode_id == OA_MODE_OUT01_REC2020_HDR) {
+    if (mode_id == OA_MODE_OUT01_REC2020_HDR || mode_id == OA_MODE_OUT07_MULTI_FRUSTUM) {
         let src = textureSampleLevel(u_current_tex, u_sampler, uv, 0.0);
         let rec2020_in = oa_apply_observer_lens_and_lut_rec2020(uv, src.rgb, flags);
         graded_2020 = oa_grade_and_tonemap_rec2020(rec2020_in, exposure_scale, wb_gains, tonemap_id);

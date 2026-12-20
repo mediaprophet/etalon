@@ -98,11 +98,12 @@ pub fn run_bloom_passes<R>(
     }
     let bloom_result = read;
 
-    write_bloom_uniform(
+    write_bloom_uniform_with_strength(
         queue,
         &bloom.uniform_buf,
         1.0,
         bloom.exposure_scale,
+        bloom.bloom_strength,
         bloom.surface_is_srgb,
         bloom.white_balance_gains,
         bloom.tonemap_curve,
