@@ -20,6 +20,7 @@ pub mod production_lowering;
 pub mod production_quality;
 pub mod routing;
 pub mod schedule;
+pub mod semantic_capsules;
 pub mod wesl_domains;
 pub mod wesl_linker;
 pub mod wesl_sota;
