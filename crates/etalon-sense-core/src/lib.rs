@@ -13,6 +13,7 @@ pub mod error;
 pub mod evidence;
 pub mod extended_capability;
 pub mod guarded_capture;
+pub mod hmc_capture;
 pub mod ingest;
 pub mod measurement;
 pub mod observation;

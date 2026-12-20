@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub use etalon_sense_core as core;
+pub use etalon_sense_core::hmc_capture;
 pub use etalon_sense_runtime as runtime;
 pub use etalon_signal as signal;
 
