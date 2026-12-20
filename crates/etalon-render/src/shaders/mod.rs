@@ -87,6 +87,7 @@ pub const HZB_DEPTH_WGSL: &str = include_str!("hzb_depth.wgsl");
 pub const SSR_HIZ_WGSL: &str = include_str!("ssr_hiz.wgsl");
 pub const RT_BVH_GI_WGSL: &str = include_str!("rt_bvh_gi.wgsl");
 pub const RT_RAY_QUERY_GI_WGSL: &str = include_str!("rt_ray_query_gi.wgsl");
+pub const THERMAL_EMF_WGSL: &str = include_str!("thermal_emf.wgsl");
 
 pub fn etalon_render_wesl_registry(
 ) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
@@ -102,6 +103,50 @@ pub fn etalon_render_wesl_registry(
 
 #[cfg(test)]
 mod emf_tests {
+    #[test]
+    fn thermal_emf_shader_matches_frozen_matter64_and_emf_wave_state_abi() {
+        let module = prism::front::wgsl::parse_str(super::THERMAL_EMF_WGSL).unwrap();
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+        for (name, expected_span) in [
+            ("Matter64Record", 64u32),
+            ("EmfWaveState", 80u32),
+            ("SpectralOpticalBands", 96u32),
+            ("ThermalNodeTopology", 48u32),
+            ("ThermalEnvUniform", 80u32),
+        ] {
+            let (_, ty) = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing struct `{name}` in thermal_emf.wgsl"));
+            let prism::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("expected struct for `{name}`");
+            };
+            assert_eq!(*span, expected_span, "{name} WGSL storage ABI span");
+            if name == "Matter64Record" {
+                assert_eq!(members.len(), 16);
+                for (i, member) in members.iter().enumerate() {
+                    assert_eq!(member.offset, i as u32 * 4);
+                }
+            }
+            if name == "EmfWaveState" {
+                assert_eq!(members[0].offset, 0);
+                assert_eq!(members[1].offset, 16);
+                assert_eq!(members[2].offset, 32);
+                assert_eq!(members[3].offset, 48);
+                assert_eq!(members[7].offset, 64);
+                assert_eq!(members[8].offset, 68);
+                assert_eq!(members[9].offset, 72);
+                assert_eq!(members[10].offset, 76);
+            }
+        }
+    }
+
     #[test]
     fn current_emf_shader_validates_with_sixteen_lane_storage_layout() {
         let module = prism::front::wgsl::parse_str(super::EMF_VOLUMETRIC_WGSL).unwrap();
@@ -191,6 +236,7 @@ mod emf_tests {
             ("ssr_hiz", super::SSR_HIZ_WGSL),
             ("rt_bvh_gi", super::RT_BVH_GI_WGSL),
             ("rt_ray_query_gi", super::RT_RAY_QUERY_GI_WGSL),
+            ("thermal_emf", super::THERMAL_EMF_WGSL),
         ];
 
         for (name, src) in catalog {
@@ -219,6 +265,7 @@ mod emf_tests {
                     | "ssr_hiz"
                     | "rt_bvh_gi"
                     | "rt_ray_query_gi"
+                    | "thermal_emf"
                     | "terrain"
                     | "terrain_shadow"
                     | "terrain_ao_prepass"
@@ -239,13 +286,9 @@ mod emf_tests {
                 if *name == "rt_ray_query_gi" {
                     spv_opts.lang_version = (1, 4);
                 }
-                let spv = prism::back::spv::write_vec(
-                    &lowered_module,
-                    &lowered_info,
-                    &spv_opts,
-                    None,
-                )
-                .unwrap_or_else(|e| panic!("SPIR-V emission failed for `{name}`: {e:?}"));
+                let spv =
+                    prism::back::spv::write_vec(&lowered_module, &lowered_info, &spv_opts, None)
+                        .unwrap_or_else(|e| panic!("SPIR-V emission failed for `{name}`: {e:?}"));
                 assert!(
                     !spv.is_empty(),
                     "`{name}` SPIR-V word stream must be non-empty"

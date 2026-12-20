@@ -9,6 +9,7 @@ pub mod gamut;
 pub mod harness;
 pub mod kernel;
 pub mod lut;
+pub mod matter64_emf;
 pub mod metamer;
 pub mod oracle;
 pub mod sigma;
@@ -27,6 +28,7 @@ pub use deferred_resolve::{
 pub use gamut::*;
 pub use kernel::*;
 pub use lut::*;
+pub use matter64_emf::*;
 pub use metamer::*;
 pub use oracle::*;
 pub use sigma::{sigma_to_cie_xyz, sigma_to_linear_rgb};

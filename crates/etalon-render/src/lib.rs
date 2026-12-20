@@ -128,6 +128,10 @@ pub use gpu_timestamp_profiler::{
     decode_timestamp_pairs_to_report, GpuFrameTimingReport, GpuPassTimingSample,
     TARGET_FRAME_BUDGET_MS,
 };
+pub use spectral::matter64_emf::{
+    EmfWaveState, Matter64Record, SpectralConservationError, SpectralOpticalBands,
+    ThermalEnvUniform, ThermalNodeTopology, WaveMatterPreset, WavebandProfile,
+};
 pub use verification_telemetry::{
     strict_no_fallback_enabled, AovOutputMode, PassTraceEntry, RenderFallbackCounters,
     RenderPassTrace, PASS_TRACE_PATH_ENV, STRICT_NO_FALLBACK_ENV,
