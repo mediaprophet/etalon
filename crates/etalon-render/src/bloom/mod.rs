@@ -182,7 +182,10 @@ pub fn create_float_target(
         sample_count: 1,
         dimension: etalon::TextureDimension::D2,
         format: HDR_FORMAT,
-        usage: etalon::TextureUsages::RENDER_ATTACHMENT | etalon::TextureUsages::TEXTURE_BINDING,
+        usage: etalon::TextureUsages::RENDER_ATTACHMENT
+            | etalon::TextureUsages::TEXTURE_BINDING
+            | etalon::TextureUsages::COPY_SRC
+            | etalon::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = texture.create_view(&etalon::TextureViewDescriptor::default());

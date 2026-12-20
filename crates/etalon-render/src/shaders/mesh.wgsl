@@ -175,6 +175,151 @@ struct LocalShadowAtlasUniform {
 @group(0) @binding(15) var<uniform> cluster_masks: ClusterLightMasksUniform;
 @group(0) @binding(16) var<uniform> local_shadow_uniform: LocalShadowAtlasUniform;
 
+struct DdgiVolumeUniform {
+    origin_enabled: vec4<f32>,
+    spacing_bias: vec4<f32>,
+    grid_counts: vec4<u32>,
+    atlas_dims: vec4<f32>,
+    probe_texels: vec4<f32>,
+    params: vec4<f32>,
+};
+// When ddgi_volume.origin_enabled.w > 0.5, `@binding(12) ibl_brdf_lut` is the packed Rgba16Float
+// DDGI+BRDF atlas (Band 0: octahedral irradiance, Band 1: Chebyshev visibility, Band 2: 128x128 GGX BRDF LUT),
+// preserving exact 14/14 WebGL2 texture units (13 textures + 1 emulated mesh_instances SSBO).
+@group(0) @binding(17) var<uniform> ddgi_volume: DdgiVolumeUniform;
+
+fn mesh_pow5(x: f32) -> f32 {
+    let x2 = x * x;
+    return x2 * x2 * x;
+}
+
+fn sample_brdf_lut(ndotv: f32, rough: f32) -> vec2<f32> {
+    let uv = vec2<f32>(clamp(ndotv, 0.004, 0.996), clamp(rough, 0.04, 0.996));
+    if (ddgi_volume.origin_enabled.w > 0.5) {
+        let atlas_dims = max(ddgi_volume.atlas_dims.xy, vec2<f32>(1.0));
+        let brdf_y0 = ddgi_volume.atlas_dims.z
+            + f32(ddgi_volume.grid_counts.y) * ddgi_volume.probe_texels.w
+            + 2.0;
+        let px = vec2<f32>(
+            clamp(uv.x * 128.0, 0.5, 127.5),
+            brdf_y0 + clamp(uv.y * 128.0, 0.5, 127.5)
+        );
+        return textureSampleLevel(ibl_brdf_lut, ibl_sampler, px / atlas_dims, 0.0).rg;
+    }
+    return textureSampleLevel(ibl_brdf_lut, ibl_sampler, uv, 0.0).rg;
+}
+
+fn ddgi_oct_encode_snorm(n_in: vec3<f32>) -> vec2<f32> {
+    let len_sq = dot(n_in, n_in);
+    let n = select(vec3<f32>(0.0, 1.0, 0.0), n_in * inverseSqrt(max(len_sq, 1e-10)), len_sq > 1e-10);
+    let inv_l1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy * inv_l1;
+    if (n.z < 0.0) {
+        let sx = select(-1.0, 1.0, p.x >= 0.0);
+        let sy = select(-1.0, 1.0, p.y >= 0.0);
+        p = (vec2<f32>(1.0) - abs(p.yx)) * vec2<f32>(sx, sy);
+    }
+    return p;
+}
+
+// Samples packed 3D DDGI octahedral irradiance + Chebyshev visibility volume.
+// Returns (linear_exitant_radiance_rgb, volume_coverage_weight).
+fn sample_ddgi_irradiance(world_pos: vec3<f32>, n: vec3<f32>, view_dir: vec3<f32>) -> vec4<f32> {
+    if (ddgi_volume.origin_enabled.w < 0.5) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let gx = ddgi_volume.grid_counts.x;
+    let gy = ddgi_volume.grid_counts.y;
+    let gz = ddgi_volume.grid_counts.z;
+    if (gx < 2u || gy < 2u || gz < 2u) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let origin = ddgi_volume.origin_enabled.xyz;
+    let spacing = max(ddgi_volume.spacing_bias.xyz, vec3<f32>(1e-3));
+    let p_bias = world_pos + n * ddgi_volume.spacing_bias.w + view_dir * ddgi_volume.atlas_dims.w;
+    let grid_f = (p_bias - origin) / spacing;
+    let max_coord = vec3<f32>(f32(gx - 1u), f32(gy - 1u), f32(gz - 1u));
+
+    let over_lo = max(-grid_f - vec3<f32>(0.65), vec3<f32>(0.0));
+    let over_hi = max(grid_f - (max_coord + vec3<f32>(0.65)), vec3<f32>(0.0));
+    let outside = max(max(over_lo.x + over_hi.x, over_lo.y + over_hi.y), over_lo.z + over_hi.z);
+    let vol_cov = clamp(1.0 - outside, 0.0, 1.0);
+    if (vol_cov <= 1e-4) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+
+    let clamped = clamp(grid_f, vec3<f32>(0.0), max_coord - vec3<f32>(1e-4));
+    let base = vec3<u32>(floor(clamped));
+    let alpha = clamp(grid_f - vec3<f32>(base), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    let irr_oct = ddgi_oct_encode_snorm(n) * 0.5 + vec2<f32>(0.5);
+    let irr_int = ddgi_volume.probe_texels.x;
+    let irr_stride = ddgi_volume.probe_texels.y;
+    let vis_int = ddgi_volume.probe_texels.z;
+    let vis_stride = ddgi_volume.probe_texels.w;
+    let atlas_dims = max(ddgi_volume.atlas_dims.xy, vec2<f32>(1.0));
+    let irr_band_h = ddgi_volume.atlas_dims.z;
+    let gamma = max(ddgi_volume.params.y, 1.0);
+
+    var sum_irr = vec3<f32>(0.0);
+    var sum_w = 0.0;
+    for (var i = 0u; i < 8u; i += 1u) {
+        let off = vec3<u32>(i & 1u, (i >> 1u) & 1u, (i >> 2u) & 1u);
+        let pc = min(base + off, vec3<u32>(gx - 1u, gy - 1u, gz - 1u));
+        let col = f32(pc.z * gx + pc.x);
+        let row = f32(pc.y);
+
+        let irr_px = vec2<f32>(
+            col * irr_stride + 1.0 + irr_oct.x * irr_int,
+            row * irr_stride + 1.0 + irr_oct.y * irr_int
+        );
+        let enc_sample = textureSampleLevel(ibl_brdf_lut, ibl_sampler, irr_px / atlas_dims, 0.0);
+        // Skip probes flagged inside solid geometry so dead probes never paint dark smudges.
+        if (enc_sample.a < 0.25) {
+            continue;
+        }
+
+        let trilin_v = mix(vec3<f32>(1.0) - alpha, alpha, vec3<f32>(off));
+        let trilin = max(trilin_v.x * trilin_v.y * trilin_v.z, 1e-4);
+
+        let probe_pos = origin + vec3<f32>(pc) * spacing;
+        let to_probe = probe_pos - world_pos;
+        let to_bias = probe_pos - p_bias;
+        let dist_bias = length(to_bias);
+        let dir_to_probe = to_probe / max(length(to_probe), 1e-4);
+        let dir_from_probe = -to_bias / max(dist_bias, 1e-4);
+
+        // Majercik 2019 smooth backface weighting (explicit square avoids pow(0, 2) UB).
+        let bf_base = clamp(dot(dir_to_probe, n) * 0.5 + 0.5, 0.0, 1.0);
+        let bf = bf_base * bf_base + 0.2;
+
+        let vis_oct = ddgi_oct_encode_snorm(dir_from_probe) * 0.5 + vec2<f32>(0.5);
+        let vis_px = vec2<f32>(
+            col * vis_stride + 1.0 + vis_oct.x * vis_int,
+            irr_band_h + row * vis_stride + 1.0 + vis_oct.y * vis_int
+        );
+        let moments = textureSampleLevel(ibl_brdf_lut, ibl_sampler, vis_px / atlas_dims, 0.0).rg;
+        let mean_d = moments.x;
+        let min_step = min(spacing.x, min(spacing.y, spacing.z));
+        var cheb = 1.0;
+        if (dist_bias > mean_d) {
+            let variance = max(moments.y - mean_d * mean_d, max(0.08 * min_step * min_step, 0.02));
+            let diff = dist_bias - mean_d;
+            let p_vis = variance / (variance + diff * diff);
+            cheb = max(p_vis * p_vis, 0.0);
+        }
+
+        let w = trilin * bf * max(cheb, 1e-4);
+        sum_irr += max(enc_sample.rgb, vec3<f32>(0.0)) * w;
+        sum_w += w;
+    }
+    if (sum_w <= 1e-5) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let lin_irr = pow(max(sum_irr / sum_w, vec3<f32>(1e-6)), vec3<f32>(gamma));
+    return vec4<f32>(lin_irr, vol_cov);
+}
+
 fn material_uv(uv: vec2<f32>, role: u32) -> vec2<f32> {
     let offset_scale = material.uv_transform[role * 2u];
     let rotation = material.uv_transform[role * 2u + 1u];
@@ -945,7 +1090,7 @@ fn mat5_eval_direct_brdf(
         let optical_depth = mix(0.45, 2.8, ndotv);
         let medium_tau = exp(-optical_depth / max(rad, vec3<f32>(0.05)));
         let backlit = max(dot(view_dir, -back_dir), 0.0);
-        let back_scatter = medium_tau * hg_phase * (0.25 + 0.75 * pow(backlit, 2.0)) * 0.35;
+        let back_scatter = medium_tau * hg_phase * (0.25 + 0.75 * (backlit * backlit)) * 0.35;
         let f_enter = mat5_thin_film_fresnel(ndotv, base_f0, metallic, thin_film_nm);
         let sss_diffuse = (vec3<f32>(1.0) - f_enter) * base
             * (ndotl_wrap * (1.0 / 3.14159265) + back_scatter);
@@ -954,14 +1099,14 @@ fn mat5_eval_direct_brdf(
 
     // Clearcoat top dielectric layer: always attenuates underlying layers (including backlit SSS)
     if (coat_w > 1e-4) {
-        let c_ndotv = max(dot(n_coat, view_dir), 1e-4);
+        let c_ndotv = clamp(dot(n_coat, view_dir), 1e-4, 1.0);
         let c_ndotl = max(dot(n_coat, light_dir), 0.0);
         let cr = (coat_ior - 1.0) / (coat_ior + 1.0);
         let cf0 = cr * cr;
-        let f_coat_v = cf0 + (1.0 - cf0) * pow(1.0 - c_ndotv, 5.0);
+        let f_coat_v = cf0 + (1.0 - cf0) * mesh_pow5(1.0 - c_ndotv);
         if (c_ndotl > 1e-5) {
             let c_ndoth = max(dot(n_coat, h), 0.0);
-            let f_coat = cf0 + (1.0 - cf0) * pow(1.0 - vdoth, 5.0);
+            let f_coat = cf0 + (1.0 - cf0) * mesh_pow5(max(1.0 - vdoth, 0.0));
             let ca = coat_rough * coat_rough;
             let ca2 = ca * ca;
             let c_den = c_ndoth * c_ndoth * (ca2 - 1.0) + 1.0;
@@ -1030,22 +1175,6 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             + n_geom * encoded.z
         );
     }
-    let mat5_active = material.detail_params.w > 0.5;
-    let detail_fade = (1.0 - smoothstep(18.0, 85.0, detail_dist));
-    let relief_roughness_mask = smoothstep(0.18, 0.55, material.factors.y);
-    let relief_weight = detail_fade * relief_roughness_mask;
-    let use_legacy_relief = !mat5_active && material.texture_flags.y == 0u && relief_weight > 0.01;
-    let proc_relief = select(
-        vec4<f32>(0.0, 0.0, 0.0, 0.5),
-        mesh_procedural_relief(input.world_position),
-        use_legacy_relief
-    );
-    if (use_legacy_relief && material.flags.x == 0u) {
-        let g = proc_relief.xyz;
-        let surf_grad = g - n * dot(g, n);
-        n = normalize(n - surf_grad * (1.35 * relief_weight));
-    }
-
     // MAT5 World-Scale Micro-Detail normal & roughness breakup with Nyquist pixel-footprint anti-aliasing
     // and hemisphere-flip guard (`dot(n, n_geom) >= 0.05`).
     let detail_scale_m = material.detail_params.x;
@@ -1124,11 +1253,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     );
     let is_foliage = (material.coverage.x == 1u) || ((material.flags.z & 1u) != 0u && double_sided);
     let foliage_mask = select(0.0, 1.0, is_foliage);
-    var base = material.base_color.rgb * vertex_rgb * base_sample.rgb;
-    if (!mat5_active && material.texture_flags.x == 0u && material.flags.x == 0u && !is_foliage && relief_weight > 0.01) {
-        let micro_var = mix(0.86, 1.14, proc_relief.w);
-        base *= mix(1.0, micro_var, 0.55 * relief_weight);
-    }
+    let base = material.base_color.rgb * vertex_rgb * base_sample.rgb;
     let sampled_alpha = material.base_color.a * vertex_alpha * base_sample.a;
     if (material.coverage.x == 1u && sampled_alpha < material.factors.w) {
         discard;
@@ -1173,13 +1298,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         ),
         material.texture_flags.z != 0u
     );
-    let legacy_rough_jitter = select(
-        0.0,
-        (proc_relief.w - 0.5) * 0.12 * detail_fade,
-        !mat5_active && material.texture_flags.z == 0u
-    );
     let roughness = clamp(
-        material.factors.y * mr_sample.g + legacy_rough_jitter + micro_rough_delta,
+        material.factors.y * mr_sample.g + micro_rough_delta,
         0.045,
         1.0
     );
@@ -1244,7 +1364,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let ior = clamp(material.transmission_params.y, 1.0, 3.0);
     let ior_r = (ior - 1.0) / (ior + 1.0);
     let dielectric_f0 = clamp(material.factors.z, 0.0, 1.0) * (ior_r * ior_r);
-    let ndotv = max(dot(n, view_dir), 1e-4);
+    let ndotv = clamp(dot(n, view_dir), 1e-4, 1.0);
     let base_f0 = mix(vec3<f32>(dielectric_f0), base, metallic);
     let thin_film_nm = material.attenuation_color_film.w;
     let n_coat = normalize(mix(n_geom, n, 0.15));
@@ -1270,7 +1390,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Evaluate roughness-attenuated environment Fresnel (with Airy thin-film when active)
     let fresnel_ndotv = mat5_thin_film_fresnel(ndotv, base_f0, metallic, thin_film_nm);
     let fresnel_env = mix(
-        base_f0 + (max(vec3<f32>(1.0 - roughness), base_f0) - base_f0) * pow(1.0 - ndotv, 5.0),
+        base_f0 + (max(vec3<f32>(1.0 - roughness), base_f0) - base_f0) * mesh_pow5(1.0 - ndotv),
         fresnel_ndotv,
         smoothstep(0.0, 25.0, thin_film_nm) * (1.0 - 0.5 * roughness)
     );
@@ -1281,14 +1401,20 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let multi_bounce_ao = gtao_multi_bounce(ambient_visibility, base);
     let irradiance_effective = min(irradiance_bent * multi_bounce_ao, irradiance_n);
     let ibl_diffuse_gain = max(amb_int, 0.0) * 1.15;
-    var ambient = k_d_ibl * base * irradiance_effective * ibl_diffuse_gain * canopy_inner_ao;
+    let ddgi_res = sample_ddgi_irradiance(input.world_position, n, view_dir);
+    let diffuse_irr_active = mix(
+        irradiance_effective * ibl_diffuse_gain,
+        ddgi_res.rgb * multi_bounce_ao * ddgi_volume.params.w,
+        ddgi_res.a
+    );
+    var ambient = k_d_ibl * base * diffuse_irr_active * canopy_inner_ao;
     if (sss_w > 1e-4) {
         // Convex energy-conserving blend with AO-gated back-hemisphere irradiance (no double counting)
         let sss_rad = clamp(material.subsurface_params.xyz, vec3<f32>(0.02), vec3<f32>(2.0));
-        let irr_back = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, -n, 0.0).rgb * multi_bounce_ao;
+        let irr_back = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, -n, 0.0).rgb * multi_bounce_ao * ibl_diffuse_gain;
         let back_blend = clamp(sss_rad * (0.28 * sss_w * (1.0 - 0.65 * ndotv)), vec3<f32>(0.0), vec3<f32>(0.45));
-        let blended_irr = mix(irradiance_effective, irr_back, back_blend);
-        ambient = k_d_ibl * base * blended_irr * ibl_diffuse_gain * canopy_inner_ao;
+        let blended_irr = mix(diffuse_irr_active, irr_back, back_blend);
+        ambient = k_d_ibl * base * blended_irr * canopy_inner_ao;
     }
 
     // Unbent isotropic reflection direction (used for Sheen IBL) and bent reflection for Anisotropic IBL
@@ -1304,7 +1430,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         ibl_refl_n = normalize(mix(n, bent_aniso, bend_factor));
     }
     let refl_dir = reflect(-view_dir, ibl_refl_n);
-    let brdf_ndotv = select(ndotv, max(dot(ibl_refl_n, view_dir), 0.001), abs(aniso) > 1e-4);
+    let brdf_ndotv = select(ndotv, clamp(dot(ibl_refl_n, view_dir), 0.001, 1.0), abs(aniso) > 1e-4);
     let max_reflection_lod = 4.0;
     let prefiltered_spec = textureSampleLevel(
         ibl_specular_cube,
@@ -1312,15 +1438,10 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         refl_dir,
         roughness * max_reflection_lod
     ).rgb;
-    let brdf = textureSampleLevel(
-        ibl_brdf_lut,
-        ibl_sampler,
-        vec2<f32>(clamp(brdf_ndotv, 0.001, 0.999), clamp(roughness, 0.04, 0.999)),
-        0.0
-    ).rg;
+    let brdf = sample_brdf_lut(brdf_ndotv, roughness);
     let ibl_spec_gain = clamp(max(amb_int, 0.0) * 2.5 + max(sun_int, 0.0) * 0.25, 0.0, 1.0);
     let spec_occlusion = clamp(
-        pow(ndotv + ambient_visibility, exp2(-16.0 * roughness - 1.0)) - 1.0 + ambient_visibility,
+        pow(max(ndotv + ambient_visibility, 1e-4), exp2(-16.0 * roughness - 1.0)) - 1.0 + ambient_visibility,
         0.0,
         1.0
     );
@@ -1386,7 +1507,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Clearcoat IBL with directional-reflectance base attenuation and coat-roughness specular occlusion
     var coat_ibl = vec3<f32>(0.0);
     if (coat_w > 1e-4) {
-        let c_ndotv = max(dot(n_coat, view_dir), 1e-4);
+        let c_ndotv = clamp(dot(n_coat, view_dir), 1e-4, 1.0);
         let cr = (coat_ior - 1.0) / (coat_ior + 1.0);
         let cf0 = cr * cr;
         let c_refl = reflect(-view_dir, n_coat);
@@ -1396,14 +1517,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             c_refl,
             coat_rough * max_reflection_lod
         ).rgb;
-        let c_brdf = textureSampleLevel(
-            ibl_brdf_lut,
-            ibl_sampler,
-            vec2<f32>(clamp(c_ndotv, 0.001, 0.999), clamp(coat_rough, 0.04, 0.999)),
-            0.0
-        ).rg;
+        let c_brdf = sample_brdf_lut(c_ndotv, coat_rough);
         let coat_spec_occlusion = clamp(
-            pow(c_ndotv + ambient_visibility, exp2(-16.0 * coat_rough - 1.0)) - 1.0 + ambient_visibility,
+            pow(max(c_ndotv + ambient_visibility, 1e-4), exp2(-16.0 * coat_rough - 1.0)) - 1.0 + ambient_visibility,
             0.0,
             1.0
         );
@@ -1452,25 +1568,28 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(0.14, 0.84, 0.28, alpha);
     }
-    // Branchless 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
+    // 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
     // ([0.445, 0.545, 0.610, 0.675] um) + restrained cuticular wax sheen (no chalky wash).
-    let back_l = max(dot(view_dir, -key), 0.0);
-    let leaf_path = 0.42 / max(ndotv, 0.28);
-    let chl_sigma4 = vec4<f32>(3.40, 0.48, 1.75, 3.10);
-    let prospect_tau4 = exp(-chl_sigma4 * leaf_path);
-    let lambda_um4 = vec4<f32>(0.445, 0.545, 0.610, 0.675);
-    let wax_ior4 = vec4<f32>(1.44) + vec4<f32>(0.0048) / (lambda_um4 * lambda_um4);
-    let wax_f0_4 = ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)))
-        * ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)));
-    let sggx_velvet = (pow(1.0 - ndotv, 2.8) / max(ndotv + roughness, 0.25)) * (0.14 + 0.36 * ndotl);
-    let trans_phase = pow(back_l, 2.6) * (0.38 + 0.62 * (1.0 - ndotl));
-    let foliar_rad4 = prospect_tau4 * (trans_phase * 0.62) + (wax_f0_4 * 1.15 + prospect_tau4 * 0.22) * (sggx_velvet * 0.14);
-    let foliar_tristimulus = vec3<f32>(
-        dot(foliar_rad4, vec4<f32>(0.08, 0.34, 0.46, 0.16)),
-        dot(foliar_rad4, vec4<f32>(0.06, 0.72, 0.20, 0.02)),
-        dot(foliar_rad4, vec4<f32>(0.36, 0.10, 0.02, 0.00))
-    );
-    let foliage_scatter = base * foliar_tristimulus * (foliage_mask * 1.75 * sun_int * (0.30 + 0.70 * sun_visibility));
+    var foliage_scatter = vec3<f32>(0.0);
+    if (foliage_mask > 0.0) {
+        let back_l = max(dot(view_dir, -key), 0.0);
+        let leaf_path = 0.42 / max(ndotv, 0.28);
+        let chl_sigma4 = vec4<f32>(3.40, 0.48, 1.75, 3.10);
+        let prospect_tau4 = exp(-chl_sigma4 * leaf_path);
+        let lambda_um4 = vec4<f32>(0.445, 0.545, 0.610, 0.675);
+        let wax_ior4 = vec4<f32>(1.44) + vec4<f32>(0.0048) / (lambda_um4 * lambda_um4);
+        let wax_f0_4 = ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)))
+            * ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)));
+        let sggx_velvet = (pow(max(1.0 - ndotv, 1e-6), 2.8) / max(ndotv + roughness, 0.25)) * (0.14 + 0.36 * ndotl);
+        let trans_phase = pow(max(back_l, 1e-6), 2.6) * (0.38 + 0.62 * (1.0 - ndotl));
+        let foliar_rad4 = prospect_tau4 * (trans_phase * 0.62) + (wax_f0_4 * 1.15 + prospect_tau4 * 0.22) * (sggx_velvet * 0.14);
+        let foliar_tristimulus = vec3<f32>(
+            dot(foliar_rad4, vec4<f32>(0.08, 0.34, 0.46, 0.16)),
+            dot(foliar_rad4, vec4<f32>(0.06, 0.72, 0.20, 0.02)),
+            dot(foliar_rad4, vec4<f32>(0.36, 0.10, 0.02, 0.00))
+        );
+        foliage_scatter = base * foliar_tristimulus * (foliage_mask * 1.75 * sun_int * (0.30 + 0.70 * sun_visibility));
+    }
     let local_direct = evaluate_clustered_lights(
         input.clip_position,
         input.world_position,
@@ -2216,8 +2335,11 @@ fn screen_space_gtao_sample(position: vec4<f32>, normal: vec3<f32>, depth: f32) 
             let ao_texel = textureLoad(dynamic_ao_map, coord, 0);
             let wx = select(1.0 - fraction.x, fraction.x, x == 1);
             let wy = select(1.0 - fraction.y, fraction.y, y == 1);
-            let bilateral = exp(-abs(stored_depth - depth) * 96.0)
-                * pow(max(dot(n, stored_normal), 0.0), 16.0);
+            let dn = max(dot(n, stored_normal), 0.0);
+            let dn2 = dn * dn;
+            let dn4 = dn2 * dn2;
+            let dn8 = dn4 * dn4;
+            let bilateral = exp(-abs(stored_depth - depth) * 96.0) * (dn8 * dn8);
             let weight = wx * wy * bilateral;
             vis_total += ao_texel.r * weight;
             cs_total += ao_texel.a * weight;

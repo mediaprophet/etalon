@@ -80,6 +80,13 @@ pub const TPS_DEWARP_D4_WGSL: &str = include_str!("tps_dewarp_d4.wgsl");
 pub const HUBER_SCRATCH_ERASURE_WGSL: &str = include_str!("huber_scratch_erasure.wgsl");
 pub const SKIN_MORPH_PARITY_WGSL: &str = include_str!("skin_morph_parity.wgsl");
 pub const SVT_FEEDBACK_WGSL: &str = include_str!("svt_feedback.wgsl");
+pub const DDGI_TRACE_WGSL: &str = include_str!("ddgi_trace.wgsl");
+pub const DDGI_BLEND_WGSL: &str = include_str!("ddgi_blend.wgsl");
+pub const GI_GBUF_WGSL: &str = include_str!("gi_gbuf.wgsl");
+pub const HZB_DEPTH_WGSL: &str = include_str!("hzb_depth.wgsl");
+pub const SSR_HIZ_WGSL: &str = include_str!("ssr_hiz.wgsl");
+pub const RT_BVH_GI_WGSL: &str = include_str!("rt_bvh_gi.wgsl");
+pub const RT_RAY_QUERY_GI_WGSL: &str = include_str!("rt_ray_query_gi.wgsl");
 
 pub fn etalon_render_wesl_registry(
 ) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
@@ -177,6 +184,13 @@ mod emf_tests {
             ("huber_scratch_erasure", super::HUBER_SCRATCH_ERASURE_WGSL),
             ("skin_morph_parity", super::SKIN_MORPH_PARITY_WGSL),
             ("svt_feedback", super::SVT_FEEDBACK_WGSL),
+            ("ddgi_trace", super::DDGI_TRACE_WGSL),
+            ("ddgi_blend", super::DDGI_BLEND_WGSL),
+            ("gi_gbuf", super::GI_GBUF_WGSL),
+            ("hzb_depth", super::HZB_DEPTH_WGSL),
+            ("ssr_hiz", super::SSR_HIZ_WGSL),
+            ("rt_bvh_gi", super::RT_BVH_GI_WGSL),
+            ("rt_ray_query_gi", super::RT_RAY_QUERY_GI_WGSL),
         ];
 
         for (name, src) in catalog {
@@ -198,6 +212,13 @@ mod emf_tests {
                     | "ao_prepass"
                     | "skin_morph_parity"
                     | "svt_feedback"
+                    | "ddgi_trace"
+                    | "ddgi_blend"
+                    | "gi_gbuf"
+                    | "hzb_depth"
+                    | "ssr_hiz"
+                    | "rt_bvh_gi"
+                    | "rt_ray_query_gi"
                     | "terrain"
                     | "terrain_shadow"
                     | "terrain_ao_prepass"
@@ -214,10 +235,14 @@ mod emf_tests {
                         &module, &info, None, &constants,
                     )
                     .unwrap_or_else(|e| panic!("override lowering failed for `{name}`: {e:?}"));
+                let mut spv_opts = prism::back::spv::Options::default();
+                if *name == "rt_ray_query_gi" {
+                    spv_opts.lang_version = (1, 4);
+                }
                 let spv = prism::back::spv::write_vec(
                     &lowered_module,
                     &lowered_info,
-                    &prism::back::spv::Options::default(),
+                    &spv_opts,
                     None,
                 )
                 .unwrap_or_else(|e| panic!("SPIR-V emission failed for `{name}`: {e:?}"));

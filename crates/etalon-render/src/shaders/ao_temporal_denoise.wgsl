@@ -115,7 +115,10 @@ fn fragment_main(input: FullscreenOutput) -> @location(0) vec4<f32> {
             let n = decode_oct(s.rg);
             let tap = textureLoad(raw_ao_tex, p, 0);
             let w_depth = exp(-abs(d - center_depth) * depth_sigma);
-            let w_norm = pow(max(dot(center_normal, n), 0.0), 8.0);
+            let dn = max(dot(center_normal, n), 0.0);
+            let dn2 = dn * dn;
+            let dn4 = dn2 * dn2;
+            let w_norm = dn4 * dn4;
             let dist2 = f32(dx * dx + dy * dy);
             let w_spatial = exp(-dist2 * 0.48);
             let w = w_spatial * w_depth * w_norm;

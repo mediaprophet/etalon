@@ -213,12 +213,13 @@ fn fragment_main(input: FullscreenOutput) -> @location(0) vec4<f32> {
         let slice_dir = ao.camera_right.xyz * omega.x - ao.camera_up.xyz * omega.y;
         let ortho_raw = slice_dir - view_dir * dot(slice_dir, view_dir);
         let ortho_dir = ortho_raw / max(length(ortho_raw), 1e-5);
-        let axis = normalize(cross(view_dir, ortho_dir));
+        let axis_raw = cross(view_dir, ortho_dir);
+        let axis = axis_raw / max(length(axis_raw), 1e-5);
 
         let proj_n = normal - axis * dot(normal, axis);
         let proj_n_len = max(length(proj_n), 1e-5);
         let proj_n_unit = proj_n / proj_n_len;
-        let cos_n = clamp(dot(proj_n_unit, view_dir), -1.0, 1.0);
+        let cos_n = clamp(dot(proj_n_unit, view_dir), -0.999999, 0.999999);
         let sin_n_raw = dot(proj_n_unit, ortho_dir);
         let n_angle = select(-1.0, 1.0, sin_n_raw >= 0.0) * acos(cos_n);
         let sin_n = sin(n_angle);
@@ -231,7 +232,7 @@ fn fragment_main(input: FullscreenOutput) -> @location(0) vec4<f32> {
                 break;
             }
             let frac = (f32(step) + slice_ign_step) / f32(num_steps);
-            let r_px = max(1.0, pow(frac, 1.5) * pixel_radius);
+            let r_px = max(1.0, pow(max(frac, 1e-4), 1.5) * pixel_radius);
             let offset_px = vec2<i32>(round(omega * r_px));
             if (offset_px.x == 0 && offset_px.y == 0) {
                 continue;
