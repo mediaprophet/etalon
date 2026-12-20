@@ -182,7 +182,7 @@ pub struct PassTraceEntry {
 }
 
 /// Complete live-graph pass trace for a submitted frame (`render_pass_trace.json`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenderPassTrace {
     pub frame_index: u64,
     pub viewport: [u32; 2],
@@ -192,6 +192,8 @@ pub struct RenderPassTrace {
     pub ibl_cubemap_bound: bool,
     pub strict_no_fallback: bool,
     pub fallback_counters: RenderFallbackCounters,
+    #[serde(default, skip_serializing_if = "Option::is_none", flatten)]
+    pub anvil_summary: Option<crate::anvil_runtime::AnvilTraceSummary>,
     pub passes: Vec<PassTraceEntry>,
 }
 
@@ -215,6 +217,10 @@ impl RenderPassTrace {
         self.strict_no_fallback = strict_no_fallback;
         self.fallback_counters = fallback_counters;
         self.passes.clear();
+    }
+
+    pub fn set_anvil_summary(&mut self, summary: Option<crate::anvil_runtime::AnvilTraceSummary>) {
+        self.anvil_summary = summary;
     }
 
     pub fn record_pass(&mut self, entry: PassTraceEntry) {

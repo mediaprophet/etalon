@@ -96,6 +96,7 @@ pub mod lighting;
 pub mod texture_precomputed;
 
 pub mod anchor_vision;
+pub mod anvil_runtime;
 pub mod control;
 pub mod correlated_wind;
 pub mod frame_lock;
@@ -124,6 +125,13 @@ pub mod verification_telemetry;
 pub mod water_surface;
 pub mod webizen_core;
 
+pub use anvil_runtime::{
+    validate_no_silent_downgrade, verify_monotonic_tier_progression, verify_tier_slice,
+    AnvilAoMode, AnvilGiLadderTier, AnvilRuntimeError, AnvilRuntimeProfile, AnvilSsrMode,
+    AnvilTraceSummary, EtalonTierKnobSet, OUTPUT_MODE_OUT01_REC2020_HDR,
+    OUTPUT_MODE_OUT06_WEBGL2_ATLAS, OUTPUT_MODE_OUT07_MULTI_FRUSTUM_DISPLAY,
+    REFERENCE_SVT_MASTER_DIM_PX,
+};
 pub use correlated_wind::{
     advect_particulate_step, aerodynamic_drag_load_n_m, aerodynamic_resistance_s_m,
     convective_heat_transfer_h, convective_sensible_flux_w_m2,
@@ -141,9 +149,9 @@ pub use frame_lock::{
 pub use froxel_fog::{
     evaluate_froxel_column_cpu, froxel_dimensions_for_tier, froxel_slice_depth_m,
     henyey_greenstein_phase, rayleigh_phase, FroxelFogError, FroxelFogUniform, FroxelHardwareTier,
-    FroxelSunShadowUniform, FROXEL_FLAG_SHADOW_ENABLED, FROXEL_FLAG_WIND_PLUME_ENABLED,
-    FROXEL_COMPOSITE_WGSL, FROXEL_KNOWN_FLAGS, FROXEL_VOLUMETRIC_FOG_WGSL, REFRACTION_GLASS_WGSL,
-    SKY_SYNC_MIE_G,
+    FroxelSunShadowUniform, FROXEL_COMPOSITE_WGSL, FROXEL_FLAG_SHADOW_ENABLED,
+    FROXEL_FLAG_WIND_PLUME_ENABLED, FROXEL_KNOWN_FLAGS, FROXEL_VOLUMETRIC_FOG_WGSL,
+    REFRACTION_GLASS_WGSL, SKY_SYNC_MIE_G,
 };
 #[cfg(feature = "gpu")]
 pub use gpu_timestamp_profiler::GpuTimestampProfiler;
@@ -157,9 +165,9 @@ pub use meshlet_dag::{
     meshlet_error_threshold_px_for_tier, meshlet_projection_scale, pack_meshlet_lod_tag,
     project_meshlet_error_px, validate_meshlet_clusters_monotonic, CohortDeformUniform,
     CohortDescriptor, CohortRestVertexGpu, CohortValidationError, MeshletClusterGpu,
-    MeshletCutCountersGpu, MeshletCutUniform, MeshletValidationError,
-    COHORT_FLAG_ACOUSTIC_EMITTER, COHORT_FLAG_THERMAL_ACTIVE, COHORT_FLAG_WIND_COUPLED,
-    COHORT_KNOWN_FLAGS, MESHLET_ROOT_ERROR_SENTINEL,
+    MeshletCutCountersGpu, MeshletCutUniform, MeshletValidationError, COHORT_FLAG_ACOUSTIC_EMITTER,
+    COHORT_FLAG_THERMAL_ACTIVE, COHORT_FLAG_WIND_COUPLED, COHORT_KNOWN_FLAGS,
+    MESHLET_ROOT_ERROR_SENTINEL,
 };
 pub use observer_lenses::{
     compute_stokes_dolp_aolp, compute_stokes_dop, evaluate_observer_lens, ironbow_lwir_ramp,

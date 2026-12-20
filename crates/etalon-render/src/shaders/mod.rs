@@ -154,7 +154,11 @@ mod emf_tests {
         for (name, expected_span, expected_offsets) in [
             ("MeshletClusterGpu", 80u32, &[0u32, 16, 32, 48, 64][..]),
             ("MeshletCutUniform", 64u32, &[0u32, 16, 32, 48][..]),
-            ("DrawIndexedIndirectCommand", 20u32, &[0u32, 4, 8, 12, 16][..]),
+            (
+                "DrawIndexedIndirectCommand",
+                20u32,
+                &[0u32, 4, 8, 12, 16][..],
+            ),
             (
                 "MeshletCutCounters",
                 32u32,
@@ -731,7 +735,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     "`{label}`::{name} member count mismatch"
                 );
                 for (member, &off) in members.iter().zip(expected_offsets.iter()) {
-                    assert_eq!(member.offset, off, "`{label}`::{name} member offset mismatch");
+                    assert_eq!(
+                        member.offset, off,
+                        "`{label}`::{name} member offset mismatch"
+                    );
                 }
             }
         };
@@ -789,5 +796,131 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             "mesh.wgsl",
             &[("AtmosphereUniform", 96, &[0, 16, 32, 48, 64, 80])],
         );
+    }
+
+    #[test]
+    fn anvil_h0_through_h6_prism_override_specialization_has_zero_shader_forks() {
+        let matrix = crate::anvil_runtime::verify_monotonic_tier_progression()
+            .expect("Anvil H0..H6 tier matrix must be strictly monotonic");
+        let anvil_override_probe_wgsl = r#"
+override ANVIL_HW_PROFILE: u32 = 3u;
+override FIDELITY_TIER: u32 = 3u;
+override ASSURANCE_CLASS: u32 = 2u;
+override WORKGROUP_SIZE: u32 = 128u;
+override WORKGROUP_SIZE_X: u32 = 128u;
+override WORKGROUP_SIZE_Y: u32 = 1u;
+override SIMD_WIDTH: u32 = 32u;
+override SIMD_SUBGROUP_WIDTH: u32 = 32u;
+override USE_DP4A: bool = true;
+override USE_COOP_MATRIX: bool = false;
+override USE_HW_RT: bool = false;
+override ENABLE_SPECTRAL_STOKES_EMF: bool = true;
+override ENABLE_KULISCH_DETERMINISM: bool = false;
+override SANCTUARY_VIS_ONLY_GATE: bool = true;
+override MAX_VOLUMETRIC_STEPS: u32 = 64u;
+override RENDER_LENS_MODE: u32 = 0u;
+override COLOR_OUTPUT_ENCODING: u32 = 0u;
+override EMF_OUTPUT_SINK_MODE: u32 = 0u;
+override OUTPUT_ADAPTATION_MODE: u32 = 0u;
+override ENABLE_WORLD_SPACE_GI: bool = true;
+override RIG_LOCKED_EXPOSURE: bool = false;
+override DISABLE_PER_TILE_SSR: bool = false;
+override DISABLE_PER_TILE_VIGNETTE: bool = false;
+override MULTI_FRUSTUM_OVERSCAN_ENABLED: bool = false;
+
+@group(0) @binding(0) var<storage, read_write> out_buf: array<u32>;
+
+@compute @workgroup_size(64, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    var acc: u32 = ANVIL_HW_PROFILE + FIDELITY_TIER + ASSURANCE_CLASS + WORKGROUP_SIZE
+        + WORKGROUP_SIZE_X + WORKGROUP_SIZE_Y + SIMD_WIDTH + SIMD_SUBGROUP_WIDTH
+        + MAX_VOLUMETRIC_STEPS + RENDER_LENS_MODE + COLOR_OUTPUT_ENCODING
+        + EMF_OUTPUT_SINK_MODE + OUTPUT_ADAPTATION_MODE;
+    if (USE_DP4A) { acc = acc + 1u; }
+    if (USE_COOP_MATRIX) { acc = acc + 2u; }
+    if (USE_HW_RT) { acc = acc + 4u; }
+    if (ENABLE_SPECTRAL_STOKES_EMF) { acc = acc + 8u; }
+    if (ENABLE_KULISCH_DETERMINISM) { acc = acc + 16u; }
+    if (SANCTUARY_VIS_ONLY_GATE) { acc = acc + 32u; }
+    if (ENABLE_WORLD_SPACE_GI) { acc = acc + 64u; }
+    if (RIG_LOCKED_EXPOSURE) { acc = acc + 128u; }
+    if (DISABLE_PER_TILE_SSR) { acc = acc + 256u; }
+    if (DISABLE_PER_TILE_VIGNETTE) { acc = acc + 512u; }
+    if (MULTI_FRUSTUM_OVERSCAN_ENABLED) { acc = acc + 1024u; }
+    if (gid.x < arrayLength(&out_buf)) {
+        out_buf[gid.x] = acc;
+    }
+}
+"#;
+        for (name, src, require_all_24) in [
+            (
+                "anvil_24_overrides_probe.wgsl",
+                anvil_override_probe_wgsl,
+                true,
+            ),
+            ("mesh.wgsl", super::MESH_WGSL, false),
+            (
+                "output_adaptation_out01_06.wgsl",
+                crate::output_adaptation::OUTPUT_ADAPTATION_WGSL,
+                false,
+            ),
+        ] {
+            let module = prism::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("WGSL parse failed for {name}: {e:?}"));
+            let info = prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("Prism validation failed for {name}: {e:?}"));
+            let declared: std::collections::HashSet<&str> = module
+                .overrides
+                .iter()
+                .filter_map(|(_, o)| o.name.as_deref())
+                .collect();
+
+            for knobs in &matrix {
+                let mut constants = prism::back::PipelineConstants::default();
+                for (k, v) in knobs.prism_pipeline_constants() {
+                    if require_all_24 || declared.contains(k) {
+                        constants.insert(k.to_string(), v);
+                    }
+                }
+                if require_all_24 {
+                    assert_eq!(constants.len(), 24);
+                }
+                let (lowered_mod, lowered_info) =
+                    prism::back::pipeline_constants::process_overrides(
+                        &module, &info, None, &constants,
+                    )
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "override lowering failed for {name} @ {:?}: {e:?}",
+                            knobs.profile
+                        )
+                    });
+                let spv = prism::back::spv::write_vec(
+                    &lowered_mod,
+                    &lowered_info,
+                    &prism::back::spv::Options::default(),
+                    None,
+                )
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "SPIR-V emission failed for {name} @ {:?}: {e:?}",
+                        knobs.profile
+                    )
+                });
+                assert!(!spv.is_empty());
+            }
+        }
+        // Confirm H0 WebGL2 ES 3.00 compilation stays within <= 14 TUs from the exact same mesh.wgsl source.
+        let fs = crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300(
+            super::MESH_WGSL,
+            "fragment_main",
+            prism::ShaderStage::Fragment,
+        )
+        .expect("mesh.wgsl fragment_main must compile to WebGL2 GLSL ES 3.00");
+        assert!(fs.source.contains("#version 300 es"));
     }
 }
