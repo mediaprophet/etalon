@@ -79,6 +79,7 @@ pub const FOURIER_MELLIN_SYNC_WGSL: &str = include_str!("fourier_mellin_sync.wgs
 pub const TPS_DEWARP_D4_WGSL: &str = include_str!("tps_dewarp_d4.wgsl");
 pub const HUBER_SCRATCH_ERASURE_WGSL: &str = include_str!("huber_scratch_erasure.wgsl");
 pub const SKIN_MORPH_PARITY_WGSL: &str = include_str!("skin_morph_parity.wgsl");
+pub const SVT_FEEDBACK_WGSL: &str = include_str!("svt_feedback.wgsl");
 
 pub fn etalon_render_wesl_registry(
 ) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
@@ -175,6 +176,7 @@ mod emf_tests {
             ("tps_dewarp_d4", super::TPS_DEWARP_D4_WGSL),
             ("huber_scratch_erasure", super::HUBER_SCRATCH_ERASURE_WGSL),
             ("skin_morph_parity", super::SKIN_MORPH_PARITY_WGSL),
+            ("svt_feedback", super::SVT_FEEDBACK_WGSL),
         ];
 
         for (name, src) in catalog {
@@ -195,6 +197,7 @@ mod emf_tests {
                     | "sun_shadow"
                     | "ao_prepass"
                     | "skin_morph_parity"
+                    | "svt_feedback"
                     | "terrain"
                     | "terrain_shadow"
                     | "terrain_ao_prepass"
@@ -225,7 +228,7 @@ mod emf_tests {
             }
         }
 
-        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, bloom, terrain, slab_mesh, and biome_grass.
+        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, bloom, terrain, slab_mesh, biome_grass, and svt_feedback.
         for (label, wgsl_src, entry, stage) in [
             (
                 "mesh_vs",
@@ -297,6 +300,18 @@ mod emf_tests {
                 "bloom_fs",
                 super::BLOOM_WGSL,
                 "composite_fs",
+                prism::ShaderStage::Fragment,
+            ),
+            (
+                "svt_feedback_vs",
+                super::SVT_FEEDBACK_WGSL,
+                "vertex_main",
+                prism::ShaderStage::Vertex,
+            ),
+            (
+                "svt_feedback_fs",
+                super::SVT_FEEDBACK_WGSL,
+                "fragment_main",
                 prism::ShaderStage::Fragment,
             ),
         ] {

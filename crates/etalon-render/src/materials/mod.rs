@@ -21,6 +21,54 @@ impl<D> MaterialGpu<D> {
             bytemuck::bytes_of(environment),
         );
     }
+
+    /// Update the 48-byte SVT descriptor (`svt_params`, `svt_atlas_info`, `svt_udim_info`)
+    /// inside a material's 512-byte uniform slot without rebuilding the mesh.
+    pub fn update_svt_uniforms(
+        &self,
+        queue: &etalon::Queue,
+        material_index: usize,
+        svt_params: [f32; 4],
+        svt_atlas_info: [f32; 4],
+        svt_udim_info: [f32; 4],
+    ) {
+        let packed = [svt_params, svt_atlas_info, svt_udim_info];
+        let offset = (material_index as u64) * MATERIAL_UNIFORM_STRIDE + 432;
+        queue.write_buffer(&self._uniform_buffer, offset, bytemuck::cast_slice(&packed));
+    }
+
+    /// Rebind one material slot's texture/sampler bind group (used when SVT physical atlas tier
+    /// resizes or an SVT indirection page-table texture attaches to a material).
+    pub fn rebind_material_slots(
+        &mut self,
+        device: &etalon::Device,
+        layout: &etalon::BindGroupLayout,
+        material_index: usize,
+        slots: MaterialSlots<'_>,
+    ) {
+        let Some(slot_bg) = self.material_bind_groups.get_mut(material_index) else {
+            return;
+        };
+        let entries: [etalon::BindGroupEntry<'_>; 14] =
+            std::array::from_fn(|binding| etalon::BindGroupEntry {
+                binding: binding as u32,
+                resource: match binding {
+                    0 => etalon::BindingResource::Buffer(etalon::BufferBinding {
+                        buffer: &self._uniform_buffer,
+                        offset: 0,
+                        size: NonZeroU64::new(MATERIAL_UNIFORM_STRIDE),
+                    }),
+                    1..=6 => etalon::BindingResource::TextureView(slots.views[binding - 1]),
+                    7..=12 => etalon::BindingResource::Sampler(slots.samplers[binding - 7]),
+                    _ => self.environment_uniform_buffer.as_entire_binding(),
+                },
+            });
+        *slot_bg = device.create_bind_group(&etalon::BindGroupDescriptor {
+            label: Some("portal-mesh-material-textures-and-factors"),
+            layout,
+            entries: &entries,
+        });
+    }
 }
 pub fn create<'a, U: bytemuck::Pod, E: bytemuck::Pod, D>(
     device: &etalon::Device,
@@ -37,7 +85,7 @@ pub fn create<'a, U: bytemuck::Pod, E: bytemuck::Pod, D>(
     let uniform_buffer = device.create_buffer_init(&etalon::util::BufferInitDescriptor {
         label: Some("portal-mesh-material-uniforms"),
         contents: bytemuck::cast_slice(uniforms),
-        usage: etalon::BufferUsages::UNIFORM,
+        usage: etalon::BufferUsages::UNIFORM | etalon::BufferUsages::COPY_DST,
     });
     let environment_uniform_buffer =
         device.create_buffer_init(&etalon::util::BufferInitDescriptor {

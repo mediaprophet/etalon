@@ -6,11 +6,14 @@
 pub mod block_encode_simd;
 pub mod cpu_mips;
 pub mod emf_standpoint;
+pub mod exr_half;
 pub mod gpu_block_encode;
 pub mod ktx2;
 pub mod ktx2_rgba8;
 pub mod stream_policy;
 pub mod streaming_plan;
+pub mod svt_pyramid;
+pub mod svt_streamer;
 pub mod transcode;
 
 pub use block_encode_simd::{
@@ -30,6 +33,11 @@ pub use emf_standpoint::{
     DisplayGamut, EmfBandValidityMask, EmfEpistemicSourceClass, EmfObserverStandpoint,
     EmfSpectralPlaneAccumulator, EmfSurfacePlanesView, EpistemicBandViolation,
     StandpointCompressionTarget, StandpointProjectionError,
+};
+pub use exr_half::{
+    decode_exr_half_rgba, encode_exr_half_rgba_scanline, encode_exr_half_rgba_tiled,
+    exr_half_to_rgba8_srgb, f16_bits_to_f32, f32_to_f16_bits, ExrHalfError, ExrHalfImage,
+    OPENEXR_MAGIC,
 };
 pub use gpu_block_encode::{
     GpuBlockEncodeFormat, GpuBlockEncodeParams, BC3_ENCODE_WGSL, BC5_ENCODE_WGSL,
@@ -54,6 +62,17 @@ pub use streaming_plan::{
     decode_rgba8_ktx2_mip_into, reserve_texture_mip, rgba8_ktx2_mip_candidate, select_texture_mip,
     DecodedKtx2Mip, Ktx2MipCandidateError, Ktx2MipDecodeError, TextureMipBackendCost,
     TextureMipBudget, TextureMipCandidate, TextureMipSelection,
+};
+pub use svt_pyramid::{
+    build_svt_ktx2_from_mips, build_svt_ktx2_from_rgba8, parse_svt_ktx2_spec,
+    plan_uastc_transcode_target, slice_svt_ktx2_global_tile_with_gutter_rgba8,
+    slice_svt_ktx2_tile_rgba8, slice_svt_ktx2_tile_with_gutter_rgba8, SvtPyramidError,
+    SvtPyramidSpec, SvtTargetFormat, SvtTileAddress, SVT_KVD_TILE_SIZE, SVT_KVD_UDIM_COLS,
+    SVT_KVD_UDIM_ROWS, SVT_KVD_VIRTUAL_HEIGHT, SVT_KVD_VIRTUAL_WIDTH, SVT_MAX_VIRTUAL_DIM,
+};
+pub use svt_streamer::{
+    decode_gpu_feedback_rgba16u, AnvilSvtTier, AnvilSvtTierBudget, SvtFeedbackRequest, SvtPageSlot,
+    SvtPageTable, SvtPhysicalPageCache, SvtStreamTelemetry, SVT_TILE_GUTTER,
 };
 pub use transcode::{
     decode_astc_4x4_block, decode_bc1_block, decode_bc3_block, decode_bc4_channel_block,

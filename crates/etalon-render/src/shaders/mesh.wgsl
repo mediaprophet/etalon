@@ -72,6 +72,9 @@ struct Material {
     transmission_params: vec4<f32>,    // weight, ior, attenuation_distance, height_scale
     attenuation_color_film: vec4<f32>, // attenuation_rgb, thin_film_nm
     detail_params: vec4<f32>,          // detail_scale_m, normal_strength, roughness_strength, mat5_active
+    svt_params: vec4<f32>,             // virtual_width, virtual_height, tile_size, gutter_px
+    svt_atlas_info: vec4<f32>,         // atlas_width_px, atlas_height_px, slot_stride_px, max_mip
+    svt_udim_info: vec4<f32>,          // udim_cols, udim_rows, min_allowed_mip, indirection_max_mip
 };
 @group(2) @binding(0) var<uniform> material: Material;
 @group(2) @binding(1) var base_color_map: texture_2d<f32>;
@@ -258,6 +261,107 @@ fn sample_base_color_grad(uv: vec2<f32>, duv_dx: vec2<f32>, duv_dy: vec2<f32>) -
         return textureLoad(base_color_map, p.xy, p.z);
     }
     return sampled;
+}
+
+struct SvtSampleResult {
+    color: vec4<f32>,
+    resident_mip: u32,
+    sheet_uv: vec2<f32>,
+};
+
+struct SvtTapResult {
+    color: vec4<f32>,
+    resident_mip: u32,
+};
+
+// Dispatch textureLoad with compile-time constant LOD (0..=8 covers up to 16384/64=256 tiles)
+// so SIMD fragment lanes straddling a mip boundary never cross-contaminate mip descriptors.
+fn svt_load_indirection_const_lod(coord: vec2<i32>, lod: u32) -> vec4<f32> {
+    if (lod == 0u) { return textureLoad(emissive_map, coord, 0); }
+    if (lod == 1u) { return textureLoad(emissive_map, coord, 1); }
+    if (lod == 2u) { return textureLoad(emissive_map, coord, 2); }
+    if (lod == 3u) { return textureLoad(emissive_map, coord, 3); }
+    if (lod == 4u) { return textureLoad(emissive_map, coord, 4); }
+    if (lod == 5u) { return textureLoad(emissive_map, coord, 5); }
+    if (lod == 6u) { return textureLoad(emissive_map, coord, 6); }
+    if (lod == 7u) { return textureLoad(emissive_map, coord, 7); }
+    return textureLoad(emissive_map, coord, 8);
+}
+
+// O(1) GPU page-table indirection tap via emissive_map (Rgba8Unorm mipmapped page table) into
+// base_color_map (gutter-padded physical tile atlas). Zero shader loops, 0 extra WebGL2 TUs.
+fn svt_indirection_tap(sheet_uv: vec2<f32>, lookup_mip: u32) -> SvtTapResult {
+    let virt_dims = max(material.svt_params.xy, vec2<f32>(1.0));
+    let tile_sz = max(material.svt_params.z, 1.0);
+    let gutter = max(material.svt_params.w, 0.0);
+    let atlas_dims = max(material.svt_atlas_info.xy, vec2<f32>(1.0));
+    let slot_stride = max(material.svt_atlas_info.z, tile_sz);
+    let ind_max_mip = min(u32(max(material.svt_udim_info.w, 0.0)), 8u);
+    let clamped_lookup = min(lookup_mip, ind_max_mip);
+
+    let base_ind_dims = textureDimensions(emissive_map, 0);
+    let ind_dims = max(base_ind_dims >> vec2<u32>(clamped_lookup), vec2<u32>(1u));
+    let lookup_w = max(floor(virt_dims.x / exp2(f32(clamped_lookup))), 1.0);
+    let lookup_h = max(floor(virt_dims.y / exp2(f32(clamped_lookup))), 1.0);
+    let itx = min(u32(floor(sheet_uv.x * lookup_w) / tile_sz), max(ind_dims.x, 1u) - 1u);
+    let ity = min(u32(floor(sheet_uv.y * lookup_h) / tile_sz), max(ind_dims.y, 1u) - 1u);
+    let pt = svt_load_indirection_const_lod(vec2<i32>(i32(itx), i32(ity)), clamped_lookup);
+
+    let slot_x = floor(pt.r * 255.0 + 0.5);
+    let slot_y = floor(pt.g * 255.0 + 0.5);
+    let res_mip_f = floor(pt.b * 255.0 + 0.5);
+    let res_mip_u = u32(res_mip_f);
+
+    let res_w = max(floor(virt_dims.x / exp2(res_mip_f)), 1.0);
+    let res_h = max(floor(virt_dims.y / exp2(res_mip_f)), 1.0);
+    let virt_px = sheet_uv * vec2<f32>(res_w, res_h);
+    let max_tx = max(ceil(res_w / tile_sz) - 1.0, 0.0);
+    let max_ty = max(ceil(res_h / tile_sz) - 1.0, 0.0);
+    let res_tx = min(floor(virt_px.x / tile_sz), max_tx);
+    let res_ty = min(floor(virt_px.y / tile_sz), max_ty);
+    let valid_w = min(res_w - res_tx * tile_sz, tile_sz);
+    let valid_h = min(res_h - res_ty * tile_sz, tile_sz);
+    let local_px = clamp(
+        virt_px - vec2<f32>(res_tx, res_ty) * tile_sz,
+        vec2<f32>(0.0),
+        vec2<f32>(valid_w, valid_h)
+    );
+    let atlas_px = vec2<f32>(slot_x, slot_y) * slot_stride + vec2<f32>(gutter) + local_px;
+    let atlas_uv = atlas_px / atlas_dims;
+    let color = textureSampleLevel(base_color_map, base_color_sampler, atlas_uv, 0.0);
+    return SvtTapResult(color, res_mip_u);
+}
+
+fn sample_svt_virtual_base_color(
+    uv_in: vec2<f32>,
+    duv_dx: vec2<f32>,
+    duv_dy: vec2<f32>
+) -> SvtSampleResult {
+    let virt_dims = max(material.svt_params.xy, vec2<f32>(1.0));
+    let max_mip = max(material.svt_atlas_info.w, 0.0);
+    let udim_grid = max(material.svt_udim_info.xy, vec2<f32>(1.0));
+    let min_allowed = max(material.svt_udim_info.z, 0.0);
+    let is_udim = (udim_grid.x > 1.5) || (udim_grid.y > 1.5);
+
+    let sheet_uv = select(
+        uv_in - floor(uv_in),
+        clamp(uv_in, vec2<f32>(0.0), udim_grid - vec2<f32>(1e-5)) / udim_grid,
+        is_udim
+    );
+    let deriv_scale = virt_dims / udim_grid;
+    let dx = duv_dx * deriv_scale;
+    let dy = duv_dy * deriv_scale;
+    let rho_sq = max(dot(dx, dx), dot(dy, dy));
+    let desired_mip = clamp(0.5 * log2(max(rho_sq, 1.0)), min_allowed, max_mip);
+
+    let mip_lo = u32(floor(desired_mip));
+    let mip_hi = min(mip_lo + 1u, u32(max_mip));
+    let frac = fract(desired_mip);
+
+    let tap_lo = svt_indirection_tap(sheet_uv, mip_lo);
+    let tap_hi = svt_indirection_tap(sheet_uv, mip_hi);
+    let blended = mix(tap_lo.color, tap_hi.color, frac);
+    return SvtSampleResult(blended, tap_lo.resident_mip, sheet_uv);
 }
 
 fn sample_normal_grad(uv: vec2<f32>, duv_dx: vec2<f32>, duv_dy: vec2<f32>) -> vec4<f32> {
@@ -997,15 +1101,18 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let use_vertex_color = material.flags.y != 0u;
     let vertex_rgb = select(vec3<f32>(1.0), input.color.rgb, use_vertex_color);
     let vertex_alpha = select(1.0, input.color.a, use_vertex_color);
-    let base_sample = select(
-        vec4<f32>(1.0),
-        sample_base_color_grad(
-            material_uv(pom_uv, 0u),
-            material_uv_linear(uv0_dx, 0u),
-            material_uv_linear(uv0_dy, 0u)
-        ),
-        material.texture_flags.x != 0u
-    );
+    let svt_enabled = material.svt_params.x > 0.5;
+    let base_uv0 = material_uv(pom_uv, 0u);
+    let base_dx0 = material_uv_linear(uv0_dx, 0u);
+    let base_dy0 = material_uv_linear(uv0_dy, 0u);
+    var svt_res = SvtSampleResult(vec4<f32>(1.0), 0u, vec2<f32>(0.0));
+    var base_sample = vec4<f32>(1.0);
+    if (svt_enabled) {
+        svt_res = sample_svt_virtual_base_color(base_uv0, base_dx0, base_dy0);
+        base_sample = svt_res.color;
+    } else if (material.texture_flags.x != 0u) {
+        base_sample = sample_base_color_grad(base_uv0, base_dx0, base_dy0);
+    }
     let emissive_sample = select(
         vec3<f32>(1.0),
         sample_emissive_grad(
@@ -1013,7 +1120,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             material_uv_linear(uv0_dx, 4u),
             material_uv_linear(uv0_dy, 4u)
         ).rgb,
-        material.texture_flags_extra.x != 0u
+        !svt_enabled && material.texture_flags_extra.x != 0u
     );
     let is_foliage = (material.coverage.x == 1u) || ((material.flags.z & 1u) != 0u && double_sided);
     let foliage_mask = select(0.0, 1.0, is_foliage);
@@ -1314,6 +1421,35 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(clamp(indirect_radiance, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
     }
     if (aov_mode == 7u) {
+        if (svt_enabled) {
+            let svt_dims = max(material.svt_params.xy, vec2<f32>(1.0));
+            let tile_sz = max(material.svt_params.z, 1.0);
+            let mip_idx = min(svt_res.resident_mip, 8u);
+            var band_col = vec3<f32>(0.15, 0.35, 0.92); // Mip 5+ cobalt
+            if (mip_idx == 0u) {
+                band_col = vec3<f32>(0.92, 0.16, 0.42); // Mip 0 crimson/magenta (finest)
+            } else if (mip_idx == 1u) {
+                band_col = vec3<f32>(0.96, 0.48, 0.12); // Mip 1 bright orange
+            } else if (mip_idx == 2u) {
+                band_col = vec3<f32>(0.95, 0.84, 0.16); // Mip 2 warm gold
+            } else if (mip_idx == 3u) {
+                band_col = vec3<f32>(0.18, 0.85, 0.36); // Mip 3 vibrant emerald
+            } else if (mip_idx == 4u) {
+                band_col = vec3<f32>(0.12, 0.78, 0.88); // Mip 4 cyan
+            }
+            let mip_scale = exp2(-f32(mip_idx));
+            let tiles_xy = max(ceil(floor(svt_dims * mip_scale) / tile_sz), vec2<f32>(1.0));
+            let tile_coord = svt_res.sheet_uv * tiles_xy;
+            let tile_frac = fract(tile_coord);
+            let fw = max(fwidth(tile_coord), vec2<f32>(1e-4));
+            let edge_px = min(
+                min(tile_frac.x, 1.0 - tile_frac.x) / fw.x,
+                min(tile_frac.y, 1.0 - tile_frac.y) / fw.y
+            );
+            let grid_line = smoothstep(0.6, 1.4, edge_px);
+            let shaded = band_col * (0.28 + 0.72 * grid_line);
+            return vec4<f32>(shaded, alpha);
+        }
         return vec4<f32>(0.14, 0.84, 0.28, alpha);
     }
     // Branchless 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
