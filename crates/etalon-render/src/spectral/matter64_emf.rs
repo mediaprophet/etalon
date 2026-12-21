@@ -684,7 +684,12 @@ impl ThermalEnvUniform {
         flags: u32,
     ) -> Self {
         self.pad0 = flags;
-        self.wind_and_humidity = [wind_speed_m_s, relative_humidity, plume_height_m, h_min_w_m2_k];
+        self.wind_and_humidity = [
+            wind_speed_m_s,
+            relative_humidity,
+            plume_height_m,
+            h_min_w_m2_k,
+        ];
         self.evap_params = [r_a0, k_u, stomatal_r_s, 1.0];
         self
     }
@@ -1218,11 +1223,7 @@ fn eval_node_heat_rate_w(
     } else {
         f64::from(topo.h_conv_w_m2_k)
     };
-    let q_conv = if exposed {
-        -h_eff * (t_s - t_amb)
-    } else {
-        0.0
-    };
+    let q_conv = if exposed { -h_eff * (t_s - t_amb) } else { 0.0 };
     let q_latent = if exposed
         && (env.pad0 & THERMAL_ENV_FLAG_LATENT_EVAP) != 0
         && m.moisture_turgor_ratio > 1.0e-4

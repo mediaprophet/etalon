@@ -287,13 +287,24 @@ pub fn skin_morph_vertex_reference_f64(
         d_sum[2] += m.d_y * sw;
         d_sum[3] += m.d_z * sw;
     }
-    let norm_sq = r_sum[0] * r_sum[0] + r_sum[1] * r_sum[1] + r_sum[2] * r_sum[2] + r_sum[3] * r_sum[3];
+    let norm_sq =
+        r_sum[0] * r_sum[0] + r_sum[1] * r_sum[1] + r_sum[2] * r_sum[2] + r_sum[3] * r_sum[3];
     let blended = if norm_sq < 1e-12 {
         Motor::identity()
     } else {
         let inv = norm_sq.sqrt().recip();
-        let r = [r_sum[0] * inv, r_sum[1] * inv, r_sum[2] * inv, r_sum[3] * inv];
-        let d_scaled = [d_sum[0] * inv, d_sum[1] * inv, d_sum[2] * inv, d_sum[3] * inv];
+        let r = [
+            r_sum[0] * inv,
+            r_sum[1] * inv,
+            r_sum[2] * inv,
+            r_sum[3] * inv,
+        ];
+        let d_scaled = [
+            d_sum[0] * inv,
+            d_sum[1] * inv,
+            d_sum[2] * inv,
+            d_sum[3] * inv,
+        ];
         let rd = r[0] * d_scaled[0] + r[1] * d_scaled[1] + r[2] * d_scaled[2] + r[3] * d_scaled[3];
         Motor {
             r_w: r[0],
@@ -431,11 +442,26 @@ impl SkinMorphParityGpu {
             label: Some("etalon-skin-parity-bind"),
             layout: &self.layout,
             entries: &[
-                etalon::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
-                etalon::BindGroupEntry { binding: 1, resource: positions_buf.as_entire_binding() },
-                etalon::BindGroupEntry { binding: 2, resource: normals_buf.as_entire_binding() },
-                etalon::BindGroupEntry { binding: 3, resource: skin_morph_buf.as_entire_binding() },
-                etalon::BindGroupEntry { binding: 4, resource: out_buf.as_entire_binding() },
+                etalon::BindGroupEntry {
+                    binding: 0,
+                    resource: u_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 1,
+                    resource: positions_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 2,
+                    resource: normals_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 3,
+                    resource: skin_morph_buf.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 4,
+                    resource: out_buf.as_entire_binding(),
+                },
             ],
         });
         let mut enc = device.create_command_encoder(&etalon::CommandEncoderDescriptor {

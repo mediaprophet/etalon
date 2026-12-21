@@ -10,6 +10,7 @@ mod gpu_audit {
     use std::sync::Arc;
     use std::time::Instant;
 
+    use etalon_render::observer_lenses::{ObserverLensMode, ObserverLensUniform};
     use etalon_render::output_adaptation::{
         evaluate_output_adaptation_image, morton_encode_2d, pack_webgl2_morton_tile, CpuTexture2d,
         OutputAdaptationMode, OutputAdaptationUniforms, OutputTonemapCurve, OutputTransferCurve,
@@ -501,6 +502,36 @@ mod gpu_audit {
                     },
                     count: None,
                 },
+                etalon::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: etalon::ShaderStages::COMPUTE,
+                    ty: etalon::BindingType::Buffer {
+                        ty: etalon::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(size_of::<ObserverLensUniform>() as u64),
+                    },
+                    count: None,
+                },
+                etalon::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: etalon::ShaderStages::COMPUTE,
+                    ty: etalon::BindingType::Texture {
+                        sample_type: etalon::TextureSampleType::Float { filterable: true },
+                        view_dimension: etalon::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                etalon::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: etalon::ShaderStages::COMPUTE,
+                    ty: etalon::BindingType::Texture {
+                        sample_type: etalon::TextureSampleType::Float { filterable: true },
+                        view_dimension: etalon::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -569,6 +600,29 @@ mod gpu_audit {
             usage: etalon::BufferUsages::MAP_READ | etalon::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let observer_lens_buffer = device.create_buffer(&etalon::BufferDescriptor {
+            label: Some("sota-oa-observer-lens"),
+            size: size_of::<ObserverLensUniform>() as u64,
+            usage: etalon::BufferUsages::UNIFORM | etalon::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let default_lens = ObserverLensUniform::for_mode(ObserverLensMode::HumanPhotopic);
+        queue.write_buffer(&observer_lens_buffer, 0, bytemuck::bytes_of(&default_lens));
+        let lut_3d_tex = device.create_texture(&etalon::TextureDescriptor {
+            label: Some("sota-oa-lut-3d"),
+            size: etalon::Extent3d {
+                width: 2,
+                height: 2,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: etalon::TextureDimension::D3,
+            format: etalon::TextureFormat::Rgba8Unorm,
+            usage: etalon::TextureUsages::TEXTURE_BINDING | etalon::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let lut_3d_view = lut_3d_tex.create_view(&etalon::TextureViewDescriptor::default());
 
         let compute_bind_group = device.create_bind_group(&etalon::BindGroupDescriptor {
             label: Some("sota-oa-compute-bg"),
@@ -593,6 +647,18 @@ mod gpu_audit {
                 etalon::BindGroupEntry {
                     binding: 4,
                     resource: output_buffer.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 5,
+                    resource: observer_lens_buffer.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 6,
+                    resource: etalon::BindingResource::TextureView(&prev_view),
+                },
+                etalon::BindGroupEntry {
+                    binding: 7,
+                    resource: etalon::BindingResource::TextureView(&lut_3d_view),
                 },
             ],
         });
@@ -635,6 +701,36 @@ mod gpu_audit {
                         min_binding_size: NonZeroU64::new(
                             size_of::<OutputAdaptationUniforms>() as u64
                         ),
+                    },
+                    count: None,
+                },
+                etalon::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: etalon::ShaderStages::FRAGMENT,
+                    ty: etalon::BindingType::Buffer {
+                        ty: etalon::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(size_of::<ObserverLensUniform>() as u64),
+                    },
+                    count: None,
+                },
+                etalon::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: etalon::ShaderStages::FRAGMENT,
+                    ty: etalon::BindingType::Texture {
+                        sample_type: etalon::TextureSampleType::Float { filterable: true },
+                        view_dimension: etalon::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                etalon::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: etalon::ShaderStages::FRAGMENT,
+                    ty: etalon::BindingType::Texture {
+                        sample_type: etalon::TextureSampleType::Float { filterable: true },
+                        view_dimension: etalon::TextureViewDimension::D3,
+                        multisampled: false,
                     },
                     count: None,
                 },
@@ -690,6 +786,18 @@ mod gpu_audit {
                 etalon::BindGroupEntry {
                     binding: 3,
                     resource: uniform_buffer.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 5,
+                    resource: observer_lens_buffer.as_entire_binding(),
+                },
+                etalon::BindGroupEntry {
+                    binding: 6,
+                    resource: etalon::BindingResource::TextureView(&prev_view),
+                },
+                etalon::BindGroupEntry {
+                    binding: 7,
+                    resource: etalon::BindingResource::TextureView(&lut_3d_view),
                 },
             ],
         });
@@ -1430,7 +1538,11 @@ fn sota_256_archetype_catalog_and_out01_06_contract_completeness() {
             "OUT-01..06 code must not collide with triad codes"
         );
     }
-    assert!(OutputAdaptationMode::from_u32(6).is_none());
+    assert_eq!(
+        OutputAdaptationMode::from_u32(6),
+        Some(OutputAdaptationMode::Out07MultiFrustumDisplay)
+    );
+    assert!(OutputAdaptationMode::from_u32(7).is_none());
     assert_eq!(covered_codes.len(), 256);
     for code in &catalog_codes {
         assert!(

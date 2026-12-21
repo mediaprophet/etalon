@@ -155,16 +155,15 @@ pub enum SemanticCapsuleError {
     WeslLink(#[from] WeslError),
     #[error("Prism WGSL validation failed: {0}")]
     WgslValidation(String),
-    #[error("declared WGSL entry point `{entry_point}` not found in Prism report (found: {found:?})")]
+    #[error(
+        "declared WGSL entry point `{entry_point}` not found in Prism report (found: {found:?})"
+    )]
     MissingWgslEntryPoint {
         entry_point: String,
         found: Vec<String>,
     },
     #[error("fail-closed `si:HonestyPolicy` rejected missing required `{domain}` input `{field}`")]
-    MissingRequiredInput {
-        domain: &'static str,
-        field: String,
-    },
+    MissingRequiredInput { domain: &'static str, field: String },
     #[error("fail-closed `si:HonestyPolicy` rejected non-finite input `{field}` = {value}")]
     NonFiniteInput { field: String, value: f64 },
     #[error("fail-closed `si:HonestyPolicy` rejected out-of-bounds input `{field}` = {value} ({reason})")]

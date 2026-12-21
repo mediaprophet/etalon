@@ -60,16 +60,37 @@ impl<'a> AlignedCaptureChunkDescriptor<'a> {
         if !sha256_hex.iter().all(u8::is_ascii_hexdigit) {
             return Err(ContractError::InvalidValue);
         }
-        Ok(Self { uri, tier, parcel_key, byte_offset, byte_length, sha256_hex })
+        Ok(Self {
+            uri,
+            tier,
+            parcel_key,
+            byte_offset,
+            byte_length,
+            sha256_hex,
+        })
     }
 
-    pub const fn uri(&self) -> &'a str { self.uri }
-    pub const fn tier(&self) -> u8 { self.tier }
-    pub const fn parcel_key(&self) -> &'a str { self.parcel_key }
-    pub const fn byte_offset(&self) -> u64 { self.byte_offset }
-    pub const fn byte_length(&self) -> u64 { self.byte_length }
-    pub const fn sha256_hex(&self) -> &[u8; 64] { &self.sha256_hex }
-    pub fn sha256_hex_str(&self) -> &str { core::str::from_utf8(&self.sha256_hex).unwrap_or("") }
+    pub const fn uri(&self) -> &'a str {
+        self.uri
+    }
+    pub const fn tier(&self) -> u8 {
+        self.tier
+    }
+    pub const fn parcel_key(&self) -> &'a str {
+        self.parcel_key
+    }
+    pub const fn byte_offset(&self) -> u64 {
+        self.byte_offset
+    }
+    pub const fn byte_length(&self) -> u64 {
+        self.byte_length
+    }
+    pub const fn sha256_hex(&self) -> &[u8; 64] {
+        &self.sha256_hex
+    }
+    pub fn sha256_hex_str(&self) -> &str {
+        core::str::from_utf8(&self.sha256_hex).unwrap_or("")
+    }
 }
 
 /// Physical wave domain strictly separating Maxwellian `.emf` from mechanical `.qac`.
@@ -124,7 +145,9 @@ impl WaveRepresentation {
             | Self::SpectralRadiance => matches!(domain, WaveDomain::ElectromagneticEmf),
             Self::BarometricPressure
             | Self::AcousticPressureWave
-            | Self::SeismicSubstrateVibration => matches!(domain, WaveDomain::MechanicalAcousticQac),
+            | Self::SeismicSubstrateVibration => {
+                matches!(domain, WaveDomain::MechanicalAcousticQac)
+            }
         }
     }
 }
@@ -160,7 +183,13 @@ impl<'a> WavebandCoverageDescriptor<'a> {
         if provenance_uri.trim().is_empty() {
             return Err(ContractError::InvalidIdentifier);
         }
-        Ok(Self { wave_domain, min_freq_hz, max_freq_hz, representation, provenance_uri })
+        Ok(Self {
+            wave_domain,
+            min_freq_hz,
+            max_freq_hz,
+            representation,
+            provenance_uri,
+        })
     }
 
     /// Construct an electromagnetic waveband from vacuum wavelength bounds in nanometers.
@@ -187,44 +216,120 @@ impl<'a> WavebandCoverageDescriptor<'a> {
     }
 
     pub fn magnetometer_dc_ut(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::ElectromagneticEmf, 0.0, 100.0, WaveRepresentation::VectorField3Axis, uri)
+        Self::new(
+            WaveDomain::ElectromagneticEmf,
+            0.0,
+            100.0,
+            WaveRepresentation::VectorField3Axis,
+            uri,
+        )
     }
     pub fn gnss_multi_band(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::ElectromagneticEmf, 1.176_45e9, 1.575_42e9, WaveRepresentation::GnssCarrierPhase, uri)
+        Self::new(
+            WaveDomain::ElectromagneticEmf,
+            1.176_45e9,
+            1.575_42e9,
+            WaveRepresentation::GnssCarrierPhase,
+            uri,
+        )
     }
     pub fn uwb_impulse_radar(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::ElectromagneticEmf, 3.1e9, 10.6e9, WaveRepresentation::ImpulseRadar, uri)
+        Self::new(
+            WaveDomain::ElectromagneticEmf,
+            3.1e9,
+            10.6e9,
+            WaveRepresentation::ImpulseRadar,
+            uri,
+        )
     }
     pub fn rf_csi_wifi_ble_5g(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::ElectromagneticEmf, 2.4e9, 5.8e9, WaveRepresentation::ChannelStateInformation, uri)
+        Self::new(
+            WaveDomain::ElectromagneticEmf,
+            2.4e9,
+            5.8e9,
+            WaveRepresentation::ChannelStateInformation,
+            uri,
+        )
     }
     pub fn uv_spectral_300_400_nm(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::ElectromagneticEmf, 7.5e14, 1.0e15, WaveRepresentation::SpectralRadiance, uri)
+        Self::new(
+            WaveDomain::ElectromagneticEmf,
+            7.5e14,
+            1.0e15,
+            WaveRepresentation::SpectralRadiance,
+            uri,
+        )
     }
     pub fn lwir_thermal_3_15_um(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::ElectromagneticEmf, 2.0e13, 1.0e14, WaveRepresentation::SpectralRadiance, uri)
+        Self::new(
+            WaveDomain::ElectromagneticEmf,
+            2.0e13,
+            1.0e14,
+            WaveRepresentation::SpectralRadiance,
+            uri,
+        )
     }
     pub fn barometer_pressure(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::MechanicalAcousticQac, 0.0, 20.0, WaveRepresentation::BarometricPressure, uri)
+        Self::new(
+            WaveDomain::MechanicalAcousticQac,
+            0.0,
+            20.0,
+            WaveRepresentation::BarometricPressure,
+            uri,
+        )
     }
     pub fn acoustic_infrasound(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::MechanicalAcousticQac, 0.1, 20.0, WaveRepresentation::AcousticPressureWave, uri)
+        Self::new(
+            WaveDomain::MechanicalAcousticQac,
+            0.1,
+            20.0,
+            WaveRepresentation::AcousticPressureWave,
+            uri,
+        )
     }
     pub fn acoustic_audible(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::MechanicalAcousticQac, 20.0, 20_000.0, WaveRepresentation::AcousticPressureWave, uri)
+        Self::new(
+            WaveDomain::MechanicalAcousticQac,
+            20.0,
+            20_000.0,
+            WaveRepresentation::AcousticPressureWave,
+            uri,
+        )
     }
     pub fn acoustic_ultrasound(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::MechanicalAcousticQac, 20_000.0, 200_000.0, WaveRepresentation::AcousticPressureWave, uri)
+        Self::new(
+            WaveDomain::MechanicalAcousticQac,
+            20_000.0,
+            200_000.0,
+            WaveRepresentation::AcousticPressureWave,
+            uri,
+        )
     }
     pub fn seismic_substrate(uri: &'a str) -> Result<Self, ContractError> {
-        Self::new(WaveDomain::MechanicalAcousticQac, 0.01, 500.0, WaveRepresentation::SeismicSubstrateVibration, uri)
+        Self::new(
+            WaveDomain::MechanicalAcousticQac,
+            0.01,
+            500.0,
+            WaveRepresentation::SeismicSubstrateVibration,
+            uri,
+        )
     }
 
-    pub const fn wave_domain(&self) -> WaveDomain { self.wave_domain }
-    pub const fn min_freq_hz(&self) -> f64 { self.min_freq_hz }
-    pub const fn max_freq_hz(&self) -> f64 { self.max_freq_hz }
-    pub const fn representation(&self) -> WaveRepresentation { self.representation }
-    pub const fn provenance_uri(&self) -> &'a str { self.provenance_uri }
+    pub const fn wave_domain(&self) -> WaveDomain {
+        self.wave_domain
+    }
+    pub const fn min_freq_hz(&self) -> f64 {
+        self.min_freq_hz
+    }
+    pub const fn max_freq_hz(&self) -> f64 {
+        self.max_freq_hz
+    }
+    pub const fn representation(&self) -> WaveRepresentation {
+        self.representation
+    }
+    pub const fn provenance_uri(&self) -> &'a str {
+        self.provenance_uri
+    }
 }
 
 /// Directional wave-domain transduction link (`qrel:transducesWaveBetween`).
@@ -236,19 +341,36 @@ pub struct TransductionLink<'a> {
 }
 
 impl<'a> TransductionLink<'a> {
-    pub fn new(emf_uri: &'a str, qac_uri: &'a str, transducer_kind: &'a str) -> Result<Self, ContractError> {
-        if emf_uri.trim().is_empty() || qac_uri.trim().is_empty() || transducer_kind.trim().is_empty() {
+    pub fn new(
+        emf_uri: &'a str,
+        qac_uri: &'a str,
+        transducer_kind: &'a str,
+    ) -> Result<Self, ContractError> {
+        if emf_uri.trim().is_empty()
+            || qac_uri.trim().is_empty()
+            || transducer_kind.trim().is_empty()
+        {
             return Err(ContractError::InvalidIdentifier);
         }
         if emf_uri == qac_uri {
             return Err(ContractError::InvalidValue);
         }
-        Ok(Self { emf_uri, qac_uri, transducer_kind })
+        Ok(Self {
+            emf_uri,
+            qac_uri,
+            transducer_kind,
+        })
     }
 
-    pub const fn emf_uri(&self) -> &'a str { self.emf_uri }
-    pub const fn qac_uri(&self) -> &'a str { self.qac_uri }
-    pub const fn transducer_kind(&self) -> &'a str { self.transducer_kind }
+    pub const fn emf_uri(&self) -> &'a str {
+        self.emf_uri
+    }
+    pub const fn qac_uri(&self) -> &'a str {
+        self.qac_uri
+    }
+    pub const fn transducer_kind(&self) -> &'a str {
+        self.transducer_kind
+    }
 }
 
 /// Commons maturity tier (`M0`–`M3`) governing human attestation and spectral gates.
@@ -320,29 +442,56 @@ impl<'a, const MAX_BANDS: usize, const MAX_LINKS: usize, const MAX_CHUNKS: usize
         })
     }
 
-    pub const fn rig_uri(&self) -> &'a str { self.rig_uri }
-    pub const fn chronicle_did(&self) -> &'a str { self.chronicle_did }
-    pub const fn maturity_tier(&self) -> CommonsMaturityTier { self.maturity_tier }
-    pub const fn waveband_len(&self) -> usize { self.waveband_len }
-    pub const fn transduction_len(&self) -> usize { self.transduction_len }
-    pub const fn chunk_len(&self) -> usize { self.chunk_len }
+    pub const fn rig_uri(&self) -> &'a str {
+        self.rig_uri
+    }
+    pub const fn chronicle_did(&self) -> &'a str {
+        self.chronicle_did
+    }
+    pub const fn maturity_tier(&self) -> CommonsMaturityTier {
+        self.maturity_tier
+    }
+    pub const fn waveband_len(&self) -> usize {
+        self.waveband_len
+    }
+    pub const fn transduction_len(&self) -> usize {
+        self.transduction_len
+    }
+    pub const fn chunk_len(&self) -> usize {
+        self.chunk_len
+    }
 
-    pub fn push_waveband(&mut self, band: WavebandCoverageDescriptor<'a>) -> Result<(), ContractError> {
-        if self.waveband_len >= MAX_BANDS { return Err(ContractError::OutOfBounds); }
+    pub fn push_waveband(
+        &mut self,
+        band: WavebandCoverageDescriptor<'a>,
+    ) -> Result<(), ContractError> {
+        if self.waveband_len >= MAX_BANDS {
+            return Err(ContractError::OutOfBounds);
+        }
         self.wavebands[self.waveband_len] = Some(band);
         self.waveband_len += 1;
         Ok(())
     }
 
-    pub fn push_transduction_link(&mut self, link: TransductionLink<'a>) -> Result<(), ContractError> {
-        if self.transduction_len >= MAX_LINKS { return Err(ContractError::OutOfBounds); }
+    pub fn push_transduction_link(
+        &mut self,
+        link: TransductionLink<'a>,
+    ) -> Result<(), ContractError> {
+        if self.transduction_len >= MAX_LINKS {
+            return Err(ContractError::OutOfBounds);
+        }
         self.transduction_links[self.transduction_len] = Some(link);
         self.transduction_len += 1;
         Ok(())
     }
 
-    pub fn push_chunk(&mut self, chunk: AlignedCaptureChunkDescriptor<'a>) -> Result<(), ContractError> {
-        if self.chunk_len >= MAX_CHUNKS { return Err(ContractError::OutOfBounds); }
+    pub fn push_chunk(
+        &mut self,
+        chunk: AlignedCaptureChunkDescriptor<'a>,
+    ) -> Result<(), ContractError> {
+        if self.chunk_len >= MAX_CHUNKS {
+            return Err(ContractError::OutOfBounds);
+        }
         self.chunks[self.chunk_len] = Some(chunk);
         self.chunk_len += 1;
         Ok(())
@@ -350,8 +499,10 @@ impl<'a, const MAX_BANDS: usize, const MAX_LINKS: usize, const MAX_CHUNKS: usize
 
     /// Fail-closed M0–M3 commons maturity gate.
     pub const fn validate_maturity_gate(&self) -> Result<(), ContractError> {
-        if matches!(self.maturity_tier, CommonsMaturityTier::M2 | CommonsMaturityTier::M3)
-            && (self.attested_solely_by_probabilistic_agent || self.uses_legacy_hex_color_fallback)
+        if matches!(
+            self.maturity_tier,
+            CommonsMaturityTier::M2 | CommonsMaturityTier::M3
+        ) && (self.attested_solely_by_probabilistic_agent || self.uses_legacy_hex_color_fallback)
         {
             return Err(ContractError::InvalidQuality);
         }
@@ -377,13 +528,20 @@ impl<'a, const MAX_BANDS: usize, const MAX_LINKS: usize, const MAX_CHUNKS: usize
         out.write_str(",\"entities\":[],\"meronymy_links\":[],\"tier_chunk_table\":[")?;
         for i in 0..self.chunk_len {
             if let Some(c) = self.chunks[i] {
-                if i > 0 { out.write_str(",")?; }
+                if i > 0 {
+                    out.write_str(",")?;
+                }
                 out.write_str("{\"uri\":")?;
                 write_json_str(out, c.uri())?;
                 write!(out, ",\"tier\":{}", c.tier())?;
                 out.write_str(",\"parcel_key\":")?;
                 write_json_str(out, c.parcel_key())?;
-                write!(out, ",\"byte_offset\":{},\"byte_length\":{}", c.byte_offset(), c.byte_length())?;
+                write!(
+                    out,
+                    ",\"byte_offset\":{},\"byte_length\":{}",
+                    c.byte_offset(),
+                    c.byte_length()
+                )?;
                 out.write_str(",\"sha256_hex\":")?;
                 write_json_str(out, c.sha256_hex_str())?;
                 out.write_str("}")?;
@@ -392,10 +550,17 @@ impl<'a, const MAX_BANDS: usize, const MAX_LINKS: usize, const MAX_CHUNKS: usize
         out.write_str("],\"structural_cohorts\":[],\"waveband_coverage\":[")?;
         for i in 0..self.waveband_len {
             if let Some(b) = self.wavebands[i] {
-                if i > 0 { out.write_str(",")?; }
+                if i > 0 {
+                    out.write_str(",")?;
+                }
                 out.write_str("{\"wave_domain\":")?;
                 write_json_str(out, b.wave_domain().as_str())?;
-                write!(out, ",\"min_freq_hz\":{},\"max_freq_hz\":{}", b.min_freq_hz(), b.max_freq_hz())?;
+                write!(
+                    out,
+                    ",\"min_freq_hz\":{},\"max_freq_hz\":{}",
+                    b.min_freq_hz(),
+                    b.max_freq_hz()
+                )?;
                 out.write_str(",\"representation\":")?;
                 write_json_str(out, b.representation().as_str())?;
                 out.write_str(",\"provenance_uri\":")?;
@@ -406,7 +571,9 @@ impl<'a, const MAX_BANDS: usize, const MAX_LINKS: usize, const MAX_CHUNKS: usize
         out.write_str("],\"transduction_links\":[")?;
         for i in 0..self.transduction_len {
             if let Some(l) = self.transduction_links[i] {
-                if i > 0 { out.write_str(",")?; }
+                if i > 0 {
+                    out.write_str(",")?;
+                }
                 out.write_str("{\"emf_uri\":")?;
                 write_json_str(out, l.emf_uri())?;
                 out.write_str(",\"qac_uri\":")?;

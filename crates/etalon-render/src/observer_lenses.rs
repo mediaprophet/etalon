@@ -82,10 +82,26 @@ const _: [(); 16] = [(); core::mem::align_of::<ObserverLensUniform>()];
 impl ObserverLensUniform {
     pub fn for_mode(mode: ObserverLensMode) -> Self {
         let (min_hz, max_hz, flags) = match mode {
-            ObserverLensMode::HumanPhotopic => (3.843_493e14, 7.889_275e14, LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE),
-            ObserverLensMode::PollinatorAvianUv => (7.494_811e14, 9.993_082e14, LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE),
-            ObserverLensMode::ThermalLwir => (2.141_375e13, 3.747_406e13, LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE),
-            ObserverLensMode::StokesPolarization => (3.843_493e14, 9.993_082e14, LENS_FLAG_SHOW_POLARIZATION_ANGLE),
+            ObserverLensMode::HumanPhotopic => (
+                3.843_493e14,
+                7.889_275e14,
+                LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE,
+            ),
+            ObserverLensMode::PollinatorAvianUv => (
+                7.494_811e14,
+                9.993_082e14,
+                LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE,
+            ),
+            ObserverLensMode::ThermalLwir => (
+                2.141_375e13,
+                3.747_406e13,
+                LENS_FLAG_PRESERVE_RADIOMETRIC_SCALE,
+            ),
+            ObserverLensMode::StokesPolarization => (
+                3.843_493e14,
+                9.993_082e14,
+                LENS_FLAG_SHOW_POLARIZATION_ANGLE,
+            ),
             ObserverLensMode::GeomagneticInclination => (0.0, 100.0, 0),
             ObserverLensMode::AssistiveCrossSpectrum => (20.0, 2.4e9, LENS_FLAG_CVD_OKABE_ITO),
         };
@@ -104,9 +120,12 @@ impl ObserverLensUniform {
     }
 
     pub fn validate(&self) -> Result<ObserverLensMode, ObserverLensError> {
-        let mode = ObserverLensMode::from_u32(self.mode).ok_or(ObserverLensError::UnknownMode(self.mode))?;
+        let mode = ObserverLensMode::from_u32(self.mode)
+            .ok_or(ObserverLensError::UnknownMode(self.mode))?;
         if (self.flags & !LENS_KNOWN_FLAGS) != 0 {
-            return Err(ObserverLensError::UnknownFlags(self.flags & !LENS_KNOWN_FLAGS));
+            return Err(ObserverLensError::UnknownFlags(
+                self.flags & !LENS_KNOWN_FLAGS,
+            ));
         }
         let finite = self.target_band_min_hz.is_finite()
             && self.target_band_max_hz.is_finite()
@@ -151,12 +170,20 @@ pub struct ObserverSampleInput {
 }
 
 fn eval_ramp(stops: &[[f32; 3]], t_in: f32) -> [f32; 3] {
-    let t = if t_in.is_finite() { t_in.clamp(0.0, 1.0) } else { 0.0 };
+    let t = if t_in.is_finite() {
+        t_in.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let scaled = t * ((stops.len() - 1) as f32);
     let idx = (scaled.floor() as usize).min(stops.len() - 2);
     let f = scaled - (idx as f32);
     let (a, b) = (stops[idx], stops[idx + 1]);
-    [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
+    [
+        a[0] + (b[0] - a[0]) * f,
+        a[1] + (b[1] - a[1]) * f,
+        a[2] + (b[2] - a[2]) * f,
+    ]
 }
 
 /// Colorblind-safe Okabe-Ito 8-stop palette in linear RGB for `t in [0, 1]`.
@@ -193,7 +220,10 @@ pub fn compute_stokes_dolp_aolp(stokes: [f32; 4]) -> (f32, f32) {
         return (0.0, 0.0);
     }
     let lin_pol = (stokes[1] * stokes[1] + stokes[2] * stokes[2]).sqrt();
-    ((lin_pol / stokes[0].max(1.0e-6)).clamp(0.0, 1.0), 0.5 * stokes[2].atan2(stokes[1]))
+    (
+        (lin_pol / stokes[0].max(1.0e-6)).clamp(0.0, 1.0),
+        0.5 * stokes[2].atan2(stokes[1]),
+    )
 }
 
 /// Total Degree of Polarization `DoP = sqrt(S1^2+S2^2+S3^2)/max(S0, 1e-6)` clamped `[0,1]`.
@@ -223,12 +253,27 @@ pub fn evaluate_observer_lens(
         ObserverLensMode::PollinatorAvianUv => {
             let uv = pos(sample.uv_300_400_nm) * uniform.uv_sensitivity_gain;
             let (g, b) = (pos(sample.linear_rgb[1]), pos(sample.linear_rgb[2]));
-            [uv * 1.15 * exp, (0.45 * g + 0.15 * b) * exp, (0.55 * b + 0.65 * uv) * exp]
+            [
+                uv * 1.15 * exp,
+                (0.45 * g + 0.15 * b) * exp,
+                (0.55 * b + 0.65 * uv) * exp,
+            ]
         }
         ObserverLensMode::ThermalLwir => {
-            let eps = if sample.lwir_emissivity.is_finite() { sample.lwir_emissivity.clamp(0.0, 1.0) } else { 0.0 };
-            let temp_k = if sample.temperature_k.is_finite() { sample.temperature_k.max(1.0) } else { uniform.temp_min_k };
-            let (m0, m1) = ((uniform.temp_min_k / 300.0).powi(4), (uniform.temp_max_k / 300.0).powi(4));
+            let eps = if sample.lwir_emissivity.is_finite() {
+                sample.lwir_emissivity.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let temp_k = if sample.temperature_k.is_finite() {
+                sample.temperature_k.max(1.0)
+            } else {
+                uniform.temp_min_k
+            };
+            let (m0, m1) = (
+                (uniform.temp_min_k / 300.0).powi(4),
+                (uniform.temp_max_k / 300.0).powi(4),
+            );
             let t = ((eps * (temp_k / 300.0).powi(4) - m0) / (m1 - m0).max(1.0e-5)).clamp(0.0, 1.0);
             let c = ironbow_lwir_ramp(t);
             [c[0] * exp, c[1] * exp, c[2] * exp]
@@ -250,12 +295,20 @@ pub fn evaluate_observer_lens(
             ]
         }
         ObserverLensMode::GeomagneticInclination => {
-            let b = sample.magnetic_vec_ut.map(|v| if v.is_finite() { v } else { 0.0 });
+            let b = sample
+                .magnetic_vec_ut
+                .map(|v| if v.is_finite() { v } else { 0.0 });
             let horiz = (b[0] * b[0] + b[2] * b[2]).sqrt();
             let mag = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
-            let align = (b[1].atan2(horiz.max(1.0e-6)) - uniform.geomagnetic_field_ut[3]).cos().clamp(0.0, 1.0);
+            let align = (b[1].atan2(horiz.max(1.0e-6)) - uniform.geomagnetic_field_ut[3])
+                .cos()
+                .clamp(0.0, 1.0);
             let s = (mag / 50.0).clamp(0.0, 2.0);
-            [(0.04 + 0.14 * (1.0 - align)) * exp, (0.18 + 0.72 * align * s) * exp, (0.25 + 0.55 * (1.0 - align) * s) * exp]
+            [
+                (0.04 + 0.14 * (1.0 - align)) * exp,
+                (0.18 + 0.72 * align * s) * exp,
+                (0.25 + 0.55 * (1.0 - align) * s) * exp,
+            ]
         }
         ObserverLensMode::AssistiveCrossSpectrum => {
             let c = okabe_ito_ramp(sample.aux_band_intensity);
@@ -281,7 +334,14 @@ mod tests {
     fn uniform_abi_and_arbitrary_hz_validation_without_visible_clamping() {
         assert_eq!(core::mem::size_of::<ObserverLensUniform>(), 64);
         assert_eq!(core::mem::align_of::<ObserverLensUniform>(), 16);
-        for (lo, hi) in [(0.0, 100.0), (20.0, 20_000.0), (2.4e9, 2.5e9), (2.14e13, 3.75e13), (7.5e14, 1.0e15), (3.0e16, 3.0e18)] {
+        for (lo, hi) in [
+            (0.0, 100.0),
+            (20.0, 20_000.0),
+            (2.4e9, 2.5e9),
+            (2.14e13, 3.75e13),
+            (7.5e14, 1.0e15),
+            (3.0e16, 3.0e18),
+        ] {
             let mut u = ObserverLensUniform::for_mode(ObserverLensMode::AssistiveCrossSpectrum);
             u.target_band_min_hz = lo;
             u.target_band_max_hz = hi;
@@ -323,22 +383,56 @@ mod tests {
         }
 
         let uv_u = ObserverLensUniform::for_mode(ObserverLensMode::PollinatorAvianUv);
-        let uv_petal = ObserverSampleInput { linear_rgb: [0.65, 0.60, 0.45], uv_300_400_nm: 0.80, ..base };
-        let white_ctrl = ObserverSampleInput { linear_rgb: [0.70, 0.70, 0.70], uv_300_400_nm: 0.05, ..base };
-        assert!(luma(evaluate_observer_lens(&uv_u, &uv_petal).unwrap()) >= 1.3 * luma(evaluate_observer_lens(&uv_u, &white_ctrl).unwrap()));
+        let uv_petal = ObserverSampleInput {
+            linear_rgb: [0.65, 0.60, 0.45],
+            uv_300_400_nm: 0.80,
+            ..base
+        };
+        let white_ctrl = ObserverSampleInput {
+            linear_rgb: [0.70, 0.70, 0.70],
+            uv_300_400_nm: 0.05,
+            ..base
+        };
+        assert!(
+            luma(evaluate_observer_lens(&uv_u, &uv_petal).unwrap())
+                >= 1.3 * luma(evaluate_observer_lens(&uv_u, &white_ctrl).unwrap())
+        );
 
         let lwir_u = ObserverLensUniform::for_mode(ObserverLensMode::ThermalLwir);
-        let black = ObserverSampleInput { temperature_k: 335.0, lwir_emissivity: 0.94, ..base };
-        let white = ObserverSampleInput { temperature_k: 308.0, lwir_emissivity: 0.93, ..base };
-        assert!(luma(evaluate_observer_lens(&lwir_u, &black).unwrap()) >= 1.25 * luma(evaluate_observer_lens(&lwir_u, &white).unwrap()));
+        let black = ObserverSampleInput {
+            temperature_k: 335.0,
+            lwir_emissivity: 0.94,
+            ..base
+        };
+        let white = ObserverSampleInput {
+            temperature_k: 308.0,
+            lwir_emissivity: 0.93,
+            ..base
+        };
+        assert!(
+            luma(evaluate_observer_lens(&lwir_u, &black).unwrap())
+                >= 1.25 * luma(evaluate_observer_lens(&lwir_u, &white).unwrap())
+        );
 
         let stokes_u = ObserverLensUniform::for_mode(ObserverLensMode::StokesPolarization);
-        let water = ObserverSampleInput { stokes: [1.0, 0.92, 0.0, 0.0], ..base };
-        let floor = ObserverSampleInput { stokes: [1.0, 0.05, 0.01, 0.0], ..base };
-        assert!(compute_stokes_dolp_aolp(water.stokes).0 >= 2.0 * compute_stokes_dolp_aolp(floor.stokes).0);
+        let water = ObserverSampleInput {
+            stokes: [1.0, 0.92, 0.0, 0.0],
+            ..base
+        };
+        let floor = ObserverSampleInput {
+            stokes: [1.0, 0.05, 0.01, 0.0],
+            ..base
+        };
+        assert!(
+            compute_stokes_dolp_aolp(water.stokes).0
+                >= 2.0 * compute_stokes_dolp_aolp(floor.stokes).0
+        );
         assert_eq!(compute_stokes_dolp_aolp([1.0, 0.0, 0.0, 0.8]).0, 0.0);
         assert!((compute_stokes_dop([1.0, 0.0, 0.0, 0.8]) - 0.8).abs() < 1.0e-6);
-        assert!(luma(evaluate_observer_lens(&stokes_u, &water).unwrap()) >= 2.0 * luma(evaluate_observer_lens(&stokes_u, &floor).unwrap()));
+        assert!(
+            luma(evaluate_observer_lens(&stokes_u, &water).unwrap())
+                >= 2.0 * luma(evaluate_observer_lens(&stokes_u, &floor).unwrap())
+        );
 
         let edge = ObserverSampleInput {
             linear_rgb: [0.0; 3],
@@ -350,7 +444,12 @@ mod tests {
             aux_band_intensity: 0.0,
         };
         for m in ObserverLensMode::ALL {
-            assert!(evaluate_observer_lens(&ObserverLensUniform::for_mode(m), &edge).unwrap().iter().all(|v| v.is_finite()));
+            assert!(
+                evaluate_observer_lens(&ObserverLensUniform::for_mode(m), &edge)
+                    .unwrap()
+                    .iter()
+                    .all(|v| v.is_finite())
+            );
         }
     }
 }

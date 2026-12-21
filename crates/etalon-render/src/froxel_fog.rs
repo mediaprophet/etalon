@@ -230,8 +230,8 @@ where
         uniform.sun_dir_radiance[1],
         uniform.sun_dir_radiance[2],
     ]);
-    let cos_theta =
-        (ray_dir[0] * sun_dir[0] + ray_dir[1] * sun_dir[1] + ray_dir[2] * sun_dir[2]).clamp(-1.0, 1.0);
+    let cos_theta = (ray_dir[0] * sun_dir[0] + ray_dir[1] * sun_dir[1] + ray_dir[2] * sun_dir[2])
+        .clamp(-1.0, 1.0);
     let p_r = rayleigh_phase(cos_theta);
     let p_m = henyey_greenstein_phase(cos_theta, uniform.rayleigh_coeff_g[3]);
 
@@ -262,7 +262,11 @@ where
             uniform.camera_pos_near[2] + ray_dir[2] * d_mid,
         ];
         let h_dens = (-((wp[1] - base_alt).max(0.0) * h_fall).min(32.0)).exp();
-        let p_dens = if plume_on { plume_density_fn(wp).max(0.0) * plume_gain } else { 0.0 };
+        let p_dens = if plume_on {
+            plume_density_fn(wp).max(0.0) * plume_gain
+        } else {
+            0.0
+        };
         let sun_vis = if shadow_on {
             1.0 + (shadow_vis_fn(wp).clamp(0.0, 1.0) - 1.0) * uniform.csm_splits_bias[2]
         } else {
@@ -309,8 +313,14 @@ mod tests {
             assert_eq!(froxel_dimensions_for_tier(t), Some([160, 90, 64]));
         }
         assert_eq!(froxel_dimensions_for_tier(9), None);
-        assert_eq!(FroxelHardwareTier::H2.dispatch_workgroups(), Some([8, 5, 1]));
-        assert_eq!(FroxelHardwareTier::H3.dispatch_workgroups(), Some([20, 12, 1]));
+        assert_eq!(
+            FroxelHardwareTier::H2.dispatch_workgroups(),
+            Some([8, 5, 1])
+        );
+        assert_eq!(
+            FroxelHardwareTier::H3.dispatch_workgroups(),
+            Some([20, 12, 1])
+        );
     }
 
     #[test]
@@ -349,7 +359,10 @@ mod tests {
         let luma = |c: [f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         let ratio = luma(*sunlit.last().unwrap()) / luma(*shadowed.last().unwrap()).max(1.0e-6);
         assert!(ratio >= 1.25, "sunlit/shadowed ratio {ratio:.3} < 1.25x");
-        assert!(henyey_greenstein_phase(0.95, SKY_SYNC_MIE_G) > henyey_greenstein_phase(-0.95, SKY_SYNC_MIE_G));
+        assert!(
+            henyey_greenstein_phase(0.95, SKY_SYNC_MIE_G)
+                > henyey_greenstein_phase(-0.95, SKY_SYNC_MIE_G)
+        );
 
         let plumed = evaluate_froxel_column_cpu(&uniform, ray, |_| 1.0, |_| 2.5).unwrap();
         assert!(luma(*plumed.last().unwrap()) > luma(*sunlit.last().unwrap()));
@@ -373,7 +386,10 @@ mod tests {
                         fog_abi_ok = true;
                     }
                     Some("SunShadowCascade") => {
-                        assert_eq!(*span as usize, core::mem::size_of::<FroxelSunShadowUniform>());
+                        assert_eq!(
+                            *span as usize,
+                            core::mem::size_of::<FroxelSunShadowUniform>()
+                        );
                         shadow_abi_ok = true;
                     }
                     _ => {}
@@ -393,18 +409,25 @@ mod tests {
         for (_, gv) in glass_mod.global_variables.iter() {
             match &glass_mod.types[gv.ty].inner {
                 prism::TypeInner::Image { .. } => tus += 1,
-                prism::TypeInner::Struct { span, .. } if gv.space == prism::AddressSpace::Uniform => {
-                    ubo_bytes += *span;
-                }
-                prism::TypeInner::Matrix { columns, rows, scalar }
+                prism::TypeInner::Struct { span, .. }
                     if gv.space == prism::AddressSpace::Uniform =>
                 {
+                    ubo_bytes += *span;
+                }
+                prism::TypeInner::Matrix {
+                    columns,
+                    rows,
+                    scalar,
+                } if gv.space == prism::AddressSpace::Uniform => {
                     ubo_bytes += (*columns as u32) * (*rows as u32) * (scalar.width as u32);
                 }
                 _ => {}
             }
         }
-        assert_eq!(tus, 4, "refraction_glass.wgsl must use exactly 4/14 WebGL2 TUs");
+        assert_eq!(
+            tus, 4,
+            "refraction_glass.wgsl must use exactly 4/14 WebGL2 TUs"
+        );
         assert!(ubo_bytes <= 16 * 1024);
     }
 }

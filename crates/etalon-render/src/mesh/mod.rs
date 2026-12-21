@@ -82,7 +82,11 @@ impl<R> MeshBuffers<R> {
             vertex_buf: vertex_ro("portal-mesh-verts", bytemuck::cast_slice(positions), true),
             color_buf: vertex_ro("portal-mesh-colors", bytemuck::cast_slice(colors), false),
             normal_buf: vertex_ro("portal-mesh-normals", bytemuck::cast_slice(normals), true),
-            tangent_buf: vertex_ro("portal-mesh-tangents", bytemuck::cast_slice(tangents), false),
+            tangent_buf: vertex_ro(
+                "portal-mesh-tangents",
+                bytemuck::cast_slice(tangents),
+                false,
+            ),
             uv_buf: vertex_ro("portal-mesh-uv0", bytemuck::cast_slice(uvs), false),
             skin_morph_buf: vertex_ro(
                 "portal-mesh-skin-morph",

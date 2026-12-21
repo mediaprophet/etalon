@@ -19,9 +19,8 @@ pub use reference_capsules::{
 };
 pub use registry::{
     CapsuleOracleFn, CapsuleVerificationReport, DeterministicTestVector, SemanticCapsule,
-    SemanticCapsuleError, SemanticCapsuleManifest, SemanticCapsuleRegistry,
-    PC_PAYDOWN_POLICY_URI, QINST_SEMANTIC_INSTRUMENT_TYPE, SEMANTIC_CAPSULE_FORMAT_VERSION,
-    SI_SEMANTIC_INSTRUMENT_TYPE,
+    SemanticCapsuleError, SemanticCapsuleManifest, SemanticCapsuleRegistry, PC_PAYDOWN_POLICY_URI,
+    QINST_SEMANTIC_INSTRUMENT_TYPE, SEMANTIC_CAPSULE_FORMAT_VERSION, SI_SEMANTIC_INSTRUMENT_TYPE,
 };
 
 /// Canonical WESL module path hosting the frozen §6.1–6.4 ABI struct definitions.

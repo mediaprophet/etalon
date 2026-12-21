@@ -6,10 +6,10 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::lighting::FoliageLodPipelineGpu;
 
-#[path = "slab_cull_gpu.rs"]
-mod slab_cull_gpu;
 #[path = "biome_grass_gpu.rs"]
 mod biome_grass_gpu;
+#[path = "slab_cull_gpu.rs"]
+mod slab_cull_gpu;
 pub use biome_grass_gpu::{
     cpu_scatter_grass_blades, BiomeGrassScatterGpu, GrassScatterConfig, GrassScatterUniformGpu,
 };

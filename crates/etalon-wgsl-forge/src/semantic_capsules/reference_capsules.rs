@@ -27,7 +27,10 @@ pub const MONIN_OBUKHOV_URI: &str =
 
 use super::shaders::{EULER_BERNOULLI_WESL, KIRCHHOFF_THERMAL_WESL, MONIN_OBUKHOV_WESL};
 
-fn require_positive(inputs: &BTreeMap<String, f64>, field: &str) -> Result<f64, SemanticCapsuleError> {
+fn require_positive(
+    inputs: &BTreeMap<String, f64>,
+    field: &str,
+) -> Result<f64, SemanticCapsuleError> {
     let v = inputs[field];
     if v <= 0.0 {
         return Err(SemanticCapsuleError::OutOfPhysicalBounds {

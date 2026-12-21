@@ -4,12 +4,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::biome_scatter::{
-    SlabCullStats, SlabInstanceVertex,
-};
-use crate::indirect_cull::{
-    CullUniformsGpu, DrawIndexedIndirectCommand, InstanceCullDescriptor,
-};
+use crate::biome_scatter::{SlabCullStats, SlabInstanceVertex};
+use crate::indirect_cull::{CullUniformsGpu, DrawIndexedIndirectCommand, InstanceCullDescriptor};
 
 /// 176-byte combined cull descriptor and source instance vertex for `slab_cull_indirect.wgsl`.
 #[repr(C)]
@@ -406,16 +402,31 @@ mod tests {
     #[test]
     fn gpu_slab_cull_hzb_handles_divergent_mips_and_occludes_four_cliff_spheres() {
         let inst = etalon::Instance::new(etalon::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) = block_on_std(inst.request_adapter(&etalon::RequestAdapterOptions::default())) else { return; };
+        let Ok(adapter) =
+            block_on_std(inst.request_adapter(&etalon::RequestAdapterOptions::default()))
+        else {
+            return;
+        };
         let Ok((device, queue)) = block_on_std(adapter.request_device(&etalon::DeviceDescriptor {
             label: Some("slab-cull-test"),
             required_features: adapter.features() & etalon::Features::INDIRECT_FIRST_INSTANCE,
             required_limits: adapter.limits(),
             ..Default::default()
-        })) else { return; };
-        let Some(cull) = SlabIndirectCullGpu::try_new(&device, 64, 64) else { return; };
+        })) else {
+            return;
+        };
+        let Some(cull) = SlabIndirectCullGpu::try_new(&device, 64, 64) else {
+            return;
+        };
         let mut entry = ResidentAssetEntry::default();
-        entry.lod_slices[0] = SubmeshSlice { first_index: 0, index_count: 36, base_vertex: 0, rep_kind: 0, aabb_min: [-1.0; 4], aabb_max: [1.0; 4] };
+        entry.lod_slices[0] = SubmeshSlice {
+            first_index: 0,
+            index_count: 36,
+            base_vertex: 0,
+            rep_kind: 0,
+            aabb_min: [-1.0; 4],
+            aabb_max: [1.0; 4],
+        };
         let asset_buf = device.create_buffer(&etalon::BufferDescriptor {
             label: Some("test-assets"),
             size: std::mem::size_of::<ResidentAssetEntry>() as u64,
@@ -425,10 +436,24 @@ mod tests {
         queue.write_buffer(&asset_buf, 0, bytemuck::bytes_of(&entry));
 
         let (yaw, pitch, zoom, target) = (-0.30f32, 0.22f32, 8.6f32, [-0.15f32, 1.85, -0.75]);
-        let vp = orbit_view_projection_with_near(yaw, pitch, zoom, target, 512.0 / 320.0, CAMERA_NEAR_PLANE);
+        let vp = orbit_view_projection_with_near(
+            yaw,
+            pitch,
+            zoom,
+            target,
+            512.0 / 320.0,
+            CAMERA_NEAR_PLANE,
+        );
         let eye = orbit_eye_position_target(yaw, pitch, zoom, target);
         let planes = extract_frustum_planes(&vp);
-        let pvecs = std::array::from_fn(|i| [planes[i].normal[0], planes[i].normal[1], planes[i].normal[2], planes[i].d]);
+        let pvecs = std::array::from_fn(|i| {
+            [
+                planes[i].normal[0],
+                planes[i].normal[1],
+                planes[i].normal[2],
+                planes[i].d,
+            ]
+        });
         // Cliff occluder across right half (x >= 40, y >= 24) at realistic depth 0.993.
         let mut mip0 = vec![1.0f32; 64 * 64];
         for y in 24..64 {
@@ -462,7 +487,11 @@ mod tests {
         .map(|&(x, y, z, sc, lr)| {
             let mut d = InstanceCullDescriptor::default().with_translation([x, y, z], lr);
             d.scale_radius = [sc, sc, sc, lr];
-            SlabCullInputGpu::from_desc_and_vertex(&d, SlabInstanceVertex::from_trs([x, y, z], 0.0, [sc; 3]), false)
+            SlabCullInputGpu::from_desc_and_vertex(
+                &d,
+                SlabInstanceVertex::from_trs([x, y, z], 0.0, [sc; 3]),
+                false,
+            )
         })
         .collect();
         let mut enc = device.create_command_encoder(&etalon::CommandEncoderDescriptor::default());
@@ -478,15 +507,22 @@ mod tests {
         queue.submit(Some(enc.finish()));
         let slice = staging.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(etalon::MapMode::Read, move |r| { let _ = tx.send(r); });
+        slice.map_async(etalon::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
         let _ = device.poll(etalon::PollType::wait_indefinitely());
         rx.recv().unwrap().unwrap();
         let view = slice.get_mapped_range().unwrap();
         let counters: SlabCullCountersGpu = *bytemuck::from_bytes(&view);
         drop(view);
         staging.unmap();
-        assert_eq!(counters.visible_instances, 2, "foreground logs must stay visible: {counters:?}");
-        assert_eq!(counters.hzb_occluded, 4, "all 4 spheres behind cliff must be HZB-occluded: {counters:?}");
+        assert_eq!(
+            counters.visible_instances, 2,
+            "foreground logs must stay visible: {counters:?}"
+        );
+        assert_eq!(
+            counters.hzb_occluded, 4,
+            "all 4 spheres behind cliff must be HZB-occluded: {counters:?}"
+        );
     }
 }
-

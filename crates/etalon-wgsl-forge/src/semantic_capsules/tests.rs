@@ -43,8 +43,8 @@ fn reference_capsules_register_link_and_prism_validate() {
 #[cfg(feature = "prism-validate")]
 #[test]
 fn frozen_abi_structs_match_prism_wgsl_layouts() {
-    use core::mem::{align_of, offset_of, size_of};
     use crate::layout_verifier::verify_wgsl_struct_layout;
+    use core::mem::{align_of, offset_of, size_of};
 
     // Matter64Record is 64-byte cache-line aligned on host (multiple of WGSL 4-byte scalar align).
     assert_eq!(size_of::<Matter64Record>(), 64);
