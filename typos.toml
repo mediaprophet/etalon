@@ -52,6 +52,8 @@ thi = "thi"
 mis = "mis"
 coul = "coul"
 grat = "grat"
+exitance = "exitance"
+quartically = "quartically"
 
 # A DXC command line argument
 Fo = "Fo"
@@ -97,6 +99,8 @@ REASY = "REASY"
 mis = "mis"
 coul = "coul"
 grat = "grat"
+exitance = "exitance"
+quartically = "quartically"
 
 [type.rust.extend-identifiers]
 ba = "ba"

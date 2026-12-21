@@ -13,7 +13,9 @@ pub const IBL_SPECULAR_MIP_COUNT: u32 = 5;
 pub const IBL_BRDF_LUT_SIZE: u32 = 128;
 pub const IBL_CONVOLVE_DISPATCH_COUNT: u64 = 1 + IBL_SPECULAR_MIP_COUNT as u64;
 
+#[cfg(feature = "gpu")]
 const IBL_UNIFORM_SLOT_STRIDE: u64 = 256;
+#[cfg(feature = "gpu")]
 const IBL_UNIFORM_SLOT_COUNT: usize = 6;
 
 /// WGSL compute shader for 6-face procedural sky cubemap generation, diffuse irradiance
