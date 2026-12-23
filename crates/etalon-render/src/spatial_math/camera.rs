@@ -11,6 +11,7 @@ pub const CAMERA_MIN_ZOOM: f32 = 0.05;
 pub const CAMERA_MAX_ZOOM: f32 = 5_000.0;
 /// Tangent of the vertical half-FOV used by both projection and AO reconstruction.
 pub const CAMERA_TAN_HALF_FOV: f32 = 0.414_213_57;
+pub const DEFAULT_MIN_HORIZ_FOV_RAD: f32 = 0.907_571_2;
 
 /// Interactive orbit state driven from JS (`set_camera`, `set_camera_pan`, `set_camera_target`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +134,478 @@ impl CameraState {
             state.near_plane,
         )
     }
+
+    /// Computes effective `Hor+` vertical `tan(fov_y / 2)` enforcing [`DEFAULT_MIN_HORIZ_FOV_RAD`].
+    #[inline]
+    pub fn effective_tan_half_fov(tan_half_fov_y: f32, aspect: f32) -> f32 {
+        effective_tan_half_fov(tan_half_fov_y, aspect)
+    }
+
+    /// Orbit `view_projection` with configurable `near`, `far`, and `Hor+` minimum horizontal FOV.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn orbit_view_projection_hor_plus(
+        yaw: f32,
+        pitch: f32,
+        zoom: f32,
+        target: [f32; 3],
+        aspect: f32,
+        near: f32,
+        far: f32,
+        base_tan_half_fov_y: f32,
+        min_horiz_fov_rad: f32,
+    ) -> [[f32; 4]; 4] {
+        orbit_view_projection_hor_plus(
+            yaw,
+            pitch,
+            zoom,
+            target,
+            aspect,
+            near,
+            far,
+            base_tan_half_fov_y,
+            min_horiz_fov_rad,
+        )
+    }
+
+    /// Builds `Hor+` view-projection from this `CameraState` with custom `far` and FOV parameters.
+    #[inline]
+    pub fn view_projection_hor_plus(
+        &self,
+        aspect: f32,
+        far: f32,
+        base_tan_half_fov_y: f32,
+        min_horiz_fov_rad: f32,
+    ) -> [[f32; 4]; 4] {
+        let state = self.clamped();
+        orbit_view_projection_hor_plus(
+            state.yaw,
+            state.pitch,
+            self.zoom,
+            state.target,
+            aspect,
+            state.near_plane,
+            far,
+            base_tan_half_fov_y,
+            min_horiz_fov_rad,
+        )
+    }
+}
+
+/// Runtime projection configuration supporting `Hor+` aspect scaling and configurable far plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraProjectionConfig {
+    pub base_tan_half_fov_y: f32,
+    pub min_horiz_fov_rad: f32,
+    pub near_plane: f32,
+    pub far_plane: f32,
+}
+
+impl Default for CameraProjectionConfig {
+    fn default() -> Self {
+        Self {
+            base_tan_half_fov_y: CAMERA_TAN_HALF_FOV,
+            min_horiz_fov_rad: DEFAULT_MIN_HORIZ_FOV_RAD,
+            near_plane: CAMERA_NEAR_PLANE,
+            far_plane: CAMERA_FAR_PLANE,
+        }
+    }
+}
+
+impl CameraProjectionConfig {
+    #[inline]
+    pub fn effective_tan_half_fov(&self, aspect: f32) -> f32 {
+        compute_hor_plus_tan_half_fov(self.base_tan_half_fov_y, self.min_horiz_fov_rad, aspect)
+    }
+
+    #[inline]
+    pub fn projection_matrix(&self, aspect: f32) -> [[f32; 4]; 4] {
+        let safe_aspect = if aspect.is_finite() {
+            aspect.max(0.05)
+        } else {
+            1.0
+        };
+        let near = if self.near_plane.is_finite() {
+            self.near_plane.clamp(1e-5, 10.0)
+        } else {
+            CAMERA_NEAR_PLANE
+        };
+        let far = if self.far_plane.is_finite() {
+            self.far_plane.max(near + 1.0)
+        } else {
+            CAMERA_FAR_PLANE.max(near + 1.0)
+        };
+        perspective_rh_zo(
+            self.effective_tan_half_fov(safe_aspect),
+            safe_aspect,
+            near,
+            far,
+        )
+    }
+}
+
+/// Gimbal-lock-free 6-DOF camera pose (`eye` + `orientation_xyzw` unit quaternion + `Hor+` projection).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraPose6Dof {
+    pub eye: [f32; 3],
+    pub orientation_xyzw: [f32; 4],
+    pub projection: CameraProjectionConfig,
+}
+
+impl Default for CameraPose6Dof {
+    fn default() -> Self {
+        Self {
+            eye: [0.0, 0.0, 3.5],
+            orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            projection: CameraProjectionConfig::default(),
+        }
+    }
+}
+
+impl CameraPose6Dof {
+    #[inline]
+    pub fn new(eye: [f32; 3], orientation_xyzw: [f32; 4]) -> Self {
+        Self {
+            eye,
+            orientation_xyzw,
+            projection: CameraProjectionConfig::default(),
+        }
+    }
+
+    #[inline]
+    pub fn forward(&self) -> [f32; 3] {
+        quat_forward_rh(self.orientation_xyzw)
+    }
+
+    #[inline]
+    pub fn view_matrix(&self) -> [[f32; 4]; 4] {
+        quat_view_matrix_rh(self.eye, self.orientation_xyzw)
+    }
+
+    #[inline]
+    pub fn view_projection(&self, aspect: f32) -> [[f32; 4]; 4] {
+        pose_6dof_view_projection(
+            self.eye,
+            self.orientation_xyzw,
+            self.projection.base_tan_half_fov_y,
+            self.projection.min_horiz_fov_rad,
+            aspect,
+            self.projection.near_plane,
+            self.projection.far_plane,
+        )
+    }
+
+    pub fn to_uniform(
+        &self,
+        aspect: f32,
+        sun_dir: [f32; 3],
+        sun_intensity: f32,
+        ambient_intensity: f32,
+        tensor_mode: bool,
+    ) -> CameraUniform {
+        let fwd = self.forward();
+        let target = [
+            self.eye[0] + fwd[0],
+            self.eye[1] + fwd[1],
+            self.eye[2] + fwd[2],
+        ];
+        let yaw = (-fwd[0]).atan2(-fwd[2]);
+        let pitch = (-fwd[1]).clamp(-1.0, 1.0).asin();
+        let mut padding = [0.0_f32; 12];
+        padding[1] = self.eye[0];
+        padding[2] = self.eye[1];
+        padding[3] = self.eye[2];
+        padding[4] = target[0];
+        padding[5] = target[1];
+        padding[6] = target[2];
+        padding[7] = sun_dir[0];
+        padding[8] = sun_dir[1];
+        padding[9] = sun_dir[2];
+        padding[10] = sun_intensity;
+        padding[11] = ambient_intensity;
+        CameraUniform {
+            view_projection: self.view_projection(aspect),
+            yaw,
+            pitch,
+            zoom: 1.0,
+            tensor_mode: if tensor_mode { 1 } else { 0 },
+            _padding: padding,
+        }
+    }
+}
+
+/// Computes `Hor+` vertical `tan(fov_y / 2)` so horizontal FOV never collapses below `min_horiz_fov_rad`
+/// on narrow portrait viewports.
+#[inline]
+pub fn compute_hor_plus_tan_half_fov(
+    base_tan_half_fov_y: f32,
+    min_horiz_fov_rad: f32,
+    aspect: f32,
+) -> f32 {
+    let base = if base_tan_half_fov_y.is_finite() && base_tan_half_fov_y > 0.0 {
+        base_tan_half_fov_y
+    } else {
+        CAMERA_TAN_HALF_FOV
+    };
+    let min_h = if min_horiz_fov_rad.is_finite() && min_horiz_fov_rad >= 0.0 {
+        min_horiz_fov_rad.min(3.0)
+    } else {
+        DEFAULT_MIN_HORIZ_FOV_RAD
+    };
+    if aspect.is_finite() && aspect > 0.05 {
+        base.max((min_h * 0.5).tan() / aspect).clamp(0.10, 1.57)
+    } else if aspect.is_finite() {
+        base.max((min_h * 0.5).tan() / 0.05).clamp(0.10, 1.57)
+    } else {
+        base.clamp(0.10, 1.57)
+    }
+}
+
+/// Computes `Hor+` vertical `tan(fov_y / 2)` using [`DEFAULT_MIN_HORIZ_FOV_RAD`] (`52 deg`).
+#[inline]
+pub fn effective_tan_half_fov(tan_half_fov_y: f32, aspect: f32) -> f32 {
+    compute_hor_plus_tan_half_fov(tan_half_fov_y, DEFAULT_MIN_HORIZ_FOV_RAD, aspect)
+}
+
+#[inline]
+fn normalize_quat_xyzw(quat_xyzw: [f32; 4]) -> [f32; 4] {
+    if !quat_xyzw.iter().all(|v| v.is_finite()) {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let [qx, qy, qz, qw] = quat_xyzw;
+    let len_sq = qx * qx + qy * qy + qz * qz + qw * qw;
+    if len_sq < 1e-12 || !len_sq.is_finite() {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let inv = 1.0 / len_sq.sqrt();
+    [qx * inv, qy * inv, qz * inv, qw * inv]
+}
+
+/// Unit world-space forward vector `R * [0, 0, -1]` for camera orientation `quat_xyzw = [x, y, z, w]`.
+#[inline]
+pub fn quat_forward_rh(quat_xyzw: [f32; 4]) -> [f32; 3] {
+    let [x, y, z, w] = normalize_quat_xyzw(quat_xyzw);
+    [
+        -2.0 * (x * z + w * y),
+        -2.0 * (y * z - w * x),
+        -(1.0 - 2.0 * (x * x + y * y)),
+    ]
+}
+
+/// Right-handed column-major view matrix from 6-DOF `eye` and `quat_xyzw = [x, y, z, w]`
+/// (`right = R * [1, 0, 0]`, `up = R * [0, 1, 0]`, `forward = R * [0, 0, -1]`).
+#[inline]
+pub fn quat_view_matrix_rh(eye: [f32; 3], quat_xyzw: [f32; 4]) -> [[f32; 4]; 4] {
+    let [x, y, z, w] = normalize_quat_xyzw(quat_xyzw);
+    let right = [
+        1.0 - 2.0 * (y * y + z * z),
+        2.0 * (x * y + w * z),
+        2.0 * (x * z - w * y),
+    ];
+    let up = [
+        2.0 * (x * y - w * z),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z + w * x),
+    ];
+    let back = [
+        2.0 * (x * z + w * y),
+        2.0 * (y * z - w * x),
+        1.0 - 2.0 * (x * x + y * y),
+    ];
+    [
+        [right[0], up[0], back[0], 0.0],
+        [right[1], up[1], back[1], 0.0],
+        [right[2], up[2], back[2], 0.0],
+        [-dot(right, eye), -dot(up, eye), -dot(back, eye), 1.0],
+    ]
+}
+
+/// Column-major 6-DOF `view_projection` combining [`quat_view_matrix_rh`] and `Hor+` [`perspective_rh_zo`].
+#[inline]
+pub fn pose_6dof_view_projection(
+    eye: [f32; 3],
+    quat_xyzw: [f32; 4],
+    tan_half_fov_y: f32,
+    min_horiz_fov_rad: f32,
+    aspect: f32,
+    near: f32,
+    far: f32,
+) -> [[f32; 4]; 4] {
+    let safe_aspect = if aspect.is_finite() {
+        aspect.max(0.05)
+    } else {
+        1.0
+    };
+    let safe_near = if near.is_finite() {
+        near.clamp(1e-5, 10.0)
+    } else {
+        CAMERA_NEAR_PLANE
+    };
+    let safe_far = if far.is_finite() {
+        far.max(safe_near + 1.0)
+    } else {
+        CAMERA_FAR_PLANE.max(safe_near + 1.0)
+    };
+    let view = quat_view_matrix_rh(eye, quat_xyzw);
+    let proj = perspective_rh_zo(
+        compute_hor_plus_tan_half_fov(tan_half_fov_y, min_horiz_fov_rad, safe_aspect),
+        safe_aspect,
+        safe_near,
+        safe_far,
+    );
+    mat4_mul_col(proj, view)
+}
+
+/// Orbit view-projection with configurable `near`, `far`, and `Hor+` minimum horizontal FOV.
+#[allow(clippy::too_many_arguments)]
+pub fn orbit_view_projection_hor_plus(
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    target: [f32; 3],
+    aspect: f32,
+    near: f32,
+    far: f32,
+    base_tan_half_fov_y: f32,
+    min_horiz_fov_rad: f32,
+) -> [[f32; 4]; 4] {
+    let safe_aspect = if aspect.is_finite() {
+        aspect.max(0.05)
+    } else {
+        1.0
+    };
+    let safe_near = if near.is_finite() {
+        near.clamp(1e-5, 10.0)
+    } else {
+        CAMERA_NEAR_PLANE
+    };
+    let safe_far = if far.is_finite() {
+        far.max(safe_near + 1.0)
+    } else {
+        CAMERA_FAR_PLANE.max(safe_near + 1.0)
+    };
+    let pitch = pitch.clamp(-1.45, 1.45);
+    let dist = if zoom.is_finite() {
+        zoom.clamp(CAMERA_MIN_ZOOM, safe_far.max(CAMERA_MAX_ZOOM))
+    } else {
+        3.5
+    };
+    let cy = yaw.cos();
+    let sy = yaw.sin();
+    let cp = pitch.cos();
+    let sp = pitch.sin();
+    let eye = [
+        target[0] + dist * cp * sy,
+        target[1] + dist * sp,
+        target[2] + dist * cp * cy,
+    ];
+    let view = look_at_rh(eye, target, [0.0, 1.0, 0.0]);
+    let proj = perspective_rh_zo(
+        compute_hor_plus_tan_half_fov(base_tan_half_fov_y, min_horiz_fov_rad, safe_aspect),
+        safe_aspect,
+        safe_near,
+        safe_far,
+    );
+    mat4_mul_col(proj, view)
+}
+
+/// Inverts `view_projection` in `f64` precision and unprojects `(px_x, px_y)` in `[0..width, 0..height]`
+/// from `ndc_z = 0.0` through `ndc_z = 0.5`, returning `(ray_origin_xyz, unit_ray_dir_xyz)`.
+pub fn unproject_screen_ray(
+    view_projection: [[f32; 4]; 4],
+    px_x: f32,
+    px_y: f32,
+    width: f32,
+    height: f32,
+) -> Option<([f32; 3], [f32; 3])> {
+    if !width.is_finite()
+        || width <= 0.0
+        || !height.is_finite()
+        || height <= 0.0
+        || !px_x.is_finite()
+        || !px_y.is_finite()
+        || view_projection.iter().flatten().any(|v| !v.is_finite())
+    {
+        return None;
+    }
+    let inv = invert_mat4_f64(view_projection)?;
+    let ndc_x = (f64::from(px_x) / f64::from(width)) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (f64::from(px_y) / f64::from(height)) * 2.0;
+    let p0 = unproject_ndc_f64(&inv, ndc_x, ndc_y, 0.0)?;
+    let p1 = unproject_ndc_f64(&inv, ndc_x, ndc_y, 0.5)?;
+    let dx = p1[0] - p0[0];
+    let dy = p1[1] - p0[1];
+    let dz = p1[2] - p0[2];
+    let len = (dx * dx + dy * dy + dz * dz).sqrt();
+    if !len.is_finite() || len < 1e-9 {
+        return None;
+    }
+    let origin = [p0[0] as f32, p0[1] as f32, p0[2] as f32];
+    let dir = [(dx / len) as f32, (dy / len) as f32, (dz / len) as f32];
+    if origin.iter().chain(dir.iter()).any(|v| !v.is_finite()) {
+        return None;
+    }
+    Some((origin, dir))
+}
+
+fn unproject_ndc_f64(inv: &[[f64; 4]; 4], x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
+    let cx = inv[0][0] * x + inv[1][0] * y + inv[2][0] * z + inv[3][0];
+    let cy = inv[0][1] * x + inv[1][1] * y + inv[2][1] * z + inv[3][1];
+    let cz = inv[0][2] * x + inv[1][2] * y + inv[2][2] * z + inv[3][2];
+    let cw = inv[0][3] * x + inv[1][3] * y + inv[2][3] * z + inv[3][3];
+    if !cw.is_finite() || cw.abs() < 1e-12 {
+        return None;
+    }
+    Some([cx / cw, cy / cw, cz / cw])
+}
+
+fn invert_mat4_f64(m: [[f32; 4]; 4]) -> Option<[[f64; 4]; 4]> {
+    let mut aug = [[0.0_f64; 8]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            aug[r][c] = f64::from(m[c][r]);
+            aug[r][4 + c] = if r == c { 1.0 } else { 0.0 };
+        }
+    }
+    for col in 0..4 {
+        let mut pivot_row = col;
+        let mut best = aug[col][col].abs();
+        for r in (col + 1)..4 {
+            let cand = aug[r][col].abs();
+            if cand > best {
+                best = cand;
+                pivot_row = r;
+            }
+        }
+        if !best.is_finite() || best < 1e-12 {
+            return None;
+        }
+        if pivot_row != col {
+            aug.swap(col, pivot_row);
+        }
+        let inv_piv = 1.0 / aug[col][col];
+        for k in 0..8 {
+            aug[col][k] *= inv_piv;
+        }
+        for r in 0..4 {
+            if r == col {
+                continue;
+            }
+            let factor = aug[r][col];
+            if factor != 0.0 {
+                for k in 0..8 {
+                    aug[r][k] -= factor * aug[col][k];
+                }
+            }
+        }
+    }
+    let mut out = [[0.0_f64; 4]; 4];
+    for c in 0..4 {
+        for r in 0..4 {
+            out[c][r] = aug[r][4 + c];
+        }
+    }
+    Some(out)
 }
 
 /// Orbit camera eye position — matches the `look_at` used in [`orbit_view_projection`].
@@ -590,5 +1063,138 @@ mod tests {
             [1.0, 2.0, 3.0, 1.0],
         ];
         assert!(invert_affine_3x4(singular).is_none());
+    }
+
+    #[test]
+    fn hor_plus_fov_preserves_desktop_vertical_and_portrait_horizontal_fov() {
+        for landscape_aspect in [1.27_f32, 16.0 / 9.0] {
+            let desktop_tan = compute_hor_plus_tan_half_fov(
+                CAMERA_TAN_HALF_FOV,
+                DEFAULT_MIN_HORIZ_FOV_RAD,
+                landscape_aspect,
+            );
+            assert!((desktop_tan - CAMERA_TAN_HALF_FOV).abs() < 1e-6);
+        }
+
+        for portrait_aspect in [360.0_f32 / 800.0, 360.0 / 900.0, 0.95] {
+            let portrait_tan = compute_hor_plus_tan_half_fov(
+                CAMERA_TAN_HALF_FOV,
+                DEFAULT_MIN_HORIZ_FOV_RAD,
+                portrait_aspect,
+            );
+            let horiz_fov_rad = 2.0 * (portrait_tan * portrait_aspect).atan();
+            assert!(
+                horiz_fov_rad + 1e-4 >= DEFAULT_MIN_HORIZ_FOV_RAD,
+                "portrait ({portrait_aspect}) horiz fov {horiz_fov_rad} rad < {DEFAULT_MIN_HORIZ_FOV_RAD} rad"
+            );
+            assert_eq!(
+                CameraState::effective_tan_half_fov(CAMERA_TAN_HALF_FOV, portrait_aspect),
+                portrait_tan
+            );
+        }
+    }
+
+    #[test]
+    fn quat_view_matrix_matches_look_at_and_supports_roll_and_zenith_pitch() {
+        let eye = [4.0, 2.5, 10.0];
+        let yaw = 0.65_f32;
+        let half = yaw * 0.5;
+        let quat_yaw = [0.0, half.sin(), 0.0, half.cos()];
+        let fwd = quat_forward_rh(quat_yaw);
+        let v_quat = quat_view_matrix_rh(eye, quat_yaw);
+        let v_look = look_at_rh(
+            eye,
+            [eye[0] + fwd[0], eye[1] + fwd[1], eye[2] + fwd[2]],
+            [0.0, 1.0, 0.0],
+        );
+        for c in 0..4 {
+            for r in 0..4 {
+                assert!(
+                    (v_quat[c][r] - v_look[c][r]).abs() < 1e-5,
+                    "view[{c}][{r}]: {} != {}",
+                    v_quat[c][r],
+                    v_look[c][r]
+                );
+            }
+        }
+
+        // Pure 90-degree straight-up zenith pitch + 45-degree bank roll has zero gimbal lock.
+        let pitch_half = std::f32::consts::FRAC_PI_4;
+        let q_pitch90 = [pitch_half.sin(), 0.0, 0.0, pitch_half.cos()];
+        let zenith_fwd = quat_forward_rh(q_pitch90);
+        assert!((zenith_fwd[1] - 1.0).abs() < 1e-5);
+        let vp = pose_6dof_view_projection(
+            eye,
+            q_pitch90,
+            CAMERA_TAN_HALF_FOV,
+            DEFAULT_MIN_HORIZ_FOV_RAD,
+            0.45,
+            0.04,
+            50_000.0,
+        );
+        assert!(vp.iter().flatten().all(|v| v.is_finite()));
+
+        // Degenerate zero quaternion falls back cleanly to identity (-Z forward).
+        assert_eq!(quat_forward_rh([0.0, 0.0, 0.0, 0.0]), [0.0, 0.0, -1.0]);
+    }
+
+    #[test]
+    fn unproject_screen_ray_recovers_center_and_off_axis_world_targets() {
+        let eye = [3.0_f32, 1.65, 8.0];
+        let yaw = -0.35_f32;
+        let quat = [0.0, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
+        let vp = pose_6dof_view_projection(
+            eye,
+            quat,
+            CAMERA_TAN_HALF_FOV,
+            DEFAULT_MIN_HORIZ_FOV_RAD,
+            1280.0 / 720.0,
+            0.05,
+            15_000.0,
+        );
+        let (origin, dir) =
+            unproject_screen_ray(vp, 640.0, 360.0, 1280.0, 720.0).expect("center ray unprojects");
+        let fwd = quat_forward_rh(quat);
+        for axis in 0..3 {
+            assert!((dir[axis] - fwd[axis]).abs() < 1e-5);
+            assert!((origin[axis] - (eye[axis] + fwd[axis] * 0.05)).abs() < 1e-3);
+        }
+
+        // Project an arbitrary in-frustum 3D point to pixel space and verify unprojected ray hits it.
+        let world_pt = [6.5_f32, 0.4, -12.0, 1.0];
+        let mut clip = [0.0_f32; 4];
+        for r in 0..4 {
+            for c in 0..4 {
+                clip[r] += vp[c][r] * world_pt[c];
+            }
+        }
+        let px_x = ((clip[0] / clip[3]) * 0.5 + 0.5) * 1280.0;
+        let px_y = (0.5 - (clip[1] / clip[3]) * 0.5) * 720.0;
+        let (ro, rd) =
+            unproject_screen_ray(vp, px_x, px_y, 1280.0, 720.0).expect("off-axis ray unprojects");
+        let to_pt = [
+            world_pt[0] - ro[0],
+            world_pt[1] - ro[1],
+            world_pt[2] - ro[2],
+        ];
+        let dist = (to_pt[0] * to_pt[0] + to_pt[1] * to_pt[1] + to_pt[2] * to_pt[2]).sqrt();
+        for axis in 0..3 {
+            assert!((to_pt[axis] / dist - rd[axis]).abs() < 1e-4);
+        }
+
+        let vp_planetary = pose_6dof_view_projection(
+            eye,
+            quat,
+            CAMERA_TAN_HALF_FOV,
+            DEFAULT_MIN_HORIZ_FOV_RAD,
+            1280.0 / 720.0,
+            0.05,
+            400_000_000.0,
+        );
+        let (_, dir_planetary) = unproject_screen_ray(vp_planetary, 640.0, 360.0, 1280.0, 720.0)
+            .expect("planetary far-plane ray unprojects");
+        for axis in 0..3 {
+            assert!((dir_planetary[axis] - fwd[axis]).abs() < 1e-5);
+        }
     }
 }

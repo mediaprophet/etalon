@@ -306,12 +306,12 @@ pub struct SkeletalPlayer {
     keys: Vec<Key>,
     bind_positions: Vec<[f32; 3]>,
     bind_normals: Vec<[f32; 3]>,
+    bind_tangents: Vec<[f32; 4]>,
     uv: Vec<[f32; 2]>,
     indices: Vec<u32>,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     tangents: Vec<[f32; 4]>,
-    tangent_scratch: Vec<[f32; 6]>,
     local: Vec<Motor>,
     previous: Vec<Motor>,
     globals: Vec<Motor>,
@@ -330,6 +330,7 @@ pub struct SkeletalPlayer {
     allocated_bytes: usize,
     body_fit: Option<(BodyFitSpec, [f32; 3], [f32; 3])>,
     fit_bytes: usize,
+    bind_conservative_bounds: ([f32; 3], [f32; 3]),
 }
 
 impl SkeletalPlayer {
@@ -375,7 +376,7 @@ impl SkeletalPlayer {
             return Err(PlayerError::InvalidInput);
         }
         let allocated_bytes = std::mem::size_of::<Self>()
-            + n * 120
+            + n * 112
             + indices.len() * 4
             + c.joints * (std::mem::size_of::<Joint>() + 8 + 8 * 64)
             + c.clips * std::mem::size_of::<ClipRecord>()
@@ -388,6 +389,19 @@ impl SkeletalPlayer {
                 > 42 * 1024 * 1024
         {
             return Err(PlayerError::BudgetExceeded);
+        }
+        let mut bind_tangents = vec![[0.0; 4]; n];
+        {
+            let mut init_tangent_scratch = vec![[0.0; 6]; n];
+            crate::surface_frames::tangent::tangents_from_uvs_into(
+                positions,
+                uv,
+                normals,
+                indices,
+                &mut bind_tangents,
+                &mut init_tangent_scratch,
+            )
+            .map_err(|_| PlayerError::Tangents)?;
         }
         let identity = Motor::identity();
         let mut result = Self {
@@ -434,12 +448,12 @@ impl SkeletalPlayer {
             ],
             bind_positions: positions.to_vec(),
             bind_normals: normals.to_vec(),
+            bind_tangents,
             uv: uv.to_vec(),
             indices: indices.to_vec(),
             positions: vec![[0.0; 3]; n],
             normals: vec![[0.0; 3]; n],
             tangents: vec![[0.0; 4]; n],
-            tangent_scratch: vec![[0.0; 6]; n],
             local: vec![identity; c.joints],
             previous: vec![identity; c.joints],
             globals: vec![identity; c.joints],
@@ -458,6 +472,7 @@ impl SkeletalPlayer {
             allocated_bytes,
             body_fit: None,
             fit_bytes: 0,
+            bind_conservative_bounds: ([0.0; 3], [0.0; 3]),
         };
         section.decode_section_into(
             &mut result.joints,
@@ -467,6 +482,13 @@ impl SkeletalPlayer {
             &mut result.tracks,
             &mut result.keys,
         )?;
+        result.bind_conservative_bounds = compute_bind_conservative_bounds(
+            &result.bind_positions,
+            &result.skin,
+            &result.joints,
+            &result.tracks,
+            &result.keys,
+        );
         result.advance(0.0, false)?;
         Ok(result)
     }
@@ -488,6 +510,104 @@ impl SkeletalPlayer {
     pub fn bind_geometry(&self) -> (&[[f32; 3]], &[[f32; 3]]) {
         (&self.bind_positions, &self.bind_normals)
     }
+
+    /// Precomputed bind-space vertex tangents (`xyz` unit tangent + `w` handedness).
+    pub fn bind_tangents(&self) -> &[[f32; 4]] {
+        &self.bind_tangents
+    }
+
+    /// Authored UV0 coordinates retained from admission.
+    pub fn bind_uvs(&self) -> &[[f32; 2]] {
+        &self.uv
+    }
+
+    /// Fast conservative `(min, max)` local AABB derived once from bind vertices and joint reach.
+    pub fn conservative_local_bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let (bmin, bmax) = self.bind_conservative_bounds;
+        let corners = [
+            [bmin[0], bmin[1], bmin[2]],
+            [bmax[0], bmin[1], bmin[2]],
+            [bmin[0], bmax[1], bmin[2]],
+            [bmax[0], bmax[1], bmin[2]],
+            [bmin[0], bmin[1], bmax[2]],
+            [bmax[0], bmin[1], bmax[2]],
+            [bmin[0], bmax[1], bmax[2]],
+            [bmax[0], bmax[1], bmax[2]],
+        ];
+        let mut rmin = [f32::INFINITY; 3];
+        let mut rmax = [f32::NEG_INFINITY; 3];
+        for corner in corners {
+            let rp = self.root.transform_point(corner.map(f64::from));
+            for axis in 0..3 {
+                let v = rp[axis] as f32;
+                rmin[axis] = rmin[axis].min(v);
+                rmax[axis] = rmax[axis].max(v);
+            }
+        }
+        if let Some((fit, fmin, fmax)) = &self.body_fit {
+            if !fit.identity {
+                let span_y = (fmax[1] - fmin[1]).max(1e-6);
+                let mid_x = (fmin[0] + fmax[0]) * 0.5;
+                let mid_z = (fmin[2] + fmax[2]) * 0.5;
+                let radials = [
+                    1.0_f32,
+                    fit.hip_radial,
+                    fit.waist_radial,
+                    fit.chest_radial,
+                    fit.shoulder_scale_x,
+                ];
+                let r_lo = radials.iter().copied().fold(f32::INFINITY, f32::min);
+                let r_hi = radials.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let abd = fit.pregnancy_abdomen.max(0.0);
+                let sx_a = r_lo * fit.arm_span_scale_x * fit.stature_scale;
+                let sx_b = r_hi * fit.arm_span_scale_x * (1.0 + abd * 0.12) * fit.stature_scale;
+                let mut xmin = f32::INFINITY;
+                let mut xmax = f32::NEG_INFINITY;
+                for dx in [rmin[0] - mid_x, rmax[0] - mid_x] {
+                    for s in [sx_a, sx_b, r_hi * fit.arm_span_scale_x * fit.stature_scale] {
+                        let v = mid_x + dx * s;
+                        xmin = xmin.min(v);
+                        xmax = xmax.max(v);
+                    }
+                }
+                let sz_a = r_lo * fit.stature_scale;
+                let sz_b = r_hi * fit.stature_scale;
+                let z_bulge = abd * span_y * 0.18 * fit.stature_scale;
+                let mut zmin = f32::INFINITY;
+                let mut zmax = f32::NEG_INFINITY;
+                for dz in [rmin[2] - mid_z, rmax[2] - mid_z] {
+                    for s in [sz_a, sz_b] {
+                        for b in [0.0_f32, z_bulge] {
+                            let v = mid_z + dz * s + b;
+                            zmin = zmin.min(v);
+                            zmax = zmax.max(v);
+                        }
+                    }
+                }
+                let mut ymin = f32::INFINITY;
+                let mut ymax = f32::NEG_INFINITY;
+                for dy in [rmin[1] - fmin[1], rmax[1] - fmin[1]] {
+                    for seg in [fit.leg_scale_y, fit.torso_scale_y] {
+                        let v = fmin[1] + dy * seg * fit.stature_scale;
+                        ymin = ymin.min(v);
+                        ymax = ymax.max(v);
+                    }
+                }
+                rmin = [xmin, ymin, zmin];
+                rmax = [xmax, ymax, zmax];
+            }
+        }
+        let mut out_min = [0.0_f32; 3];
+        let mut out_max = [0.0_f32; 3];
+        for axis in 0..3 {
+            let a = (rmin[axis] - self.origin[axis]) * self.scale;
+            let b = (rmax[axis] - self.origin[axis]) * self.scale;
+            out_min[axis] = a.min(b);
+            out_max[axis] = a.max(b);
+        }
+        (out_min, out_max)
+    }
+
     /// Vertex tangents slice.
     pub fn tangents(&self) -> &[[f32; 4]] {
         &self.tangents
@@ -818,13 +938,15 @@ impl SkeletalPlayer {
         geometry: Option<(&[[f32; 3]], &[[f32; 3]])>,
     ) -> Result<(), PlayerError> {
         let (positions, normals) = geometry.unwrap_or((&self.bind_positions, &self.bind_normals));
-        skin_vertices_into(
+        skin_vertices_and_tangents_into(
             positions,
             normals,
+            &self.bind_tangents,
             &self.skin,
             &self.palette,
             &mut self.positions,
             &mut self.normals,
+            &mut self.tangents,
         )?;
         if let Some((fit, min, max)) = &self.body_fit {
             fit.apply_in_place(&mut self.positions, *min, *max);
@@ -834,21 +956,20 @@ impl SkeletalPlayer {
                 &mut self.normals,
             )
             .map_err(|_| PlayerError::InvalidInput)?;
-        }
-        for point in &mut self.positions {
-            for (axis, v) in point.iter_mut().enumerate() {
-                *v = (*v - self.origin[axis]) * self.scale;
+            for (tan, nrm) in self.tangents.iter_mut().zip(&self.normals) {
+                let [tx, ty, tz] = orthogonal_unit_tangent([tan[0], tan[1], tan[2]], *nrm);
+                tan[0] = tx;
+                tan[1] = ty;
+                tan[2] = tz;
             }
         }
-        crate::surface_frames::tangent::tangents_from_uvs_into(
-            &self.positions,
-            &self.uv,
-            &self.normals,
-            &self.indices,
-            &mut self.tangents,
-            &mut self.tangent_scratch,
-        )
-        .map_err(|_| PlayerError::Tangents)?;
+        if self.origin != [0.0; 3] || (self.scale - 1.0).abs() > f32::EPSILON {
+            for point in &mut self.positions {
+                for (axis, v) in point.iter_mut().enumerate() {
+                    *v = (*v - self.origin[axis]) * self.scale;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -878,6 +999,273 @@ impl SkeletalPlayer {
             .position(|id| *id == joint_id)
             .map(|i| self.globals[i])
     }
+}
+
+#[inline]
+fn rotate_vec3_f64(rot_wxyz: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let (rw, rx, ry, rz) = (rot_wxyz[0], rot_wxyz[1], rot_wxyz[2], rot_wxyz[3]);
+    let (vx, vy, vz) = (v[0], v[1], v[2]);
+    let ix = rw * vx + ry * vz - rz * vy;
+    let iy = rw * vy - rx * vz + rz * vx;
+    let iz = rw * vz + rx * vy - ry * vx;
+    let iw = -rx * vx - ry * vy - rz * vz;
+    [
+        ix * rw - iw * rx - iy * rz + iz * ry,
+        iy * rw - iw * ry - iz * rx + ix * rz,
+        iz * rw - iw * rz - ix * ry + iy * rx,
+    ]
+}
+
+#[inline]
+fn orthogonal_unit_tangent(raw_tan: [f32; 3], unit_normal: [f32; 3]) -> [f32; 3] {
+    let dot_tn =
+        raw_tan[0] * unit_normal[0] + raw_tan[1] * unit_normal[1] + raw_tan[2] * unit_normal[2];
+    let mut ortho = [
+        raw_tan[0] - dot_tn * unit_normal[0],
+        raw_tan[1] - dot_tn * unit_normal[1],
+        raw_tan[2] - dot_tn * unit_normal[2],
+    ];
+    let len_sq = ortho[0] * ortho[0] + ortho[1] * ortho[1] + ortho[2] * ortho[2];
+    if len_sq > 1e-12 && len_sq.is_finite() {
+        let inv = 1.0 / len_sq.sqrt();
+        [ortho[0] * inv, ortho[1] * inv, ortho[2] * inv]
+    } else {
+        let axis = if unit_normal[0].abs() < 0.8 {
+            [1.0_f32, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        ortho = [
+            axis[1] * unit_normal[2] - axis[2] * unit_normal[1],
+            axis[2] * unit_normal[0] - axis[0] * unit_normal[2],
+            axis[0] * unit_normal[1] - axis[1] * unit_normal[0],
+        ];
+        let inv = (ortho[0] * ortho[0] + ortho[1] * ortho[1] + ortho[2] * ortho[2])
+            .max(1e-20)
+            .sqrt()
+            .recip();
+        [ortho[0] * inv, ortho[1] * inv, ortho[2] * inv]
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn skin_vertices_and_tangents_into(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    bind_tangents: &[[f32; 4]],
+    skin: &[SkinWeight],
+    palette: &[Motor],
+    out_positions: &mut [[f32; 3]],
+    out_normals: &mut [[f32; 3]],
+    out_tangents: &mut [[f32; 4]],
+) -> Result<usize, SkeletalError> {
+    let count = positions.len();
+    if count > MAX_VERTICES || palette.len() > MAX_JOINTS {
+        return Err(SkeletalError::BudgetExceeded);
+    }
+    if count == 0
+        || normals.len() != count
+        || bind_tangents.len() != count
+        || skin.len() != count
+        || palette.is_empty()
+        || palette.iter().any(|m| !valid_motor(m))
+        || positions
+            .iter()
+            .flatten()
+            .chain(normals.iter().flatten())
+            .any(|v| !v.is_finite() || v.abs() > 1e8)
+        || normals
+            .iter()
+            .any(|n| n.iter().map(|v| v * v).sum::<f32>() < 1e-12)
+        || skin.iter().any(|s| {
+            s.weights
+                .iter()
+                .any(|w| !w.is_finite() || *w < 0.0 || *w > 1.0)
+                || (s.weights.iter().sum::<f32>() - 1.0).abs() > 1e-5
+                || s.joints
+                    .iter()
+                    .zip(s.weights)
+                    .any(|(j, w)| w > 0.0 && *j as usize >= palette.len())
+        })
+    {
+        return Err(SkeletalError::InvalidInput);
+    }
+    if out_positions.len() < count || out_normals.len() < count || out_tangents.len() < count {
+        return Err(SkeletalError::OutputTooSmall);
+    }
+    let mut joint_rot = [[0.0_f64; 4]; MAX_JOINTS];
+    let mut joint_trans = [[0.0_f64; 3]; MAX_JOINTS];
+    for (idx, motor) in palette.iter().enumerate() {
+        let (rot, trans) = motor.to_rotation_translation();
+        joint_rot[idx] = rot;
+        joint_trans[idx] = trans;
+    }
+    for i in 0..count {
+        let mut p = [0.0_f64; 3];
+        let mut n = [0.0_f64; 3];
+        let mut t = [0.0_f64; 3];
+        let pos_i = positions[i].map(f64::from);
+        let nrm_i = normals[i].map(f64::from);
+        let bt = bind_tangents[i];
+        let tan_i = [f64::from(bt[0]), f64::from(bt[1]), f64::from(bt[2])];
+        for slot in 0..4 {
+            let weight = f64::from(skin[i].weights[slot]);
+            if weight == 0.0 {
+                continue;
+            }
+            let joint = skin[i].joints[slot] as usize;
+            let rot = joint_rot[joint];
+            let trans = joint_trans[joint];
+            let rp = rotate_vec3_f64(rot, pos_i);
+            let rn = rotate_vec3_f64(rot, nrm_i);
+            let rt = rotate_vec3_f64(rot, tan_i);
+            for axis in 0..3 {
+                p[axis] += weight * (rp[axis] + trans[axis]);
+                n[axis] += weight * rn[axis];
+                t[axis] += weight * rt[axis];
+            }
+        }
+        out_positions[i] = p.map(|v| v as f32);
+        let n_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let unit_n = if n_len > 1e-12 {
+            [
+                (n[0] / n_len) as f32,
+                (n[1] / n_len) as f32,
+                (n[2] / n_len) as f32,
+            ]
+        } else {
+            let bind = normals[i];
+            let blen = (bind[0] * bind[0] + bind[1] * bind[1] + bind[2] * bind[2])
+                .max(1e-20)
+                .sqrt();
+            [bind[0] / blen, bind[1] / blen, bind[2] / blen]
+        };
+        out_normals[i] = unit_n;
+        let ortho_t = orthogonal_unit_tangent([t[0] as f32, t[1] as f32, t[2] as f32], unit_n);
+        let handedness = if bt[3] < 0.0 { -1.0 } else { 1.0 };
+        out_tangents[i] = [ortho_t[0], ortho_t[1], ortho_t[2], handedness];
+    }
+    Ok(count)
+}
+
+fn compute_bind_conservative_bounds(
+    bind_positions: &[[f32; 3]],
+    skin: &[SkinWeight],
+    joints: &[Joint],
+    tracks: &[Track],
+    keys: &[Key],
+) -> ([f32; 3], [f32; 3]) {
+    let mut bmin = [f32::INFINITY; 3];
+    let mut bmax = [f32::NEG_INFINITY; 3];
+    for p in bind_positions {
+        for axis in 0..3 {
+            bmin[axis] = bmin[axis].min(p[axis]);
+            bmax[axis] = bmax[axis].max(p[axis]);
+        }
+    }
+    if !bmin[0].is_finite() {
+        return ([0.0; 3], [0.0; 3]);
+    }
+    let joint_count = joints.len().min(MAX_JOINTS);
+    if joint_count == 0 {
+        return (bmin, bmax);
+    }
+
+    let mut root_of = [0usize; MAX_JOINTS];
+    let mut root_min = [[f64::INFINITY; 3]; MAX_JOINTS];
+    let mut root_max = [[f64::NEG_INFINITY; 3]; MAX_JOINTS];
+    let mut max_local_len = [0.0_f64; MAX_JOINTS];
+
+    for (j, joint) in joints.iter().take(joint_count).enumerate() {
+        let (_, rt) = joint.rest_local.to_rotation_translation();
+        if let Some(p) = joint.parent.map(|p| p as usize).filter(|&p| p < j) {
+            root_of[j] = root_of[p];
+            let len = (rt[0] * rt[0] + rt[1] * rt[1] + rt[2] * rt[2]).sqrt();
+            if len.is_finite() {
+                max_local_len[j] = len;
+            }
+        } else {
+            root_of[j] = j;
+            for axis in 0..3 {
+                if rt[axis].is_finite() {
+                    root_min[j][axis] = rt[axis];
+                    root_max[j][axis] = rt[axis];
+                } else {
+                    root_min[j][axis] = 0.0;
+                    root_max[j][axis] = 0.0;
+                }
+            }
+        }
+    }
+
+    for track in tracks {
+        let j = track.joint as usize;
+        if j >= joint_count {
+            continue;
+        }
+        let start = track.first_key as usize;
+        let end = start
+            .saturating_add(track.key_count as usize)
+            .min(keys.len());
+        let is_root = joints[j].parent.is_none();
+        for key in &keys[start..end] {
+            let (_, kt) = key.local.to_rotation_translation();
+            if !kt.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            if is_root {
+                for axis in 0..3 {
+                    root_min[j][axis] = root_min[j][axis].min(kt[axis]);
+                    root_max[j][axis] = root_max[j][axis].max(kt[axis]);
+                }
+            } else {
+                let len = (kt[0] * kt[0] + kt[1] * kt[1] + kt[2] * kt[2]).sqrt();
+                max_local_len[j] = max_local_len[j].max(len);
+            }
+        }
+    }
+
+    let mut child_chain_len = [0.0_f64; MAX_JOINTS];
+    for (j, joint) in joints.iter().take(joint_count).enumerate() {
+        if let Some(p) = joint.parent.map(|p| p as usize).filter(|&p| p < j) {
+            child_chain_len[j] = child_chain_len[p] + max_local_len[j];
+        }
+    }
+
+    let mut se3_min = bmin;
+    let mut se3_max = bmax;
+    for (p, sw) in bind_positions.iter().zip(skin) {
+        let pf = p.map(f64::from);
+        let mut vmin = [0.0_f64; 3];
+        let mut vmax = [0.0_f64; 3];
+        let mut w_sum = 0.0_f64;
+        for slot in 0..4 {
+            let w = f64::from(sw.weights[slot]);
+            let j = sw.joints[slot] as usize;
+            if !w.is_finite() || w <= 0.0 || j >= joint_count {
+                continue;
+            }
+            let local_bind = joints[j].inverse_bind.transform_point(pf);
+            let local_r = (local_bind[0] * local_bind[0]
+                + local_bind[1] * local_bind[1]
+                + local_bind[2] * local_bind[2])
+                .sqrt();
+            let reach = child_chain_len[j] + if local_r.is_finite() { local_r } else { 0.0 };
+            let r_idx = root_of[j];
+            for axis in 0..3 {
+                vmin[axis] += w * (root_min[r_idx][axis] - reach);
+                vmax[axis] += w * (root_max[r_idx][axis] + reach);
+            }
+            w_sum += w;
+        }
+        if w_sum > 1e-6 {
+            for axis in 0..3 {
+                se3_min[axis] = se3_min[axis].min((vmin[axis] / w_sum) as f32);
+                se3_max[axis] = se3_max[axis].max((vmax[axis] / w_sum) as f32);
+            }
+        }
+    }
+    (se3_min, se3_max)
 }
 
 #[cfg(test)]
@@ -1006,5 +1394,107 @@ mod tests {
         assert!((player.positions()[2][1] - 2.85).abs() < 1e-3);
         player.advance(0.0, true).unwrap();
         assert!((player.positions()[2][1] - 2.16).abs() < 1e-3);
+    }
+
+    #[test]
+    fn motor_skinned_tangents_rotate_with_joint_preserve_handedness_and_bounds_cover_pose() {
+        let identity = Motor::identity();
+        let half = std::f64::consts::FRAC_PI_4;
+        let rot_z_90 =
+            Motor::from_rotation_translation([half.cos(), 0.0, 0.0, half.sin()], [2.5, -1.0, 0.5]);
+        let joints = [Joint {
+            parent: None,
+            rest_local: identity,
+            inverse_bind: identity,
+        }];
+        let joint_ids = [101u64];
+        let skin = [SkinWeight {
+            joints: [0; 4],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        }; 3];
+        let clips = [ClipRecord {
+            id: 500,
+            duration: 1.0,
+            first_track: 0,
+            track_count: 1,
+            looping: false,
+        }];
+        let tracks = [Track {
+            joint: 0,
+            first_key: 0,
+            key_count: 2,
+        }];
+        let keys = [
+            Key {
+                time: 0.0,
+                local: identity,
+            },
+            Key {
+                time: 1.0,
+                local: rot_z_90,
+            },
+        ];
+        let rig = SkeletalRigDescriptor {
+            joints: &joints,
+            joint_ids: &joint_ids,
+            skin: &skin,
+            clips: &clips,
+            tracks: &tracks,
+            keys: &keys,
+        };
+        // Mirrored UV chart produces handedness w = -1.0 and bind tangent along +Y.
+        let mut player = SkeletalPlayer::from_section(
+            &rig,
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[[0.0, 0.0, 1.0]; 3],
+            &[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]],
+            &[0, 1, 2],
+        )
+        .unwrap();
+        assert_eq!(player.bind_tangents()[0], [0.0, 1.0, 0.0, -1.0]);
+
+        assert_zero_alloc("etalon_skeletal_motor_tangent_skinning", || {
+            player.seek(1.0).unwrap();
+            player.advance(0.0, false).unwrap();
+        });
+        // Rotating bind tangent [0, 1, 0] by +90 deg around +Z yields [-1, 0, 0] with w = -1.0 preserved.
+        for (tan, nrm) in player.tangents().iter().zip(player.normals()) {
+            assert!((tan[0] - (-1.0)).abs() < 1e-5, "tan={tan:?}");
+            assert!(tan[1].abs() < 1e-5, "tan={tan:?}");
+            assert!(tan[2].abs() < 1e-5, "tan={tan:?}");
+            assert_eq!(tan[3], -1.0);
+            let dot_tn = tan[0] * nrm[0] + tan[1] * nrm[1] + tan[2] * nrm[2];
+            assert!(dot_tn.abs() < 1e-5);
+        }
+
+        let (bmin, bmax) = player.conservative_local_bounds();
+        for p in player.positions() {
+            for axis in 0..3 {
+                assert!(
+                    p[axis] >= bmin[axis] - 1e-4 && p[axis] <= bmax[axis] + 1e-4,
+                    "skinned vertex {p:?} outside conservative bounds ({bmin:?}, {bmax:?})"
+                );
+            }
+        }
+
+        let bulge_fit = BodyFitSpec {
+            waist_radial: 1.5,
+            pregnancy_abdomen: 0.9,
+            identity: false,
+            ..BodyFitSpec::default()
+        };
+        player
+            .set_body_fit(&bulge_fit, [-2.0, -2.0, -1.0], [4.0, 2.0, 1.5])
+            .unwrap();
+        player.advance(0.0, false).unwrap();
+        let (fmin, fmax) = player.conservative_local_bounds();
+        for axis in 0..3 {
+            assert!(fmin[axis] <= fmax[axis]);
+        }
+        for p in player.positions() {
+            for axis in 0..3 {
+                assert!(p[axis] >= fmin[axis] - 1e-4 && p[axis] <= fmax[axis] + 1e-4);
+            }
+        }
     }
 }

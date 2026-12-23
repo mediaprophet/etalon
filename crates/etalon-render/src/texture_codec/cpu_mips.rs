@@ -103,9 +103,9 @@ pub fn downsample_alpha_mask_level_into(
             let begin_y = dy as f32 * scale_y;
             let end_y = (dy + 1) as f32 * scale_y;
             let x0 = begin_x.floor() as u32;
-            let x1 = end_x.ceil() as u32;
+            let x1 = (end_x.ceil() as u32).min(width);
             let y0 = begin_y.floor() as u32;
-            let y1 = end_y.ceil() as u32;
+            let y1 = (end_y.ceil() as u32).min(height);
             let mut rgb_sum = [0.0f32; 3];
             let mut weight_sum = 0.0f32;
             for sy in y0..y1 {
@@ -224,8 +224,10 @@ fn area_alpha(
     let end_y = (dy + 1) as f32 * scale_y;
     let mut sum = 0.0f32;
     let mut weight_sum = 0.0f32;
-    for sy in begin_y.floor() as u32..end_y.ceil() as u32 {
-        for sx in begin_x.floor() as u32..end_x.ceil() as u32 {
+    let y1 = (end_y.ceil() as u32).min(height);
+    let x1 = (end_x.ceil() as u32).min(width);
+    for sy in begin_y.floor() as u32..y1 {
+        for sx in begin_x.floor() as u32..x1 {
             let overlap_x = (end_x.min((sx + 1) as f32) - begin_x.max(sx as f32)).max(0.0);
             let overlap_y = (end_y.min((sy + 1) as f32) - begin_y.max(sy as f32)).max(0.0);
             let weight = overlap_x * overlap_y;
@@ -317,9 +319,9 @@ pub fn downsample_rgba8_level_into(
             let begin_y = dy as f32 * scale_y;
             let end_y = (dy + 1) as f32 * scale_y;
             let x0 = begin_x.floor() as u32;
-            let x1 = end_x.ceil() as u32;
+            let x1 = (end_x.ceil() as u32).min(width);
             let y0 = begin_y.floor() as u32;
-            let y1 = end_y.ceil() as u32;
+            let y1 = (end_y.ceil() as u32).min(height);
             let mut sum = [0.0f32; 4];
             let mut weight_sum = 0.0f32;
             for sy in y0..y1 {
