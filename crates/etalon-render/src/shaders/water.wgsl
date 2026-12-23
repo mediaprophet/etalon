@@ -122,6 +122,7 @@ struct VertexOutput {
     @location(3) shore_distance: f32,
     @location(4) shore_scale: f32,
     @location(5) jacobian: f32,
+    @location(6) vertex_flow_hint: vec3<f32>,
 };
 
 struct AquaProfile {
@@ -182,11 +183,62 @@ fn decode_quality_tier(raw_quality_x: f32, regime_id: u32) -> f32 {
 }
 
 fn decode_flow_dir(wave_w: f32) -> vec2<f32> {
+    if (wave_w >= 30.0) {
+        let angle = wave_w - 30.0;
+        return vec2<f32>(cos(angle), sin(angle));
+    }
     if (wave_w >= 10.0) {
         let angle = wave_w - 10.0;
         return vec2<f32>(cos(angle), sin(angle));
     }
     return vec2<f32>(0.80, 0.60);
+}
+
+fn decode_vertex_flow_hint(uv: vec2<f32>, shore: vec2<f32>) -> vec3<f32> {
+    if (uv.x >= 10.0) {
+        let angle = uv.x - 10.0;
+        return vec3<f32>(cos(angle), sin(angle), 1.0);
+    }
+    if (shore.y <= -10.0) {
+        let angle = (-shore.y) - 10.0;
+        return vec3<f32>(cos(angle), sin(angle), 1.0);
+    }
+    return vec3<f32>(0.0, 0.0, 0.0);
+}
+
+fn nearest_obstacle_sdf(p_xz: vec2<f32>, fallback_axis: vec2<f32>) -> f32 {
+    let obs_count = min(u32(max(aqua_dyn.counts_and_gains.x, 0.0)), 8u);
+    var best_sdf = 1.0e6;
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        if (i >= obs_count) {
+            break;
+        }
+        let obs = aqua_dyn.obstacles[i];
+        let rx = max(obs.pos_crown_width.w, 0.05);
+        let rz = max(obs.length_axis_kind.x, 0.05);
+        let ax = safe_norm2(obs.length_axis_kind.yz, fallback_axis);
+        let perp = vec2<f32>(-ax.y, ax.x);
+        let rel = p_xz - obs.pos_crown_width.xz;
+        let local_l = dot(rel, ax);
+        let local_w = dot(rel, perp);
+        let kind = u32(round(max(obs.length_axis_kind.w, 0.0)));
+        var sdf = 0.0;
+        if (kind == 1u) {
+            let u = local_l / rz;
+            let taper = max(1.0 - min(abs(u) * 0.75, 0.95), 0.05);
+            let wn = local_w / (rx * taper);
+            sdf = (max(sqrt(u * u + wn * wn), 0.0001) - 1.0) * sqrt(rx * rz);
+        } else if (kind == 2u) {
+            let dl = local_l - clamp(local_l, -rz, rz);
+            sdf = max(sqrt(dl * dl + local_w * local_w), 0.0001) - rx;
+        } else {
+            let u = local_l / rz;
+            let v = local_w / rx;
+            sdf = (max(sqrt(u * u + v * v), 0.0001) - 1.0) * 0.5 * (rx + rz);
+        }
+        best_sdf = min(best_sdf, sdf);
+    }
+    return best_sdf;
 }
 
 fn aqua_regime_profile(regime_id: u32) -> AquaProfile {
@@ -690,13 +742,16 @@ fn vertex_main(
     var output: VertexOutput;
     let regime_id = decode_regime_id(water.quality.x);
     let profile = aqua_regime_profile(regime_id);
-    let flow_dir = decode_flow_dir(water.wave.w);
+    let v_flow_hint = decode_vertex_flow_hint(uv, shore);
+    let base_flow = decode_flow_dir(water.wave.w);
+    let flow_dir = select(base_flow, safe_norm2(v_flow_hint.xy, base_flow), v_flow_hint.z > 0.5);
     let cross_dir = vec2<f32>(-flow_dir.y, flow_dir.x);
 
-    let has_shore = shore.y > 0.000001;
+    let eff_shore_scale = select(shore.y, 0.0, shore.y <= -10.0);
+    let has_shore = eff_shore_scale > 0.000001;
     let shore_ratio = select(
         0.65,
-        clamp(max(shore.x, 0.0) / max(shore.y, 0.0001), 0.0, 1.0),
+        clamp(max(shore.x, 0.0) / max(eff_shore_scale, 0.0001), 0.0, 1.0),
         has_shore,
     );
     let shore_fade = select(1.0, smoothstep(0.0, 0.18, shore_ratio), has_shore);
@@ -766,11 +821,12 @@ fn vertex_main(
     output.clip_position = camera.view_projection * world;
     output.world_position = world.xyz;
     output.shore_distance = shore.x;
-    output.shore_scale = shore.y;
-    output.uv = uv;
+    output.shore_scale = eff_shore_scale;
+    output.uv = select(uv, vec2<f32>(fract(uv.x), uv.y), uv.x >= 10.0);
     output.jacobian = clamp(jac, 0.12, 1.85);
     let ny = max(jac, 0.18);
     output.stable_normal = safe_norm3((model * vec4<f32>(-dh_dx, ny, -dh_dz, 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
+    output.vertex_flow_hint = v_flow_hint;
     return output;
 }
 
@@ -781,6 +837,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let dp_dy3 = dpdy(input.world_position);
     let dd_dx = dpdx(input.shore_distance);
     let dd_dy = dpdy(input.shore_distance);
+    let duv_dx = dpdx(input.uv);
+    let duv_dy = dpdy(input.uv);
 
     let water_depth = input.clip_position.z;
     if (water_depth > 1.0 + water.viewport.z || water_depth < 0.0) {
@@ -791,16 +849,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let tier = decode_quality_tier(water.quality.x, regime_id);
     let profile = aqua_regime_profile(regime_id);
     let base_flow_dir = decode_flow_dir(water.wave.w);
-
-    // Reconstruct geometric face slope for cascades, spillways, and waterfalls.
-    let raw_geom_n = safe_norm3(cross(dp_dx3, dp_dy3), vec3<f32>(0.0, 1.0, 0.0));
-    let geom_up_n = select(-raw_geom_n, raw_geom_n, raw_geom_n.y >= 0.0);
-    let mesh_slope = clamp(1.0 - abs(raw_geom_n.y), 0.0, 1.0);
-    let cascade_factor = clamp(mesh_slope * max(aqua_env.hydraulics.x, 0.0) * 1.85, 0.0, 1.0);
-    let slope_horiz = vec2<f32>(geom_up_n.x, geom_up_n.z);
-    let downhill_xz = safe_norm2(slope_horiz, base_flow_dir);
-    let flow_dir = safe_norm2(mix(base_flow_dir, downhill_xz, smoothstep(0.06, 0.35, cascade_factor)), base_flow_dir);
-    let cross_dir = vec2<f32>(-flow_dir.y, flow_dir.x);
+    let meander_mode = (water.wave.w >= 30.0) || (regime_id >= 1u && regime_id <= 5u);
 
     let p = input.world_position.xz;
     let time = water.wave.x;
@@ -813,19 +862,66 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         has_shore,
     );
 
-    // Reconstruct world-space shoreline/cutout outward normal via 2x2 Jacobian inversion.
+    // Reconstruct geometric face slope for cascades, spillways, hydraulic grade, and waterfalls.
+    let raw_geom_n = safe_norm3(cross(dp_dx3, dp_dy3), vec3<f32>(0.0, 1.0, 0.0));
+    let geom_up_n = select(-raw_geom_n, raw_geom_n, raw_geom_n.y >= 0.0);
+    let mesh_slope = clamp(1.0 - abs(raw_geom_n.y), 0.0, 1.0);
+    let cascade_factor = clamp(mesh_slope * max(aqua_env.hydraulics.x, 0.0) * 1.85, 0.0, 1.0);
+    let slope_horiz = vec2<f32>(geom_up_n.x, geom_up_n.z);
+    let horiz_grade = length(slope_horiz);
+    let downhill_xz = safe_norm2(slope_horiz, base_flow_dir);
+
+    var prior_flow = base_flow_dir;
+    if (input.vertex_flow_hint.z > 0.01) {
+        let hinted = safe_norm2(input.vertex_flow_hint.xy, prior_flow);
+        prior_flow = safe_norm2(mix(prior_flow, hinted, clamp(input.vertex_flow_hint.z, 0.0, 1.0)), prior_flow);
+    }
+
+    // Reconstruct world-space shoreline/cutout outward normal & spline-ribbon longitudinal UV tangent via 2x2 Jacobian inversion.
     let jac_det = dp_dx3.x * dp_dy3.z - dp_dx3.z * dp_dy3.x;
     var bound_grad = vec2<f32>(0.0);
     var has_bound_grad = false;
-    if (has_shore && abs(jac_det) > 1.0e-9) {
+    if (abs(jac_det) > 1.0e-9) {
         let inv_det = 1.0 / jac_det;
-        bound_grad = vec2<f32>(
-            (dp_dy3.z * dd_dx - dp_dx3.z * dd_dy) * inv_det,
-            (-dp_dy3.x * dd_dx + dp_dx3.x * dd_dy) * inv_det,
-        );
-        has_bound_grad = dot(bound_grad, bound_grad) > 0.02;
+        if (has_shore) {
+            bound_grad = vec2<f32>(
+                (dp_dy3.z * dd_dx - dp_dx3.z * dd_dy) * inv_det,
+                (-dp_dy3.x * dd_dx + dp_dx3.x * dd_dy) * inv_det,
+            );
+            has_bound_grad = dot(bound_grad, bound_grad) > 0.02;
+        }
+        if (input.uv.y > 1.05) {
+            let grad_v = vec2<f32>(
+                (dp_dy3.z * duv_dx.y - dp_dx3.z * duv_dy.y) * inv_det,
+                (-dp_dy3.x * duv_dx.y + dp_dx3.x * duv_dy.y) * inv_det,
+            );
+            if (dot(grad_v, grad_v) > 1.0e-5) {
+                let raw_rib_tan = safe_norm2(grad_v, prior_flow);
+                let rib_tan = select(-raw_rib_tan, raw_rib_tan, dot(raw_rib_tan, prior_flow) >= -0.25);
+                prior_flow = safe_norm2(mix(prior_flow, rib_tan, 0.92), prior_flow);
+            }
+        }
     }
-    let bound_n = safe_norm2(bound_grad, cross_dir);
+
+    let grade_blend = select(
+        smoothstep(0.06, 0.35, cascade_factor),
+        max(smoothstep(0.06, 0.35, cascade_factor), smoothstep(0.00035, 0.0035, horiz_grade) * 0.85),
+        meander_mode,
+    );
+    prior_flow = safe_norm2(mix(prior_flow, downhill_xz, grade_blend), prior_flow);
+
+    let prior_cross = vec2<f32>(-prior_flow.y, prior_flow.x);
+    let bound_n = safe_norm2(bound_grad, prior_cross);
+    let raw_bank_tan = vec2<f32>(-bound_n.y, bound_n.x);
+    let bank_tan = select(-raw_bank_tan, raw_bank_tan, dot(raw_bank_tan, prior_flow) >= 0.0);
+    let bank_continuity = smoothstep(0.18, 0.55, abs(dot(raw_bank_tan, prior_flow)));
+    let bank_steer = select(
+        0.0,
+        bank_continuity * (1.0 - 0.30 * shore_ratio),
+        has_bound_grad && meander_mode,
+    );
+    let flow_dir = safe_norm2(mix(prior_flow, bank_tan, bank_steer), prior_flow);
+    let cross_dir = vec2<f32>(-flow_dir.y, flow_dir.x);
     let bound_mu = select(0.0, dot(flow_dir, bound_n), has_bound_grad);
 
     // Parabolic channel bank-friction + gravitational cascade free-fall acceleration.
@@ -834,7 +930,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let base_speed = profile.flow_speed * bank_shear + cascade_speed;
     var local_vel = flow_dir * base_speed;
 
-    // Boundary cutout obstacle physics (islands, emergent boulders, bridge pier cutouts, cutbanks).
+    // Boundary cutout obstacle physics: restrict bow-wave foam to true in-stream obstacles or small interior island cutouts (RIV-03).
     var cutout_bow_tilt = vec2<f32>(0.0);
     var cutout_foam = 0.0;
     var cutout_cool = 0.0;
@@ -842,13 +938,23 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let prox = 1.0 - smoothstep(0.0, 0.42, shore_ratio);
         let u_n = dot(local_vel, bound_n);
         let u_t = local_vel - bound_n * u_n;
-        // Transverse obstacle factor |bound_mu| separates rocks/piers/bends from straight parallel banks.
         let obs_transverse = abs(bound_mu);
-        let flank_venturi = 1.0 + (1.0 - bound_mu * bound_mu) * prox * clamp(abs(base_speed) * 0.18, 0.0, 0.65);
+        let obs_count = min(u32(max(aqua_dyn.counts_and_gains.x, 0.0)), 8u);
+        let min_obs_sdf = nearest_obstacle_sdf(p, flow_dir);
+        let cutout_obs_gate = select(
+            1.0,
+            select(
+                smoothstep(1.35, 0.75, input.shore_scale),
+                1.0 - smoothstep(0.35, 1.10, min_obs_sdf),
+                obs_count > 0u,
+            ),
+            meander_mode,
+        );
+        let flank_venturi = 1.0 + (1.0 - bound_mu * bound_mu) * prox * clamp(abs(base_speed) * 0.18, 0.0, 0.65) * cutout_obs_gate;
         local_vel = bound_n * (u_n * smoothstep(0.0, 0.28, shore_ratio)) + u_t * flank_venturi;
 
-        let upstream_hit = max(-bound_mu, 0.0) * prox;
-        let lee_wake = max(bound_mu, 0.0) * (1.0 - smoothstep(0.0, 0.62, shore_ratio));
+        let upstream_hit = max(-bound_mu, 0.0) * prox * cutout_obs_gate;
+        let lee_wake = max(bound_mu, 0.0) * (1.0 - smoothstep(0.0, 0.62, shore_ratio)) * cutout_obs_gate;
         cutout_bow_tilt = bound_n * (upstream_hit * upstream_hit * min(abs(base_speed) * 0.14, 0.42));
         let lee_karman = 0.5 + 0.5 * sin(dot(p, flow_dir) * detail_freq * 2.8 - time * abs(base_speed) * 2.4);
         cutout_foam = (upstream_hit * 0.72 + lee_wake * (0.45 + 0.40 * lee_karman)) * clamp(abs(base_speed) * 0.30, 0.0, 0.95) * smoothstep(0.08, 0.45, obs_transverse);
@@ -1147,7 +1253,15 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let max_px = max(depth_dims - vec2<i32>(1), vec2<i32>(0));
         let refr_px = clamp(vec2<i32>(refr_uv * vec2<f32>(depth_dims)), vec2<i32>(0), max_px);
         let bg_depth = textureLoad(water_scene_depth, refr_px, 0).r;
-        let safe_uv = select(screen_uv, refr_uv, bg_depth >= input.clip_position.z - 1.0e-4);
+        let rev_z_dot = camera.view_projection[0][2] * camera.view_projection[0][3]
+            + camera.view_projection[1][2] * camera.view_projection[1][3]
+            + camera.view_projection[2][2] * camera.view_projection[2][3];
+        let bg_behind_water = select(
+            bg_depth >= input.clip_position.z - 1.0e-4,
+            bg_depth <= input.clip_position.z + 1.0e-4,
+            rev_z_dot <= 0.5,
+        );
+        let safe_uv = select(screen_uv, refr_uv, bg_behind_water);
         let bed_refracted = max(textureSampleLevel(water_opaque_copy, water_refract_sampler, safe_uv, 0.0).rgb, vec3<f32>(0.0));
         let bed_trans = clamp(trans_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
         base_tint = mix(base_tint, bed_refracted * bed_trans + inscatter_rgb * 0.65 + caustics, clamp(trans_luma * 0.85, 0.0, 0.85));

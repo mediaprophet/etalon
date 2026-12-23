@@ -190,6 +190,31 @@ impl CameraState {
             min_horiz_fov_rad,
         )
     }
+
+    /// Orbit Reverse-Z infinite-far `view_projection` (`near -> 1.0`, `inf -> 0.0`) with `Hor+` FOV.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn orbit_view_projection_hor_plus_reverse_z(
+        yaw: f32,
+        pitch: f32,
+        zoom: f32,
+        target: [f32; 3],
+        aspect: f32,
+        near: f32,
+        base_tan_half_fov_y: f32,
+        min_horiz_fov_rad: f32,
+    ) -> [[f32; 4]; 4] {
+        orbit_view_projection_hor_plus_reverse_z(
+            yaw,
+            pitch,
+            zoom,
+            target,
+            aspect,
+            near,
+            base_tan_half_fov_y,
+            min_horiz_fov_rad,
+        )
+    }
 }
 
 /// Runtime projection configuration supporting `Hor+` aspect scaling and configurable far plane.
@@ -509,8 +534,83 @@ pub fn orbit_view_projection_hor_plus(
     mat4_mul_col(proj, view)
 }
 
+/// Column-major 6-DOF Reverse-Z infinite-far `view_projection` (`near -> 1.0`, `inf -> 0.0`) with `Hor+` FOV.
+#[inline]
+pub fn pose_6dof_view_projection_reverse_z(
+    eye: [f32; 3],
+    quat_xyzw: [f32; 4],
+    tan_half_fov_y: f32,
+    min_horiz_fov_rad: f32,
+    aspect: f32,
+    near: f32,
+) -> [[f32; 4]; 4] {
+    let safe_aspect = if aspect.is_finite() {
+        aspect.max(0.05)
+    } else {
+        1.0
+    };
+    let safe_near = if near.is_finite() {
+        near.clamp(1e-5, 10_000.0)
+    } else {
+        CAMERA_NEAR_PLANE
+    };
+    let view = quat_view_matrix_rh(eye, quat_xyzw);
+    let proj = perspective_rh_reverse_z_infinite(
+        compute_hor_plus_tan_half_fov(tan_half_fov_y, min_horiz_fov_rad, safe_aspect),
+        safe_aspect,
+        safe_near,
+    );
+    mat4_mul_col(proj, view)
+}
+
+/// Orbit Reverse-Z infinite-far `view_projection` (`near -> 1.0`, `inf -> 0.0`) with `Hor+` minimum horizontal FOV.
+#[allow(clippy::too_many_arguments)]
+pub fn orbit_view_projection_hor_plus_reverse_z(
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    target: [f32; 3],
+    aspect: f32,
+    near: f32,
+    base_tan_half_fov_y: f32,
+    min_horiz_fov_rad: f32,
+) -> [[f32; 4]; 4] {
+    let safe_aspect = if aspect.is_finite() {
+        aspect.max(0.05)
+    } else {
+        1.0
+    };
+    let safe_near = if near.is_finite() {
+        near.clamp(1e-5, 10_000.0)
+    } else {
+        CAMERA_NEAR_PLANE
+    };
+    let pitch = pitch.clamp(-1.45, 1.45);
+    let dist = if zoom.is_finite() {
+        zoom.max(CAMERA_MIN_ZOOM)
+    } else {
+        3.5
+    };
+    let cy = yaw.cos();
+    let sy = yaw.sin();
+    let cp = pitch.cos();
+    let sp = pitch.sin();
+    let eye = [
+        target[0] + dist * cp * sy,
+        target[1] + dist * sp,
+        target[2] + dist * cp * cy,
+    ];
+    let view = look_at_rh(eye, target, [0.0, 1.0, 0.0]);
+    let proj = perspective_rh_reverse_z_infinite(
+        compute_hor_plus_tan_half_fov(base_tan_half_fov_y, min_horiz_fov_rad, safe_aspect),
+        safe_aspect,
+        safe_near,
+    );
+    mat4_mul_col(proj, view)
+}
+
 /// Inverts `view_projection` in `f64` precision and unprojects `(px_x, px_y)` in `[0..width, 0..height]`
-/// from `ndc_z = 0.0` through `ndc_z = 0.5`, returning `(ray_origin_xyz, unit_ray_dir_xyz)`.
+/// to `(ray_origin_xyz, unit_ray_dir_xyz)` for both standard `[0 -> 1]` and Reverse-Z `[1 -> 0]` projections.
 pub fn unproject_screen_ray(
     view_projection: [[f32; 4]; 4],
     px_x: f32,
@@ -531,7 +631,14 @@ pub fn unproject_screen_ray(
     let inv = invert_mat4_f64(view_projection)?;
     let ndc_x = (f64::from(px_x) / f64::from(width)) * 2.0 - 1.0;
     let ndc_y = 1.0 - (f64::from(px_y) / f64::from(height)) * 2.0;
-    let p0 = unproject_ndc_f64(&inv, ndc_x, ndc_y, 0.0)?;
+    let cw_0 = inv[0][3] * ndc_x + inv[1][3] * ndc_y + inv[3][3];
+    let cw_1 = cw_0 + inv[2][3];
+    let z_near = if cw_1.abs() > cw_0.abs() + 1e-12 {
+        1.0
+    } else {
+        0.0
+    };
+    let p0 = unproject_ndc_f64(&inv, ndc_x, ndc_y, z_near)?;
     let p1 = unproject_ndc_f64(&inv, ndc_x, ndc_y, 0.5)?;
     let dx = p1[0] - p0[0];
     let dy = p1[1] - p0[1];
@@ -725,6 +832,37 @@ pub fn perspective_rh_zo(tan_half_fov: f32, aspect: f32, near: f32, far: f32) ->
         [0.0, f, 0.0, 0.0],
         [0.0, 0.0, far * nf, -1.0],
         [0.0, 0.0, far * near * nf, 0.0],
+    ]
+}
+
+/// Right-handed Reverse-Z infinite-far perspective matrix (`z = -near -> ndc_z = 1.0`, `z -> -inf -> ndc_z = 0.0`, column-major).
+#[inline]
+pub fn perspective_rh_reverse_z_infinite(
+    tan_half_fov_y: f32,
+    aspect: f32,
+    near: f32,
+) -> [[f32; 4]; 4] {
+    let safe_tan = if tan_half_fov_y.is_finite() && tan_half_fov_y > 1e-6 {
+        tan_half_fov_y
+    } else {
+        CAMERA_TAN_HALF_FOV
+    };
+    let safe_aspect = if aspect.is_finite() && aspect > 1e-6 {
+        aspect
+    } else {
+        1.0
+    };
+    let safe_near = if near.is_finite() && near > 1e-7 {
+        near
+    } else {
+        CAMERA_NEAR_PLANE
+    };
+    let f = 1.0 / safe_tan;
+    [
+        [f / safe_aspect, 0.0, 0.0, 0.0],
+        [0.0, f, 0.0, 0.0],
+        [0.0, 0.0, 0.0, -1.0],
+        [0.0, 0.0, safe_near, 0.0],
     ]
 }
 
@@ -1195,6 +1333,106 @@ mod tests {
             .expect("planetary far-plane ray unprojects");
         for axis in 0..3 {
             assert!((dir_planetary[axis] - fwd[axis]).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn reverse_z_infinite_maps_near_to_one_lunar_to_positive_depth_and_unprojects_exact_rays() {
+        let near = 0.05_f32;
+        let proj = perspective_rh_reverse_z_infinite(CAMERA_TAN_HALF_FOV, 16.0 / 9.0, near);
+        let transform = |m: [[f32; 4]; 4], p: [f32; 4]| -> [f32; 4] {
+            let mut out = [0.0_f32; 4];
+            for r in 0..4 {
+                for c in 0..4 {
+                    out[r] += m[c][r] * p[c];
+                }
+            }
+            out
+        };
+
+        // View-space z = -near maps to ndc_z = 1.0.
+        let clip_near = transform(proj, [0.0, 0.0, -near, 1.0]);
+        assert!(clip_near[3] > 0.0);
+        assert!((clip_near[2] / clip_near[3] - 1.0).abs() < 1e-6);
+
+        // View-space z = -400,000 km (lunar distance = 4.0e8 m) stays strictly > 0.0 and monotonically ordered.
+        let clip_earth = transform(proj, [0.0, 0.0, -6_371_000.0, 1.0]);
+        let clip_moon = transform(proj, [0.0, 0.0, -400_000_000.0, 1.0]);
+        let ndc_earth = clip_earth[2] / clip_earth[3];
+        let ndc_moon = clip_moon[2] / clip_moon[3];
+        assert!(
+            ndc_earth > ndc_moon && ndc_moon > 0.0,
+            "ndc_earth={ndc_earth}, ndc_moon={ndc_moon}"
+        );
+
+        // 6-DOF Reverse-Z and standard [0->1] produce identical unprojected ray origins and directions.
+        let eye = [12.0_f32, 3.4, -5.0];
+        let yaw = 0.48_f32;
+        let pitch = -0.22_f32;
+        let qy = [0.0_f32, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
+        let qx = [(pitch * 0.5).sin(), 0.0, 0.0, (pitch * 0.5).cos()];
+        let quat = [
+            qy[3] * qx[0] + qy[0] * qx[3] + qy[1] * qx[2] - qy[2] * qx[1],
+            qy[3] * qx[1] - qy[0] * qx[2] + qy[1] * qx[3] + qy[2] * qx[0],
+            qy[3] * qx[2] + qy[0] * qx[1] - qy[1] * qx[0] + qy[2] * qx[3],
+            qy[3] * qx[3] - qy[0] * qx[0] - qy[1] * qx[1] - qy[2] * qx[2],
+        ];
+        let aspect = 360.0 / 800.0;
+        let vp_std = pose_6dof_view_projection(
+            eye,
+            quat,
+            CAMERA_TAN_HALF_FOV,
+            DEFAULT_MIN_HORIZ_FOV_RAD,
+            aspect,
+            near,
+            15_000.0,
+        );
+        let vp_rev = pose_6dof_view_projection_reverse_z(
+            eye,
+            quat,
+            CAMERA_TAN_HALF_FOV,
+            DEFAULT_MIN_HORIZ_FOV_RAD,
+            aspect,
+            near,
+        );
+        for (px, py) in [(180.0, 400.0), (42.0, 96.0), (315.0, 710.0)] {
+            let (o_std, d_std) =
+                unproject_screen_ray(vp_std, px, py, 360.0, 800.0).expect("std ray");
+            let (o_rev, d_rev) =
+                unproject_screen_ray(vp_rev, px, py, 360.0, 800.0).expect("rev-z ray");
+            for axis in 0..3 {
+                assert!(
+                    (o_std[axis] - o_rev[axis]).abs() < 1e-3,
+                    "origin[{axis}] std={} rev={}",
+                    o_std[axis],
+                    o_rev[axis]
+                );
+                assert!(
+                    (d_std[axis] - d_rev[axis]).abs() < 1e-5,
+                    "dir[{axis}] std={} rev={}",
+                    d_std[axis],
+                    d_rev[axis]
+                );
+            }
+        }
+
+        // Orbit Reverse-Z at 400,000 km lunar zoom projects target cleanly and unprojects toward target.
+        let vp_lunar_orbit = orbit_view_projection_hor_plus_reverse_z(
+            0.3,
+            0.2,
+            400_000_000.0,
+            [0.0, 0.0, 0.0],
+            1280.0 / 720.0,
+            100.0,
+            CAMERA_TAN_HALF_FOV,
+            DEFAULT_MIN_HORIZ_FOV_RAD,
+        );
+        let (o_orb, d_orb) =
+            unproject_screen_ray(vp_lunar_orbit, 640.0, 360.0, 1280.0, 720.0).expect("lunar ray");
+        let fwd_orb = orbit_forward(0.3, 0.2);
+        for axis in 0..3 {
+            assert!((d_orb[axis] - fwd_orb[axis]).abs() < 1e-5);
+            assert!(o_orb[axis].is_finite());
         }
     }
 }
