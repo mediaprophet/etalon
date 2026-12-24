@@ -51,7 +51,10 @@ fn vs_froxel_composite(@builtin(vertex_index) vid: u32) -> VsOut {
 @fragment
 fn fs_froxel_composite(in_v: VsOut) -> @location(0) vec4<f32> {
     let uv = clamp(in_v.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let raw_depth = textureSampleLevel(scene_depth, depth_sampler, uv, 0);
+    let depth_dims = textureDimensions(scene_depth);
+    let depth_max_i = max(vec2<i32>(depth_dims) - vec2<i32>(1), vec2<i32>(0));
+    let depth_px = clamp(vec2<i32>(uv * vec2<f32>(depth_dims)), vec2<i32>(0), depth_max_i);
+    let raw_depth = textureLoad(scene_depth, depth_px, 0);
     if (raw_depth >= 0.99999) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }

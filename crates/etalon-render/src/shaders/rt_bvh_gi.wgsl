@@ -240,9 +240,9 @@ fn surfel_hash_index(world_pos: vec3<f32>, n: vec3<f32>) -> vec2<u32> {
     let cell = max(rt.viewport_and_surfel.w, 0.05);
     let q = vec3<i32>(floor(world_pos / cell));
     let nq = vec3<i32>(round(n * 3.0));
-    var h = bitcast<u32>(q.x) * 73856093u
-        ^ bitcast<u32>(q.y) * 19349663u
-        ^ bitcast<u32>(q.z) * 83492791u
+    var h = (bitcast<u32>(q.x) * 73856093u)
+        ^ (bitcast<u32>(q.y) * 19349663u)
+        ^ (bitcast<u32>(q.z) * 83492791u)
         ^ (bitcast<u32>(nq.x + 4) * 2654435761u)
         ^ (bitcast<u32>(nq.y + 4) * 2246822519u)
         ^ (bitcast<u32>(nq.z + 4) * 3266489917u);

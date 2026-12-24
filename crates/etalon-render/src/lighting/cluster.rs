@@ -296,10 +296,15 @@ impl ClusterLightPipelineGpu {
             mapped_at_creation: false,
         });
 
+        let aabbs_usage = if compute_supported {
+            etalon::BufferUsages::STORAGE | etalon::BufferUsages::COPY_DST
+        } else {
+            etalon::BufferUsages::COPY_DST
+        };
         let cluster_aabbs_buf = device.create_buffer(&etalon::BufferDescriptor {
             label: Some("qualia_cluster_aabbs_buf"),
             size: u64::from(Self::TOTAL_CLUSTERS) * 32,
-            usage: etalon::BufferUsages::STORAGE | etalon::BufferUsages::COPY_DST,
+            usage: aabbs_usage,
             mapped_at_creation: false,
         });
 

@@ -807,33 +807,38 @@ fn map_js_sys_limits(
     supported: Option<&webgpu_sys::GpuSupportedLimits>,
 ) -> js_sys::Object<js_sys::Number> {
     let object = js_sys::Object::<js_sys::Number>::new_typed();
+    let defaults = wgt::Limits::default();
 
     macro_rules! set_properties {
         (($from:expr) => ($on:expr) : $(($js_ident:ident, $rs_ident:ident)),* $(,)?) => {
             $(
-                let key_str = stringify!($js_ident);
-                let key_js = ::wasm_bindgen::JsValue::from(key_str);
-                let is_supported = match supported {
-                    Some(sup) => ::js_sys::Reflect::has(sup.as_ref(), &key_js).unwrap_or(true),
-                    None => true,
-                };
-                if is_supported {
-                    ::js_sys::Reflect::set(
-                        &$on,
-                        &key_js,
-                        // Numbers may be u64, however using `from` on a u64 yields
-                        // errors on the wasm side, since it uses an unsupported api.
-                        // Wasm sends us things that need to fit into u64s by sending
-                        // us f64s instead. So we just send them f64s back.
-                        &::wasm_bindgen::JsValue::from($from.$rs_ident as f64)
-                    )
-                        .expect("Setting Object properties should never fail.");
+                if $from.$rs_ident != defaults.$rs_ident {
+                    let key_str = stringify!($js_ident);
+                    let key_js = ::wasm_bindgen::JsValue::from(key_str);
+                    let is_supported = match supported {
+                        Some(sup) => ::js_sys::Reflect::has(sup.as_ref(), &key_js).unwrap_or(false),
+                        None => true,
+                    };
+                    if is_supported {
+                        ::js_sys::Reflect::set(
+                            &$on,
+                            &key_js,
+                            // Numbers may be u64, however using `from` on a u64 yields
+                            // errors on the wasm side, since it uses an unsupported api.
+                            // Wasm sends us things that need to fit into u64s by sending
+                            // us f64s instead. So we just send them f64s back.
+                            &::wasm_bindgen::JsValue::from($from.$rs_ident as f64)
+                        )
+                            .expect("Setting Object properties should never fail.");
+                    }
                 }
             )*
         }
     }
 
     // https://gpuweb.github.io/gpuweb/#gpusupportedlimits
+    // Note: WebGPU v1 removed stage-specific compat limits (maxStorage{Buffers,Textures}In{Vertex,Fragment}Stage)
+    // from GPUDeviceDescriptor.requiredLimits, and omitted keys default to the WebGPU spec baseline.
     set_properties![
         (limits) => (object):
         (maxTextureDimension1D, max_texture_dimension_1d),
@@ -848,11 +853,7 @@ fn map_js_sys_limits(
         (maxSampledTexturesPerShaderStage, max_sampled_textures_per_shader_stage),
         (maxSamplersPerShaderStage, max_samplers_per_shader_stage),
         (maxStorageBuffersPerShaderStage, max_storage_buffers_per_shader_stage),
-        (maxStorageBuffersInVertexStage, max_storage_buffers_in_vertex_stage),
-        (maxStorageBuffersInFragmentStage, max_storage_buffers_in_fragment_stage),
         (maxStorageTexturesPerShaderStage, max_storage_textures_per_shader_stage),
-        (maxStorageTexturesInVertexStage, max_storage_textures_in_vertex_stage),
-        (maxStorageTexturesInFragmentStage, max_storage_textures_in_fragment_stage),
         (maxUniformBuffersPerShaderStage, max_uniform_buffers_per_shader_stage),
         (maxUniformBufferBindingSize, max_uniform_buffer_binding_size),
         (maxStorageBufferBindingSize, max_storage_buffer_binding_size),

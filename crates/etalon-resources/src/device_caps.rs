@@ -265,7 +265,7 @@ pub fn webgpu_minimum_limits() -> etalon::Limits {
         max_compute_workgroup_size_y: 256,
         max_compute_workgroup_size_z: 64,
         max_compute_workgroups_per_dimension: 65535,
-        ..etalon::Limits::downlevel_defaults()
+        ..etalon::Limits::defaults()
     }
 }
 
