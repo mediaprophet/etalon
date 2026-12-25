@@ -76,6 +76,15 @@ allow = [
 ]
 private = { ignore = true }
 
+[[licenses.exceptions]]
+allow = ["CC-BY-NC-ND-4.0"]
+crate = "vibescript-abi"
+
+[[licenses.clarify]]
+crate = "vibescript-abi"
+expression = "CC-BY-NC-ND-4.0"
+license-files = [{ path = "../../LICENSE", hash = 0x7f61eced }]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
