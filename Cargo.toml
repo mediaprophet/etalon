@@ -211,7 +211,7 @@ anvil-core = { git = "https://github.com/mediaprophet/anvil.git", rev = "4f41c29
     "std"
 ] }
 anvil-gpu = { git = "https://github.com/mediaprophet/anvil.git", rev = "4f41c2907a5ef433ab8c28d8d160a275f82c632f" }
-vibescript-abi = { version = "0.0.41", git = "https://github.com/mediaprophet/vibe-script.git", rev = "98cf16f3758b1a8480b709cb43febc09b481768d", default-features = false }
+vibescript-abi = { version = "0.0.41", git = "https://github.com/mediaprophet/vibe-script.git", rev = "7e079dfeaf55c3b6c12c3eecad659ffa469bc33c", default-features = false }
 
 # These _cannot_ have a version specified. If it does, crates.io will look
 # for a version of the package on crates when we publish prism. Path dependencies
@@ -444,6 +444,9 @@ ndk-sys = "0.6"
 # These overrides allow our examples to explicitly depend on release crates
 [patch.crates-io]
 etalon = { path = "./etalon" }
+
+[patch."https://github.com/mediaprophet/vibe-script.git"]
+vibescript-abi = { path = "../qualiaDB/crates/vibescript-abi" }
 
 [profile.release]
 lto = "thin"

@@ -4520,7 +4520,6 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vibescript-abi"
 version = "0.0.41"
-source = "git+https://github.com/mediaprophet/vibe-script.git?rev=98cf16f3758b1a8480b709cb43febc09b481768d#98cf16f3758b1a8480b709cb43febc09b481768d"
 
 [[package]]
 name = "virtue"

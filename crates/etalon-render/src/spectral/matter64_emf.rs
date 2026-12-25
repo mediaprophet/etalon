@@ -1122,6 +1122,130 @@ impl WaveMatterPreset {
         )
     }
 
+    /// Non-chlorophyll chitin-glucan fungal sporocarp (warm cream/ochre, high moisture turgor).
+    pub fn fungal_chitin_sporocarp() -> Self {
+        Self::build(
+            "fungal_chitin_sporocarp",
+            Matter64Record {
+                mass_density: 940.0,
+                youngs_modulus: 0.028e9,
+                shear_modulus: 0.009e9,
+                poisson_ratio: 0.44,
+                moisture_turgor_ratio: 0.90,
+                thermal_capacity: 3_680.0,
+                thermal_conductivity: 0.48,
+                yield_strength: 1.8e6,
+                biochemical_marker_id: 58,
+                dielectric_permittivity: 42.0,
+                acoustic_velocity_shear: 170.0,
+                acoustic_velocity_bulk: 1_320.0,
+                damping_loss_factor: 0.22,
+                porosity: 0.34,
+                temperature_k: DEFAULT_AMBIENT_TEMP_K,
+                thermal_emissivity_lwir: 0.96,
+            },
+            [0.05, 0.28, 0.36, 0.44, 0.46, 0.24, 0.05, 0.04],
+            [0.01, 0.05, 0.09, 0.14, 0.18, 0.08, 0.0, 0.0],
+            0.42,
+            0.0,
+            1.44,
+            0.02,
+        )
+    }
+
+    /// Poikilohydric lichen or bryophyte cushion thallus (high roughness, porous cortex).
+    pub fn lichen_bryophyte_thallus() -> Self {
+        Self::build(
+            "lichen_bryophyte_thallus",
+            Matter64Record {
+                mass_density: 540.0,
+                youngs_modulus: 0.08e9,
+                shear_modulus: 0.025e9,
+                poisson_ratio: 0.38,
+                moisture_turgor_ratio: 0.55,
+                thermal_capacity: 2_450.0,
+                thermal_conductivity: 0.22,
+                yield_strength: 2.2e6,
+                biochemical_marker_id: 59,
+                dielectric_permittivity: 14.0,
+                acoustic_velocity_shear: 210.0,
+                acoustic_velocity_bulk: 780.0,
+                damping_loss_factor: 0.26,
+                porosity: 0.52,
+                temperature_k: DEFAULT_AMBIENT_TEMP_K,
+                thermal_emissivity_lwir: 0.95,
+            },
+            [0.06, 0.18, 0.26, 0.22, 0.38, 0.28, 0.06, 0.05],
+            [0.0, 0.02, 0.04, 0.03, 0.12, 0.06, 0.0, 0.0],
+            0.86,
+            0.0,
+            1.46,
+            0.04,
+        )
+    }
+
+    /// Buoyant alginate-coated kelp or marine macrophyte blade.
+    pub fn aquatic_kelp_macrophyte() -> Self {
+        Self::build(
+            "aquatic_kelp_macrophyte",
+            Matter64Record {
+                mass_density: 1_025.0,
+                youngs_modulus: 0.045e9,
+                shear_modulus: 0.014e9,
+                poisson_ratio: 0.46,
+                moisture_turgor_ratio: 0.96,
+                thermal_capacity: 3_920.0,
+                thermal_conductivity: 0.56,
+                yield_strength: 3.5e6,
+                biochemical_marker_id: 60,
+                dielectric_permittivity: 68.0,
+                acoustic_velocity_shear: 120.0,
+                acoustic_velocity_bulk: 1_490.0,
+                damping_loss_factor: 0.30,
+                porosity: 0.18,
+                temperature_k: DEFAULT_AMBIENT_TEMP_K,
+                thermal_emissivity_lwir: 0.97,
+            },
+            [0.03, 0.05, 0.11, 0.12, 0.32, 0.10, 0.03, 0.03],
+            [0.02, 0.04, 0.14, 0.16, 0.24, 0.05, 0.0, 0.0],
+            0.08,
+            0.0,
+            1.38,
+            0.02,
+        )
+    }
+
+    /// CAM water-storage succulent hydrenchyma tissue.
+    pub fn succulent_hydrenchyma() -> Self {
+        Self::build(
+            "succulent_hydrenchyma",
+            Matter64Record {
+                mass_density: 960.0,
+                youngs_modulus: 0.065e9,
+                shear_modulus: 0.021e9,
+                poisson_ratio: 0.45,
+                moisture_turgor_ratio: 0.94,
+                thermal_capacity: 3_850.0,
+                thermal_conductivity: 0.52,
+                yield_strength: 2.6e6,
+                biochemical_marker_id: 61,
+                dielectric_permittivity: 58.0,
+                acoustic_velocity_shear: 150.0,
+                acoustic_velocity_bulk: 1_410.0,
+                damping_loss_factor: 0.20,
+                porosity: 0.14,
+                temperature_k: DEFAULT_AMBIENT_TEMP_K,
+                thermal_emissivity_lwir: 0.97,
+            },
+            [0.08, 0.16, 0.24, 0.18, 0.52, 0.20, 0.04, 0.03],
+            [0.01, 0.03, 0.10, 0.08, 0.22, 0.06, 0.0, 0.0],
+            0.58,
+            0.0,
+            1.43,
+            0.02,
+        )
+    }
+
     /// Look up a named preset by canonical slug.
     pub fn by_name(name: &str) -> Option<Self> {
         match name {
@@ -1132,6 +1256,10 @@ impl WaveMatterPreset {
             "granite_rock" => Some(Self::granite_rock()),
             "eucalypt_bark" => Some(Self::eucalypt_bark()),
             "foliage_leaf" => Some(Self::foliage_leaf()),
+            "fungal_chitin_sporocarp" => Some(Self::fungal_chitin_sporocarp()),
+            "lichen_bryophyte_thallus" => Some(Self::lichen_bryophyte_thallus()),
+            "aquatic_kelp_macrophyte" => Some(Self::aquatic_kelp_macrophyte()),
+            "succulent_hydrenchyma" => Some(Self::succulent_hydrenchyma()),
             _ => None,
         }
     }
@@ -1719,6 +1847,33 @@ mod tests {
         assert_eq!(
             solve_thermal_emf_reference(&matter[..1], &optical, &waves, &topo, env, 1),
             Err(SpectralConservationError::SliceLengthMismatch)
+        );
+    }
+
+    #[test]
+    fn multi_kingdom_wave_matter_presets_validate_and_conserve_energy() {
+        for slug in [
+            "fungal_chitin_sporocarp",
+            "lichen_bryophyte_thallus",
+            "aquatic_kelp_macrophyte",
+            "succulent_hydrenchyma",
+        ] {
+            let p = WaveMatterPreset::by_name(slug).expect("preset registered");
+            assert_eq!(p.name, slug);
+            p.matter.validate().expect("matter valid");
+            p.optical.validate().expect("optical valid");
+            p.initial_wave.validate().expect("initial wave valid");
+            let lwir = p.optical.lwir_emissivity();
+            assert!((p.matter.thermal_emissivity_lwir - lwir).abs() <= KIRCHHOFF_PARITY_TOLERANCE);
+            assert!(
+                (p.initial_wave.thermal_lwir_emissivity - lwir).abs() <= KIRCHHOFF_PARITY_TOLERANCE
+            );
+        }
+        let fungi = WaveMatterPreset::fungal_chitin_sporocarp();
+        let rgb = fungi.optical.visible_linear_rgb();
+        assert!(
+            rgb[0] > rgb[1] && rgb[1] > rgb[2],
+            "fungal chitin sporocarp must be warm cream/ochre, not chlorophyll green"
         );
     }
 }
