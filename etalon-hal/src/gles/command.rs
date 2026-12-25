@@ -803,7 +803,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                         do_index += 1;
                     }
                     dirty_textures |= 1 << slot;
-                    self.state.samplers[slot as usize] = None;
+                    self.state.texture_slots[slot as usize].sampler_index = None;
                     self.state.texture_slots[slot as usize].tex_target = glow::TEXTURE_2D;
                     self.cmd_buffer.commands.push(C::BindEmulatedStorage {
                         slot,

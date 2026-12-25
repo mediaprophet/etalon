@@ -1761,7 +1761,10 @@ impl super::Queue {
                     || shadow.synced_offset != offset
                     || shadow.synced_size != size;
 
-                unsafe { gl.active_texture(glow::TEXTURE0 + slot) };
+                unsafe {
+                    gl.bind_sampler(slot, None);
+                    gl.active_texture(glow::TEXTURE0 + slot);
+                }
 
                 if needs_upload {
                     let num_texels = crate::gles_debug::emulated_storage_texels(size);
