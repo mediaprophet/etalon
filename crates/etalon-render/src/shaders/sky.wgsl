@@ -163,6 +163,61 @@ fn vertex_main(@builtin(vertex_index) index: u32) -> VertexOutput {
     return output;
 }
 
+fn tron_grid_line(coord: vec2<f32>, cell_m: f32, fw: vec2<f32>, thickness_px: f32) -> f32 {
+    let scaled = coord / cell_m;
+    let d_edge = abs(fract(scaled - vec2<f32>(0.5)) - vec2<f32>(0.5)) * cell_m;
+    let px = d_edge / max(fw, vec2<f32>(1.0e-4));
+    let m = min(px.x, px.y);
+    return 1.0 - smoothstep(0.0, thickness_px, m);
+}
+
+fn tron_holodeck_ground(ray: vec3<f32>) -> vec3<f32> {
+    let eye = camera.rest[0].yzw;
+    let plane_y = min(camera.rest[1].y - 1.5, 0.0);
+    let h = clamp(eye.y - plane_y, 2.0, 400.0);
+    let down = max(-ray.y, 1.0e-4);
+    let dist = min(h / down, 2400.0);
+    let p = eye.xz + ray.xz * dist;
+    let fw = max(fwidth(p), vec2<f32>(1.0e-4));
+
+    let minor = tron_grid_line(p, 2.0, fw, 1.15) * (1.0 - smoothstep(12.0, 55.0, dist));
+    let major = tron_grid_line(p, 10.0, fw, 1.55) * (1.0 - smoothstep(60.0, 260.0, dist));
+    let sector = tron_grid_line(p, 50.0, fw, 2.05) * (1.0 - smoothstep(180.0, 900.0, dist));
+    let sector_glow = tron_grid_line(p, 50.0, fw, 6.5) * (1.0 - smoothstep(160.0, 750.0, dist));
+
+    let base_col = vec3<f32>(0.002, 0.005, 0.011);
+    let dist_fade = exp(-dist * 0.0022);
+    let horizon_glow = exp(-abs(ray.y) * 220.0) * vec3<f32>(0.05, 0.92, 1.28);
+
+    var col = base_col;
+    col += vec3<f32>(0.00, 0.42, 0.72) * (minor * 0.55 * dist_fade);
+    col += vec3<f32>(0.02, 0.88, 1.22) * (major * 0.85 * dist_fade);
+    col += vec3<f32>(0.18, 1.25, 1.55) * (sector * 1.10 * dist_fade);
+    col += vec3<f32>(0.02, 0.55, 0.88) * (sector_glow * 0.24 * dist_fade);
+    col += horizon_glow;
+    return max(col, vec3<f32>(0.0));
+}
+
+fn tron_holodeck_dome(ray: vec3<f32>) -> vec3<f32> {
+    let az = atan2(ray.x, ray.z);
+    let el = asin(clamp(ray.y, -1.0, 1.0));
+    let ang = vec2<f32>(az, el);
+    let fw = max(fwidth(ang), vec2<f32>(1.0e-4));
+
+    let az_step = 0.261799387; // pi / 12 (15 deg)
+    let el_step = 0.174532925; // pi / 18 (10 deg)
+    let az_d = abs(fract(az / az_step - 0.5) - 0.5) * az_step / fw.x;
+    let el_d = abs(fract(el / el_step - 0.5) - 0.5) * el_step / fw.y;
+    let az_line = (1.0 - smoothstep(0.0, 1.25, az_d)) * smoothstep(0.02, 0.18, 1.0 - ray.y);
+    let el_line = 1.0 - smoothstep(0.0, 1.25, el_d);
+
+    let elev_fade = exp(-ray.y * 2.4);
+    let horizon_glow = exp(-abs(ray.y) * 220.0) * vec3<f32>(0.05, 0.92, 1.28);
+    let base_col = mix(vec3<f32>(0.004, 0.012, 0.026), vec3<f32>(0.001, 0.003, 0.008), clamp(ray.y * 1.4, 0.0, 1.0));
+    let lattice = (az_line * 0.42 + el_line * 0.52) * (0.18 + 0.82 * elev_fade);
+    return max(base_col + vec3<f32>(0.01, 0.62, 0.92) * lattice + horizon_glow, vec3<f32>(0.0));
+}
+
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let ray = safe_normalize(input.ray, vec3<f32>(0.0, 0.0, -1.0));
@@ -170,6 +225,14 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let sun_radiance = max(camera.rest[2].z, 0.0);
     let ambient = clamp(camera.rest[2].w, 0.0, 1.0);
     let daylight = smoothstep(0.08, 0.36, ambient);
+
+    // Precompute anti-aliased Tron grid ground & dome in uniform control flow for WebGL2 derivatives.
+    let grid_ground = tron_holodeck_ground(ray);
+    let grid_dome = tron_holodeck_dome(ray);
+    if (sun_radiance < 0.05 && ambient < 0.06) {
+        let holo = select(grid_dome, grid_ground, ray.y <= 0.0);
+        return vec4<f32>(holo, 1.0);
+    }
 
     // 4 stratified visible wavelengths across [428..648] nm (world-ray invariant across multi-frustum tiles)
     let lambdas_nm = vec4<f32>(648.0, 558.0, 488.0, 428.0);
@@ -255,7 +318,10 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let cloud_apparent4 = mix(rad4, cloud_lit4, aerial_fade4);
     rad4 = mix(rad4, cloud_apparent4, total_cloud_alpha);
 
-    // Late-stage observer projection (Wyman CIE 1931 XYZ -> linear display RGB); final display pass owns dithering
-    let linear_rgb = emf_project_d65_linear_srgb(lambdas_nm, rad4);
-    return vec4<f32>(max(linear_rgb, vec3<f32>(0.0)), 1.0);
+    // Late-stage observer projection (Wyman CIE 1931 XYZ -> linear display RGB); final display pass owns dithering.
+    // Below-horizon pixels not covered by authored terrain show the Tron holodeck grid instead of sky blue.
+    let sky_linear_rgb = max(emf_project_d65_linear_srgb(lambdas_nm, rad4), vec3<f32>(0.0));
+    let void_grid_mix = smoothstep(0.0, -0.018, ray.y);
+    let final_rgb = mix(sky_linear_rgb, grid_ground, void_grid_mix);
+    return vec4<f32>(max(final_rgb, vec3<f32>(0.0)), 1.0);
 }

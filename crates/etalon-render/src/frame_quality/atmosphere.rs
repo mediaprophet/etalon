@@ -48,11 +48,11 @@ impl AtmospherePreset {
             },
             _ => Self {
                 id: 0,
-                clear_rgba: [0.03, 0.05, 0.08, 1.0],
+                clear_rgba: [0.003, 0.007, 0.014, 1.0],
                 sun_direction: [0.45, 0.8, 0.55],
                 sun_radiance: 1.0,
                 ambient_irradiance: 0.25,
-                fog_rgb: [0.035, 0.045, 0.075],
+                fog_rgb: [0.005, 0.014, 0.028],
                 fog_density: 0.0,
             },
         }
