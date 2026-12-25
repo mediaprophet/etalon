@@ -245,6 +245,8 @@ fn compile_parsed_entry_point(
     binding_overrides: Option<&BTreeMap<ResourceBinding, u8>>,
     pipeline_constants: Option<&prism::back::PipelineConstants>,
 ) -> Result<CompiledGlsl, CompileError> {
+    let lowered_depth = super::depth_load::lower_depth_texture_loads(module);
+    let module = lowered_depth.as_ref();
     let sanitized = sanitize_with_profile(module, entry_point, stage, profile)?;
 
     // Build deterministic binding slots on the full module prior to entry-point
