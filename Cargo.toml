@@ -445,9 +445,6 @@ ndk-sys = "0.6"
 [patch.crates-io]
 etalon = { path = "./etalon" }
 
-[patch."https://github.com/mediaprophet/vibe-script.git"]
-vibescript-abi = { path = "../qualiaDB/crates/vibescript-abi" }
-
 [profile.release]
 lto = "thin"
 debug = true
