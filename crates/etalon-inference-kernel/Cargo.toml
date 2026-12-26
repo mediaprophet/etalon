@@ -12,5 +12,8 @@ description = "Dependency-free numerical operator and paged attention contracts"
 [features]
 default = []
 
+[dev-dependencies]
+prism = { workspace = true, features = ["wgsl-in"] }
+
 [lints]
 workspace = true

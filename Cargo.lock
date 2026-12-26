@@ -1410,6 +1410,9 @@ version = "0.0.3"
 [[package]]
 name = "etalon-inference-kernel"
 version = "0.0.3"
+dependencies = [
+ "prism",
+]
 
 [[package]]
 name = "etalon-inference-lab"

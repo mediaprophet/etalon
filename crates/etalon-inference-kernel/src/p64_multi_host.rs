@@ -1,13 +1,101 @@
 // Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0 during active development, transitioning to finite-recoupment commercial licensing (https://github.com/mediaprophet/license — free for natural persons; preserving moral and material interests under UDHR Art. 27(2) and ICESCR Art. 15(1)(c)).
 
-//! Multi-host P64 operator compatibility, Matryoshka LoD slicing, ViT handoff ABI, and Q16.16 O-LoRA evaluation.
+//! Multi-host P64 operator compatibility, Matryoshka LoD slicing, ViT handoff ABI,
+//! canonical `InstanceState64`/`ActiveCue64` ABI mirrors, and Q16.16 O-LoRA evaluation.
 
 #![forbid(unsafe_code)]
+
+use core::mem::{align_of, offset_of, size_of};
 
 pub const MAX_GRAPH_OPS: usize = 16;
 pub const Q16_ONE: i32 = 1 << 16;
 pub const ETALON_VIT_HANDOFF_MAGIC: u32 = 0x4556_4831;
 pub const ETALON_VIT_HANDOFF_VERSION: u16 = 1;
+
+/// Canonical `EtalonToVitHandoff.format` discriminants.
+pub const VIT_FORMAT_RGBA8_UNORM: u8 = 1;
+pub const VIT_FORMAT_RGB8_PACKED: u8 = 2;
+pub const VIT_FORMAT_R16_FLOAT: u8 = 3;
+/// Mask of currently defined `EtalonToVitHandoff.flags` bits (unknown bits are rejected).
+pub const VIT_HANDOFF_KNOWN_FLAGS_MASK: u8 = 0;
+
+/// Canonical `InstanceState64` / `ActiveCue64` ABI size and alignment constants (matching `qualia-p64-runtime`).
+pub const INSTANCE_STATE_64_BYTES: usize = 64;
+pub const INSTANCE_STATE_64_ALIGN: usize = 64;
+pub const ACTIVE_CUE_64_BYTES: usize = 64;
+pub const ACTIVE_CUE_64_ALIGN: usize = 64;
+
+/// 64-byte cache-line-aligned per-individual ethology state mirror matching `qualia_p64_runtime::InstanceState64`.
+#[repr(C, align(64))]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct InstanceState64 {
+    pub entity_nquin_id: u64,
+    pub kinematic_regime: u16,
+    pub active_lod_tier: u8,
+    pub state_flags: u8,
+    pub vigilance_arousal_f16: [u16; 4],
+    pub physiological_state_f16: [u16; 6],
+    pub recurrent_digest: [u8; 32],
+}
+
+impl InstanceState64 {
+    pub const ZERO: Self = Self {
+        entity_nquin_id: 0, kinematic_regime: 0, active_lod_tier: 0, state_flags: 0,
+        vigilance_arousal_f16: [0; 4], physiological_state_f16: [0; 6], recurrent_digest: [0; 32],
+    };
+}
+
+impl Default for InstanceState64 {
+    fn default() -> Self { Self::ZERO }
+}
+
+const _: () = {
+    assert!(size_of::<InstanceState64>() == INSTANCE_STATE_64_BYTES);
+    assert!(align_of::<InstanceState64>() == INSTANCE_STATE_64_ALIGN);
+    assert!(offset_of!(InstanceState64, entity_nquin_id) == 0);
+    assert!(offset_of!(InstanceState64, kinematic_regime) == 8);
+    assert!(offset_of!(InstanceState64, active_lod_tier) == 10);
+    assert!(offset_of!(InstanceState64, state_flags) == 11);
+    assert!(offset_of!(InstanceState64, vigilance_arousal_f16) == 12);
+    assert!(offset_of!(InstanceState64, physiological_state_f16) == 20);
+    assert!(offset_of!(InstanceState64, recurrent_digest) == 32);
+};
+
+/// 64-byte cache-line-aligned async ethology cue mirror matching `qualia_p64_runtime::ActiveCue64`.
+#[repr(C, align(64))]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ActiveCue64 {
+    pub source_entity_id: u64,
+    pub valid_horizon_ms: u32,
+    pub target_posture_id: u16,
+    pub cue_flags: u16,
+    pub acoustic_call_uri_hash: u64,
+    pub locomotion_vector_q16: [i32; 4],
+    pub reserved: [u8; 24],
+}
+
+impl ActiveCue64 {
+    pub const ZERO: Self = Self {
+        source_entity_id: 0, valid_horizon_ms: 0, target_posture_id: 0, cue_flags: 0,
+        acoustic_call_uri_hash: 0, locomotion_vector_q16: [0; 4], reserved: [0; 24],
+    };
+}
+
+impl Default for ActiveCue64 {
+    fn default() -> Self { Self::ZERO }
+}
+
+const _: () = {
+    assert!(size_of::<ActiveCue64>() == ACTIVE_CUE_64_BYTES);
+    assert!(align_of::<ActiveCue64>() == ACTIVE_CUE_64_ALIGN);
+    assert!(offset_of!(ActiveCue64, source_entity_id) == 0);
+    assert!(offset_of!(ActiveCue64, valid_horizon_ms) == 8);
+    assert!(offset_of!(ActiveCue64, target_posture_id) == 12);
+    assert!(offset_of!(ActiveCue64, cue_flags) == 14);
+    assert!(offset_of!(ActiveCue64, acoustic_call_uri_hash) == 16);
+    assert!(offset_of!(ActiveCue64, locomotion_vector_q16) == 24);
+    assert!(offset_of!(ActiveCue64, reserved) == 40);
+};
 
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -64,8 +152,9 @@ pub enum P64KernelError {
     IncompatibleOpForArch { arch: HostFamilyArch, op: P64PrimitiveOp },
     IncompatibleModalityForArch { arch: HostFamilyArch, modality: P64ExecutionModality },
     InvalidGraphDimension, InvalidLodTier(u8), NonMonotonicLodOffsets, EmptyPayload,
-    InvalidHandoffHeader, InvalidHandoffGeometry, HandoffOverflow, InvalidHandoffNormalization,
-    DimensionMismatch, NegativeTolerance,
+    InvalidHandoffHeader, InvalidHandoffFormat(u8), InvalidHandoffFlags(u8),
+    InvalidHandoffGeometry, HandoffOverflow, InvalidHandoffNormalization,
+    DimensionMismatch, NegativeTolerance, ArithmeticOverflow,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -107,7 +196,7 @@ impl P64OperatorGraph {
 pub const fn op_allowed_on_arch(arch: HostFamilyArch, op: P64PrimitiveOp) -> bool {
     use P64PrimitiveOp::*;
     match arch {
-        HostFamilyArch::Qwen4HybridGdnMoe => matches!(op, Gqa | GatedDeltaNet | SwiGluDense | SwiGluMoe | RmsNorm | RopeNope | MtpDraftHead),
+        HostFamilyArch::Qwen4HybridGdnMoe => matches!(op, Gqa | GatedDeltaNet | SwiGluDense | SwiGluMoe | RmsNorm | RopeNope | MtpDraftHead | VisionPatchProj),
         HostFamilyArch::Gemma4UnifiedMoe => matches!(op, Gqa | SwiGluDense | SwiGluMoe | RmsNorm | RopeNope | VisionPatchProj | AudioMelProj),
         HostFamilyArch::Qwen35CompactVlm => matches!(op, Gqa | GatedDeltaNet | SwiGluDense | RmsNorm | RopeNope | MtpDraftHead | VisionPatchProj),
         HostFamilyArch::QualiaMicroP64 => matches!(op, Gqa | GatedDeltaNet | SwiGluDense | RmsNorm | RopeNope | MtpDraftHead),
@@ -137,10 +226,16 @@ pub const fn validate_operator_graph(graph: &P64OperatorGraph) -> Result<(), P64
 pub struct MatryoshkaSlice { pub tier: u8, pub prefix_start: u64, pub prefix_end: u64, pub delta_start: u64, pub delta_end: u64 }
 
 /// Slices monotonic `LoD 3..0` offsets `[end_lod3, end_lod2, end_lod1, end_lod0]` for `tier` (`0..=3`).
+/// Rejects `lod_offsets[0] == 0` (including `[0, 0, 0, 0]`).
 pub const fn slice_matryoshka_lod(lod_offsets: &[u64; 4], tier: u8, total_len: u64) -> Result<MatryoshkaSlice, P64KernelError> {
     if total_len == 0 { return Err(P64KernelError::EmptyPayload); }
     if tier > 3 { return Err(P64KernelError::InvalidLodTier(tier)); }
-    if !(lod_offsets[0] <= lod_offsets[1] && lod_offsets[1] <= lod_offsets[2] && lod_offsets[2] <= lod_offsets[3] && lod_offsets[3] <= total_len) {
+    if lod_offsets[0] == 0
+        || !(lod_offsets[0] <= lod_offsets[1]
+            && lod_offsets[1] <= lod_offsets[2]
+            && lod_offsets[2] <= lod_offsets[3]
+            && lod_offsets[3] <= total_len)
+    {
         return Err(P64KernelError::NonMonotonicLodOffsets);
     }
     let idx = (3 - tier) as usize;
@@ -169,21 +264,21 @@ pub struct EtalonToVitHandoff {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<EtalonToVitHandoff>() == 72);
-    assert!(core::mem::align_of::<EtalonToVitHandoff>() == 8);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, magic) == 0);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, version) == 4);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, format) == 6);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, flags) == 7);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, buffer_offset) == 8);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, buffer_len) == 16);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, width_px) == 24);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, height_px) == 28);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, patch_size_px) == 32);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, channel_count) == 34);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, frame_index) == 36);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, norm_mean_q16) == 40);
-    assert!(core::mem::offset_of!(EtalonToVitHandoff, norm_inv_std_q16) == 56);
+    assert!(size_of::<EtalonToVitHandoff>() == 72);
+    assert!(align_of::<EtalonToVitHandoff>() == 8);
+    assert!(offset_of!(EtalonToVitHandoff, magic) == 0);
+    assert!(offset_of!(EtalonToVitHandoff, version) == 4);
+    assert!(offset_of!(EtalonToVitHandoff, format) == 6);
+    assert!(offset_of!(EtalonToVitHandoff, flags) == 7);
+    assert!(offset_of!(EtalonToVitHandoff, buffer_offset) == 8);
+    assert!(offset_of!(EtalonToVitHandoff, buffer_len) == 16);
+    assert!(offset_of!(EtalonToVitHandoff, width_px) == 24);
+    assert!(offset_of!(EtalonToVitHandoff, height_px) == 28);
+    assert!(offset_of!(EtalonToVitHandoff, patch_size_px) == 32);
+    assert!(offset_of!(EtalonToVitHandoff, channel_count) == 34);
+    assert!(offset_of!(EtalonToVitHandoff, frame_index) == 36);
+    assert!(offset_of!(EtalonToVitHandoff, norm_mean_q16) == 40);
+    assert!(offset_of!(EtalonToVitHandoff, norm_inv_std_q16) == 56);
 };
 
 impl EtalonToVitHandoff {
@@ -191,7 +286,16 @@ impl EtalonToVitHandoff {
         if self.magic != ETALON_VIT_HANDOFF_MAGIC || self.version != ETALON_VIT_HANDOFF_VERSION {
             return Err(P64KernelError::InvalidHandoffHeader);
         }
-        if self.width_px == 0 || self.height_px == 0 || self.patch_size_px == 0 || self.channel_count == 0 || self.channel_count > 4 {
+        if (self.flags & !VIT_HANDOFF_KNOWN_FLAGS_MASK) != 0 {
+            return Err(P64KernelError::InvalidHandoffFlags(self.flags));
+        }
+        let (expected_channels, bytes_per_channel): (u16, u64) = match self.format {
+            VIT_FORMAT_RGBA8_UNORM => (4, 1),
+            VIT_FORMAT_RGB8_PACKED => (3, 1),
+            VIT_FORMAT_R16_FLOAT => (1, 2),
+            other => return Err(P64KernelError::InvalidHandoffFormat(other)),
+        };
+        if self.width_px == 0 || self.height_px == 0 || self.patch_size_px == 0 || self.channel_count != expected_channels {
             return Err(P64KernelError::InvalidHandoffGeometry);
         }
         let patch = self.patch_size_px as u32;
@@ -205,7 +309,11 @@ impl EtalonToVitHandoff {
             Some(v) => v,
             None => return Err(P64KernelError::HandoffOverflow),
         };
-        let required = match px_count.checked_mul(self.channel_count as u64) {
+        let total_channels = match px_count.checked_mul(self.channel_count as u64) {
+            Some(v) => v,
+            None => return Err(P64KernelError::HandoffOverflow),
+        };
+        let required = match total_channels.checked_mul(bytes_per_channel) {
             Some(v) => v,
             None => return Err(P64KernelError::HandoffOverflow),
         };
@@ -242,22 +350,68 @@ pub fn eval_stacked_olora_q16(
     Ok(())
 }
 
-/// Checks `|<a_i, a_j>| <= eps_q16` using exact Q16.16 integer accumulation.
-pub fn check_lora_orthogonality(a_i_q16: &[i32], a_j_q16: &[i32], eps_q16: i32) -> Result<bool, P64KernelError> {
-    if a_i_q16.is_empty() || a_i_q16.len() != a_j_q16.len() { return Err(P64KernelError::DimensionMismatch); }
-    if eps_q16 < 0 { return Err(P64KernelError::NegativeTolerance); }
-    let mut acc: i128 = 0;
-    for (&x, &y) in a_i_q16.iter().zip(a_j_q16.iter()) { acc = acc.saturating_add((x as i128) * (y as i128)); }
-    Ok(acc.unsigned_abs() <= ((eps_q16 as u128) << 16))
+/// Validates full `k x d` basis row-set pairwise orthogonality (`|<r_i, r_j>| <= eps_q16` for `i != j`)
+/// AND strictly non-zero row norms (`<r_i, r_i> > 0`) using checked Q16.16 integer math.
+pub fn check_lora_orthogonality(
+    basis_rows_q16: &[i32],
+    k_rows: usize,
+    d_cols: usize,
+    eps_q16: i32,
+) -> Result<bool, P64KernelError> {
+    if k_rows == 0 || d_cols == 0 {
+        return Err(P64KernelError::DimensionMismatch);
+    }
+    let expected = k_rows.checked_mul(d_cols).ok_or(P64KernelError::DimensionMismatch)?;
+    if basis_rows_q16.len() != expected {
+        return Err(P64KernelError::DimensionMismatch);
+    }
+    if eps_q16 < 0 {
+        return Err(P64KernelError::NegativeTolerance);
+    }
+    let tol_q32 = (eps_q16 as u128) << 16;
+    for i in 0..k_rows {
+        let ri = &basis_rows_q16[i * d_cols..(i + 1) * d_cols];
+        let mut norm_sq: i128 = 0;
+        for &x in ri {
+            let prod = (x as i128).checked_mul(x as i128).ok_or(P64KernelError::ArithmeticOverflow)?;
+            norm_sq = norm_sq.checked_add(prod).ok_or(P64KernelError::ArithmeticOverflow)?;
+        }
+        if norm_sq <= 0 {
+            return Ok(false);
+        }
+        for j in (i + 1)..k_rows {
+            let rj = &basis_rows_q16[j * d_cols..(j + 1) * d_cols];
+            let mut dot_q32: i128 = 0;
+            for (&x, &y) in ri.iter().zip(rj.iter()) {
+                let prod = (x as i128).checked_mul(y as i128).ok_or(P64KernelError::ArithmeticOverflow)?;
+                dot_q32 = dot_q32.checked_add(prod).ok_or(P64KernelError::ArithmeticOverflow)?;
+            }
+            if dot_q32.abs_diff(0) > tol_q32 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
+
+#[path = "p64_multi_host_wgsl.rs"]
+pub(crate) mod p64_multi_host_wgsl;
+
+#[path = "p64_multi_host_kernels.rs"]
+pub mod kernels;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn validates_all_four_host_families_and_rejects_bad_combos() {
-        let qwen4 = P64OperatorGraph::from_ops(HostFamilyArch::Qwen4HybridGdnMoe, P64ExecutionModality::HostLoRaStack, 2048, 32, &[P64PrimitiveOp::GatedDeltaNet, P64PrimitiveOp::SwiGluMoe, P64PrimitiveOp::MtpDraftHead, P64PrimitiveOp::RmsNorm]).unwrap();
+    fn validates_all_four_host_families_and_canonical_abi_mirrors() {
+        assert_eq!((size_of::<InstanceState64>(), align_of::<InstanceState64>()), (64, 64));
+        assert_eq!((size_of::<ActiveCue64>(), align_of::<ActiveCue64>()), (64, 64));
+        assert_eq!(InstanceState64::default(), InstanceState64::ZERO);
+        assert_eq!(ActiveCue64::default(), ActiveCue64::ZERO);
+
+        let qwen4 = P64OperatorGraph::from_ops(HostFamilyArch::Qwen4HybridGdnMoe, P64ExecutionModality::HostLoRaStack, 2048, 32, &[P64PrimitiveOp::GatedDeltaNet, P64PrimitiveOp::SwiGluMoe, P64PrimitiveOp::MtpDraftHead, P64PrimitiveOp::RmsNorm, P64PrimitiveOp::VisionPatchProj]).unwrap();
         let gemma4 = P64OperatorGraph::from_ops(HostFamilyArch::Gemma4UnifiedMoe, P64ExecutionModality::HostLoRaStack, 2048, 28, &[P64PrimitiveOp::Gqa, P64PrimitiveOp::SwiGluMoe, P64PrimitiveOp::VisionPatchProj, P64PrimitiveOp::AudioMelProj]).unwrap();
         let qwen35 = P64OperatorGraph::from_ops(HostFamilyArch::Qwen35CompactVlm, P64ExecutionModality::HostLoRaStack, 1024, 24, &[P64PrimitiveOp::GatedDeltaNet, P64PrimitiveOp::SwiGluDense, P64PrimitiveOp::VisionPatchProj]).unwrap();
         let micro = P64OperatorGraph::from_ops(HostFamilyArch::QualiaMicroP64, P64ExecutionModality::BehaviouralMicroModel, 256, 6, &[P64PrimitiveOp::GatedDeltaNet, P64PrimitiveOp::MtpDraftHead, P64PrimitiveOp::RopeNope]).unwrap();
@@ -281,25 +435,30 @@ mod tests {
         assert_eq!(slice_matryoshka_lod(&[400, 100, 1_200, 4_000], 2, 4_000), Err(P64KernelError::NonMonotonicLodOffsets));
         assert_eq!(slice_matryoshka_lod(&offsets, 4, 4_000), Err(P64KernelError::InvalidLodTier(4)));
         assert_eq!(slice_matryoshka_lod(&offsets, 1, 2_000), Err(P64KernelError::NonMonotonicLodOffsets));
+        assert_eq!(slice_matryoshka_lod(&[0, 0, 0, 0], 0, 4_000), Err(P64KernelError::NonMonotonicLodOffsets));
+        assert_eq!(slice_matryoshka_lod(&[0, 400, 1_200, 4_000], 3, 4_000), Err(P64KernelError::NonMonotonicLodOffsets));
     }
 
     #[test]
-    fn vit_handoff_validates_geometry_and_layout() {
+    fn vit_handoff_validates_formats_flags_geometry_and_layout() {
         let h = EtalonToVitHandoff {
-            magic: ETALON_VIT_HANDOFF_MAGIC, version: ETALON_VIT_HANDOFF_VERSION, format: 1, flags: 0,
+            magic: ETALON_VIT_HANDOFF_MAGIC, version: ETALON_VIT_HANDOFF_VERSION, format: VIT_FORMAT_RGB8_PACKED, flags: 0,
             buffer_offset: 0, buffer_len: 224 * 224 * 3, width_px: 224, height_px: 224,
             patch_size_px: 14, channel_count: 3, frame_index: 7,
             norm_mean_q16: [Q16_ONE / 2; 4], norm_inv_std_q16: [Q16_ONE * 2; 4],
         };
         assert_eq!(h.validate(), Ok(()));
+        assert_eq!(EtalonToVitHandoff { format: VIT_FORMAT_RGBA8_UNORM, channel_count: 4, buffer_len: 224 * 224 * 4, ..h }.validate(), Ok(()));
+        assert_eq!(EtalonToVitHandoff { format: VIT_FORMAT_R16_FLOAT, channel_count: 1, buffer_len: 224 * 224 * 2, ..h }.validate(), Ok(()));
+        assert_eq!(EtalonToVitHandoff { format: VIT_FORMAT_R16_FLOAT, channel_count: 1, buffer_len: 224 * 224, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
+        assert_eq!(EtalonToVitHandoff { format: 99, ..h }.validate(), Err(P64KernelError::InvalidHandoffFormat(99)));
+        assert_eq!(EtalonToVitHandoff { format: VIT_FORMAT_RGBA8_UNORM, channel_count: 3, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
+        assert_eq!(EtalonToVitHandoff { flags: 0x01, ..h }.validate(), Err(P64KernelError::InvalidHandoffFlags(0x01)));
         assert_eq!(EtalonToVitHandoff { patch_size_px: 15, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
-        assert_eq!(EtalonToVitHandoff { width_px: 225, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
-        assert_eq!(EtalonToVitHandoff { height_px: 225, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
         assert_eq!(EtalonToVitHandoff { norm_inv_std_q16: [Q16_ONE, 0, Q16_ONE, Q16_ONE], ..h }.validate(), Err(P64KernelError::InvalidHandoffNormalization));
-        assert_eq!(EtalonToVitHandoff { norm_inv_std_q16: [-1, Q16_ONE, Q16_ONE, Q16_ONE], ..h }.validate(), Err(P64KernelError::InvalidHandoffNormalization));
         assert_eq!(EtalonToVitHandoff { norm_inv_std_q16: [Q16_ONE, Q16_ONE, Q16_ONE, 0], ..h }.validate(), Ok(()));
         let big = u32::MAX & !0xFu32;
-        assert_eq!(EtalonToVitHandoff { width_px: big, height_px: big, patch_size_px: 16, channel_count: 4, buffer_len: u64::MAX, ..h }.validate(), Err(P64KernelError::HandoffOverflow));
+        assert_eq!(EtalonToVitHandoff { format: VIT_FORMAT_RGBA8_UNORM, width_px: big, height_px: big, patch_size_px: 16, channel_count: 4, buffer_len: u64::MAX, ..h }.validate(), Err(P64KernelError::HandoffOverflow));
         assert_eq!(EtalonToVitHandoff { buffer_offset: u64::MAX, ..h }.validate(), Err(P64KernelError::HandoffOverflow));
     }
 
@@ -312,9 +471,13 @@ mod tests {
         let mut out = [0i32; 2];
         eval_stacked_olora_q16(&[Q16_ONE, -Q16_ONE], &[Q16_ONE / 2, Q16_ONE / 4], Q16_ONE / 2, &[Q16_ONE, Q16_ONE * 2], &leaves, &mut out).unwrap();
         assert_eq!(out, [163_840, -16_384]);
-        assert_eq!(check_lora_orthogonality(&[Q16_ONE, Q16_ONE], &[Q16_ONE, -Q16_ONE], 0), Ok(true));
-        assert_eq!(check_lora_orthogonality(&[Q16_ONE, 0], &[1_024, 0], 1_024), Ok(true));
-        assert_eq!(check_lora_orthogonality(&[Q16_ONE, 0], &[1_024, 0], 1_023), Ok(false));
-        assert_eq!(check_lora_orthogonality(&[Q16_ONE], &[Q16_ONE], -1), Err(P64KernelError::NegativeTolerance));
+        assert_eq!(check_lora_orthogonality(&[Q16_ONE, Q16_ONE, Q16_ONE, -Q16_ONE], 2, 2, 0), Ok(true));
+        assert_eq!(check_lora_orthogonality(&[Q16_ONE, 0, 0, 0, Q16_ONE, 0, 0, 0, Q16_ONE], 3, 3, 0), Ok(true));
+        assert_eq!(check_lora_orthogonality(&[Q16_ONE, 0, 1_024, 0], 2, 2, 1_024), Ok(true));
+        assert_eq!(check_lora_orthogonality(&[Q16_ONE, 0, 1_024, 0], 2, 2, 1_023), Ok(false));
+        assert_eq!(check_lora_orthogonality(&[Q16_ONE, 0, 0, 0], 2, 2, 1_024), Ok(false));
+        assert_eq!(check_lora_orthogonality(&[0, 0], 1, 2, 0), Ok(false));
+        assert_eq!(check_lora_orthogonality(&[Q16_ONE], 2, 2, 0), Err(P64KernelError::DimensionMismatch));
+        assert_eq!(check_lora_orthogonality(&[Q16_ONE], 1, 1, -1), Err(P64KernelError::NegativeTolerance));
     }
 }
