@@ -64,7 +64,8 @@ pub enum P64KernelError {
     IncompatibleOpForArch { arch: HostFamilyArch, op: P64PrimitiveOp },
     IncompatibleModalityForArch { arch: HostFamilyArch, modality: P64ExecutionModality },
     InvalidGraphDimension, InvalidLodTier(u8), NonMonotonicLodOffsets, EmptyPayload,
-    InvalidHandoffHeader, InvalidHandoffGeometry, DimensionMismatch, NegativeTolerance,
+    InvalidHandoffHeader, InvalidHandoffGeometry, HandoffOverflow, InvalidHandoffNormalization,
+    DimensionMismatch, NegativeTolerance,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -195,7 +196,20 @@ impl EtalonToVitHandoff {
         }
         let patch = self.patch_size_px as u32;
         if self.width_px % patch != 0 || self.height_px % patch != 0 { return Err(P64KernelError::InvalidHandoffGeometry); }
-        let required = (self.width_px as u64).saturating_mul(self.height_px as u64).saturating_mul(self.channel_count as u64);
+        let mut c = 0usize;
+        while c < self.channel_count as usize {
+            if self.norm_inv_std_q16[c] <= 0 { return Err(P64KernelError::InvalidHandoffNormalization); }
+            c += 1;
+        }
+        let px_count = match (self.width_px as u64).checked_mul(self.height_px as u64) {
+            Some(v) => v,
+            None => return Err(P64KernelError::HandoffOverflow),
+        };
+        let required = match px_count.checked_mul(self.channel_count as u64) {
+            Some(v) => v,
+            None => return Err(P64KernelError::HandoffOverflow),
+        };
+        if self.buffer_offset.checked_add(self.buffer_len).is_none() { return Err(P64KernelError::HandoffOverflow); }
         if self.buffer_len < required { return Err(P64KernelError::InvalidHandoffGeometry); }
         Ok(())
     }
@@ -279,6 +293,14 @@ mod tests {
         };
         assert_eq!(h.validate(), Ok(()));
         assert_eq!(EtalonToVitHandoff { patch_size_px: 15, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
+        assert_eq!(EtalonToVitHandoff { width_px: 225, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
+        assert_eq!(EtalonToVitHandoff { height_px: 225, ..h }.validate(), Err(P64KernelError::InvalidHandoffGeometry));
+        assert_eq!(EtalonToVitHandoff { norm_inv_std_q16: [Q16_ONE, 0, Q16_ONE, Q16_ONE], ..h }.validate(), Err(P64KernelError::InvalidHandoffNormalization));
+        assert_eq!(EtalonToVitHandoff { norm_inv_std_q16: [-1, Q16_ONE, Q16_ONE, Q16_ONE], ..h }.validate(), Err(P64KernelError::InvalidHandoffNormalization));
+        assert_eq!(EtalonToVitHandoff { norm_inv_std_q16: [Q16_ONE, Q16_ONE, Q16_ONE, 0], ..h }.validate(), Ok(()));
+        let big = u32::MAX & !0xFu32;
+        assert_eq!(EtalonToVitHandoff { width_px: big, height_px: big, patch_size_px: 16, channel_count: 4, buffer_len: u64::MAX, ..h }.validate(), Err(P64KernelError::HandoffOverflow));
+        assert_eq!(EtalonToVitHandoff { buffer_offset: u64::MAX, ..h }.validate(), Err(P64KernelError::HandoffOverflow));
     }
 
     #[test]
