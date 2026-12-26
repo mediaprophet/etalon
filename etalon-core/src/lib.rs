@@ -37,6 +37,9 @@
     clippy::pattern_type_mismatch,
     // `etalon-core` isn't entirely user-facing, so it's useful to document internal items.
     rustdoc::private_intra_doc_links,
+    clippy::needless_late_init,
+    clippy::chunks_exact_to_as_chunks,
+    clippy::type_complexity
 )]
 #![expect(missing_debug_implementations, reason = "TODO")]
 #![warn(
@@ -63,7 +66,7 @@
 extern crate alloc;
 extern crate etalon_hal as hal;
 extern crate etalon_types as wgt;
-extern crate naga_types as nt;
+extern crate prism_types as nt;
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
@@ -99,10 +102,10 @@ mod weak_vec;
 mod scratch;
 pub mod validation;
 
-pub use validation::{map_storage_format_from_naga, map_storage_format_to_naga};
+pub use validation::{map_storage_format_from_prism, map_storage_format_to_prism};
 
 pub use hal::{api, MAX_BIND_GROUPS, MAX_COLOR_ATTACHMENTS, MAX_VERTEX_BUFFERS};
-pub use naga;
+pub use prism;
 
 use alloc::{
     borrow::{Cow, ToOwned as _},

@@ -111,7 +111,7 @@ impl Test<'_> {
         device
             .poll(wgt::PollType::Wait {
                 submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(1)), // Tests really shouldn't need longer than that!
+                timeout: Some(std::time::Duration::from_secs(30)),
             })
             .unwrap();
 

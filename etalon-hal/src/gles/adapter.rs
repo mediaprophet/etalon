@@ -13,7 +13,7 @@ const GL_UNMASKED_VENDOR_WEBGL: u32 = 0x9245;
 const GL_UNMASKED_RENDERER_WEBGL: u32 = 0x9246;
 
 impl super::Adapter {
-    pub fn get_glsl_version(&self) -> naga::back::glsl::Version {
+    pub fn get_glsl_version(&self) -> prism::back::glsl::Version {
         self.shared.shading_language_version
     }
 
@@ -282,15 +282,15 @@ impl super::Adapter {
             if full_ver.is_some() {
                 let (sl_major, sl_minor) = Self::parse_full_version(&sl_version).ok()?;
                 let mut value = sl_major as u16 * 100 + sl_minor as u16 * 10;
-                // Naga doesn't think it supports GL 460+, so we cap it at 450
+                // Prism doesn't think it supports GL 460+, so we cap it at 450
                 if value > 450 {
                     value = 450;
                 }
-                naga::back::glsl::Version::Desktop(value)
+                prism::back::glsl::Version::Desktop(value)
             } else {
                 let (sl_major, sl_minor) = Self::parse_version(&sl_version).ok()?;
                 let value = sl_major as u16 * 100 + sl_minor as u16 * 10;
-                naga::back::glsl::Version::Embedded {
+                prism::back::glsl::Version::Embedded {
                     version: value,
                     is_webgl: cfg!(any(webgl, Emscripten)),
                 }
@@ -414,6 +414,10 @@ impl super::Adapter {
                 && (vertex_shader_storage_blocks != 0 || vertex_ssbo_false_zero),
         );
         downlevel_flags.set(wgt::DownlevelFlags::FRAGMENT_STORAGE, supports_storage);
+        downlevel_flags.set(
+            wgt::DownlevelFlags::READ_ONLY_STORAGE_EMULATION,
+            !supports_storage,
+        );
         if extensions.contains("EXT_texture_filter_anisotropic")
             || extensions.contains("GL_EXT_texture_filter_anisotropic")
         {
@@ -542,36 +546,36 @@ impl super::Adapter {
             features.set(wgt::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS, true);
             features.set(wgt::Features::TIMESTAMP_QUERY_INSIDE_PASSES, true);
         }
-        let gl_bcn_exts = [
+        let gl_s3tc_rgtc_exts = [
             "GL_EXT_texture_compression_s3tc",
             "GL_EXT_texture_compression_rgtc",
-            "GL_ARB_texture_compression_bptc",
         ];
-        let gles_bcn_exts = [
+        let gles_s3tc_rgtc_exts = [
             "GL_EXT_texture_compression_s3tc_srgb",
             "GL_EXT_texture_compression_rgtc",
-            "GL_EXT_texture_compression_bptc",
         ];
-        let webgl_bcn_exts = [
+        let webgl_s3tc_rgtc_exts = [
             "WEBGL_compressed_texture_s3tc",
             "WEBGL_compressed_texture_s3tc_srgb",
             "EXT_texture_compression_rgtc",
-            "EXT_texture_compression_bptc",
         ];
-        let bcn_exts = if cfg!(any(webgl, Emscripten)) {
-            &webgl_bcn_exts[..]
+        let (s3tc_rgtc_exts, bptc_ext) = if cfg!(any(webgl, Emscripten)) {
+            (&webgl_s3tc_rgtc_exts[..], "EXT_texture_compression_bptc")
         } else if es_ver.is_some() {
-            &gles_bcn_exts[..]
+            (&gles_s3tc_rgtc_exts[..], "GL_EXT_texture_compression_bptc")
         } else {
-            &gl_bcn_exts[..]
+            (&gl_s3tc_rgtc_exts[..], "GL_ARB_texture_compression_bptc")
         };
+        let has_s3tc_rgtc = s3tc_rgtc_exts.iter().all(|&ext| extensions.contains(ext));
+        let has_bcn = has_s3tc_rgtc && extensions.contains(bptc_ext);
         features.set(
-            wgt::Features::TEXTURE_COMPRESSION_BC,
-            bcn_exts.iter().all(|&ext| extensions.contains(ext)),
+            wgt::Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC,
+            has_s3tc_rgtc,
         );
+        features.set(wgt::Features::TEXTURE_COMPRESSION_BC, has_bcn);
         features.set(
             wgt::Features::TEXTURE_COMPRESSION_BC_SLICED_3D,
-            bcn_exts.iter().all(|&ext| extensions.contains(ext)), // BC guaranteed Sliced 3D
+            has_bcn, // BC guaranteed Sliced 3D
         );
         let has_etc = if cfg!(any(webgl, Emscripten)) {
             extensions.contains("WEBGL_compressed_texture_etc")
@@ -952,11 +956,30 @@ impl super::Adapter {
         let downlevel_defaults = wgt::DownlevelLimits {};
         let max_samples = unsafe { gl.get_parameter_i32(glow::MAX_SAMPLES) };
 
+        let supports_clip_control = full_ver.is_some_and(|v| v >= (4, 5))
+            || extensions.contains("GL_ARB_clip_control")
+            || extensions.contains("GL_EXT_clip_control")
+            || extensions.contains("EXT_clip_control");
+
         // Drop the GL guard so we can move the context into AdapterShared
         // ( on Wasm the gl handle is just a ref so we tell clippy to allow
         // dropping the ref )
         #[cfg_attr(target_family = "wasm", allow(dropping_references))]
         drop(gl);
+
+        let clip_control_zero_to_one = if supports_clip_control {
+            unsafe { context.configure_clip_control_zero_to_one() }
+        } else {
+            false
+        };
+        private_caps.set(
+            super::PrivateCapabilities::CLIP_CONTROL_ZERO_TO_ONE,
+            clip_control_zero_to_one,
+        );
+        downlevel_flags.set(
+            wgt::DownlevelFlags::CLIP_CONTROL_ZERO_TO_ONE,
+            clip_control_zero_to_one,
+        );
 
         Some(crate::ExposedAdapter {
             adapter: super::Adapter {
@@ -971,6 +994,8 @@ impl super::Adapter {
                     next_shader_id: Default::default(),
                     program_cache: Default::default(),
                     es: es_ver.is_some(),
+                    emulate_readonly_storage: !supports_storage,
+                    clip_control_zero_to_one,
                     max_msaa_samples: max_samples,
                 }),
             },
@@ -986,7 +1011,7 @@ impl super::Adapter {
                 alignments: crate::Alignments {
                     buffer_copy_offset: wgt::BufferSize::new(4).unwrap(),
                     buffer_copy_pitch: wgt::BufferSize::new(4).unwrap(),
-                    // #6151: `etalon_hal::gles` doesn't ask Naga to inject bounds
+                    // #6151: `etalon_hal::gles` doesn't ask Prism to inject bounds
                     // checks in GLSL, and it doesn't request extensions like
                     // `KHR_robust_buffer_access_behavior` that would provide
                     // them, so we can't really implement the checks promised by
@@ -1096,6 +1121,9 @@ impl crate::Adapter for super::Adapter {
         _limits: &wgt::Limits,
         _memory_hints: &wgt::MemoryHints,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
+        if self.shared.clip_control_zero_to_one {
+            let _ = unsafe { self.shared.context.configure_clip_control_zero_to_one() };
+        }
         let gl = &self.shared.context.lock();
         unsafe { gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1) };
         unsafe { gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1) };
@@ -1143,6 +1171,7 @@ impl crate::Adapter for super::Adapter {
                     .map_err(|_| crate::DeviceError::OutOfMemory)?,
                 shader_clear_program,
                 zero_buffer,
+                emulated_storage: Mutex::new(Default::default()),
                 temp_query_results: Mutex::new(Vec::new()),
                 draw_buffer_count: AtomicU8::new(1),
                 current_index_buffer: Mutex::new(None),
@@ -1198,7 +1227,14 @@ impl crate::Adapter for super::Adapter {
             }
         };
 
-        let bcn_features = feature_fn(wgt::Features::TEXTURE_COMPRESSION_BC, filterable);
+        let bcn_s3tc_rgtc_features = if self.shared.features.intersects(
+            wgt::Features::TEXTURE_COMPRESSION_BC | wgt::Features::TEXTURE_COMPRESSION_BC_S3TC_RGTC,
+        ) {
+            filterable
+        } else {
+            empty
+        };
+        let bcn_bptc_features = feature_fn(wgt::Features::TEXTURE_COMPRESSION_BC, filterable);
         let etc2_features = feature_fn(wgt::Features::TEXTURE_COMPRESSION_ETC2, filterable);
         let astc_features = feature_fn(wgt::Features::TEXTURE_COMPRESSION_ASTC, filterable);
         let astc_hdr_features = feature_fn(wgt::Features::TEXTURE_COMPRESSION_ASTC_HDR, filterable);
@@ -1318,11 +1354,10 @@ impl crate::Adapter for super::Adapter {
             | Tf::Bc4RUnorm
             | Tf::Bc4RSnorm
             | Tf::Bc5RgUnorm
-            | Tf::Bc5RgSnorm
-            | Tf::Bc6hRgbFloat
-            | Tf::Bc6hRgbUfloat
-            | Tf::Bc7RgbaUnorm
-            | Tf::Bc7RgbaUnormSrgb => bcn_features,
+            | Tf::Bc5RgSnorm => bcn_s3tc_rgtc_features,
+            Tf::Bc6hRgbFloat | Tf::Bc6hRgbUfloat | Tf::Bc7RgbaUnorm | Tf::Bc7RgbaUnormSrgb => {
+                bcn_bptc_features
+            }
             Tf::Etc2Rgb8Unorm
             | Tf::Etc2Rgb8UnormSrgb
             | Tf::Etc2Rgb8A1Unorm

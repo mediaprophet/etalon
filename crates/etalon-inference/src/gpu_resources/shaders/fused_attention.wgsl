@@ -78,7 +78,7 @@ const NEG_INF: f32 = -1e30;
 // barriers and shared memory (Limits::default() → 16 KiB workgroup storage).
 const WG_SIZE: u32 = 64u;
 const MERGE_TILE: u32 = 16u;
-// WG_SIZE * MERGE_TILE — kept as a literal because this naga build rejects arithmetic in array sizes.
+// WG_SIZE * MERGE_TILE — kept as a literal because this prism build rejects arithmetic in array sizes.
 const MERGE_SCRATCH: u32 = 1024u;
 
 // Q vector (RoPE-applied), shared across the workgroup so every thread reads the same projection.
@@ -261,7 +261,7 @@ fn dequant_q5_0_weight(row: u32, col: u32) -> f32 {
         let xh = ((qh >> j) << 4u) & 0x10u;
         q = i32((qs_byte & 0xFu) | xh) - 16;
     } else {
-        let xh = (qh >> (j + 12u)) & 0x10u;
+        let xh = ((qh >> (j + 12u)) << 4u) & 0x10u;
         q = i32((qs_byte >> 4u) | xh) - 16;
     }
     return d * f32(q);

@@ -364,20 +364,20 @@ impl<A: hal::Api> Example<A> {
 
         let bgl = unsafe { device.create_bind_group_layout(&bgl_desc).unwrap() };
 
-        let naga_shader = {
+        let prism_shader = {
             let shader_file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("examples")
                 .join("ray-traced-triangle")
                 .join("shader.wgsl");
             let source = std::fs::read_to_string(shader_file).unwrap();
-            let module = naga::front::wgsl::Frontend::new().parse(&source).unwrap();
-            let info = naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::RAY_QUERY,
+            let module = prism::front::wgsl::Frontend::new().parse(&source).unwrap();
+            let info = prism::valid::Validator::new(
+                prism::valid::ValidationFlags::all(),
+                prism::valid::Capabilities::RAY_QUERY,
             )
             .validate(&module)
             .unwrap();
-            hal::NagaShader {
+            hal::PrismShader {
                 module: Cow::Owned(module),
                 info,
                 debug_source: None,
@@ -389,7 +389,7 @@ impl<A: hal::Api> Example<A> {
         };
         let shader_module = unsafe {
             device
-                .create_shader_module(&shader_desc, hal::ShaderInput::Naga(naga_shader))
+                .create_shader_module(&shader_desc, hal::ShaderInput::Prism(prism_shader))
                 .unwrap()
         };
 

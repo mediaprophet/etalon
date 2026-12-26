@@ -3,12 +3,14 @@
 pub mod bending;
 pub mod flora_archetype;
 pub mod ground_cover;
+pub mod impostor_parallax;
 pub mod leaf_biophysics;
 pub mod metamer_fspm;
 
 pub use bending::*;
 pub use flora_archetype::*;
 pub use ground_cover::*;
+pub use impostor_parallax::*;
 pub use leaf_biophysics::*;
 pub use metamer_fspm::*;
 

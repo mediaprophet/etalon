@@ -709,7 +709,7 @@ impl Global {
     /// Create a shader module with the given `source`.
     ///
     /// <div class="warning">
-    // NOTE: Keep this in sync with `naga::front::wgsl::parse_str`!
+    // NOTE: Keep this in sync with `prism::front::wgsl::parse_str`!
     // NOTE: Keep this in sync with `etalon::Device::create_shader_module`!
     ///
     /// This function may consume a lot of stack space. Compiler-enforced limits for parsing

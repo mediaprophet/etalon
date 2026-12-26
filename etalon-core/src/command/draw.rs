@@ -75,7 +75,7 @@ pub enum DrawError {
     },
     #[error("Not all immediate data required by the pipeline has been set via set_immediates (missing byte ranges: {missing})")]
     MissingImmediateData {
-        missing: naga::valid::ImmediateSlots,
+        missing: prism::valid::ImmediateSlots,
     },
     #[error("The number of bind groups + vertex buffers {given} exceeds the limit {limit}")]
     TooManyBindGroupsPlusVertexBuffers { given: u32, limit: u32 },

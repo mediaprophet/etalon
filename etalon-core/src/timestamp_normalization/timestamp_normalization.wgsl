@@ -2,7 +2,7 @@
 //
 // To compile this locally, you can run:
 // ```
-// cat common.wgsl timestamp_normalization.wgsl | cargo run -p naga-cli -- --stdin-file-path timestamp_normalization.wgsl
+// cat common.wgsl timestamp_normalization.wgsl | cargo run -p prism-cli -- --stdin-file-path timestamp_normalization.wgsl
 // ```
 
 // For an explanation of the timestamp normalization process, see

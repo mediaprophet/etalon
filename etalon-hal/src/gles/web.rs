@@ -25,6 +25,21 @@ impl AdapterContext {
     pub fn lock(&self) -> &glow::Context {
         &self.glow_context
     }
+
+    pub(super) unsafe fn configure_clip_control_zero_to_one(&self) -> bool {
+        let Ok(Some(ext)) = self.webgl2_context.get_extension("EXT_clip_control") else {
+            return false;
+        };
+        let Ok(func) = js_sys::Reflect::get(&ext, &JsValue::from_str("clipControl")) else {
+            return false;
+        };
+        let Ok(func) = func.dyn_into::<js_sys::Function>() else {
+            return false;
+        };
+        let origin = JsValue::from_f64(f64::from(glow::LOWER_LEFT));
+        let depth = JsValue::from_f64(f64::from(glow::ZERO_TO_ONE));
+        func.call2(&ext, &origin, &depth).is_ok()
+    }
 }
 
 #[derive(Debug)]

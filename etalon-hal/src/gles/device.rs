@@ -12,14 +12,14 @@ use core::{cmp::max, convert::TryInto, num::NonZeroU32, ptr, sync::atomic::Order
 use arrayvec::ArrayVec;
 use etalon_sync::Mutex;
 use glow::HasContext;
-use naga::FastHashMap;
+use prism::FastHashMap;
 
 use super::{conv, PrivateCapabilities};
-use crate::auxil::map_naga_stage;
+use crate::auxil::map_prism_stage;
 use crate::TlasInstance;
 
 type ShaderStage<'a> = (
-    naga::ShaderStage,
+    prism::ShaderStage,
     &'a crate::ProgrammableStage<'a, super::ShaderModule>,
 );
 type NameBindingMap = FastHashMap<String, (super::BindingRegister, u8)>;
@@ -28,19 +28,21 @@ struct CompilationContext<'a> {
     layout: &'a super::PipelineLayout,
     sampler_map: &'a mut super::SamplerBindMap,
     name_binding_map: &'a mut NameBindingMap,
-    immediates_items: &'a mut Vec<naga::back::glsl::ImmediateItem>,
+    immediates_items: &'a mut Vec<prism::back::glsl::ImmediateItem>,
+    emulated_storage_uniforms: &'a mut Vec<(u8, String, String)>,
     multiview_mask: Option<NonZeroU32>,
     clip_distance_count: &'a mut u32,
+    clip_control_zero_to_one: bool,
 }
 
 impl CompilationContext<'_> {
     fn consume_reflection(
         self,
         gl: &glow::Context,
-        module: &naga::Module,
-        ep_info: &naga::valid::FunctionInfo,
-        reflection_info: naga::back::glsl::ReflectionInfo,
-        naga_stage: naga::ShaderStage,
+        module: &prism::Module,
+        ep_info: &prism::valid::FunctionInfo,
+        reflection_info: prism::back::glsl::ReflectionInfo,
+        prism_stage: prism::ShaderStage,
         program: glow::Program,
     ) {
         for (handle, var) in module.global_variables.iter() {
@@ -48,8 +50,8 @@ impl CompilationContext<'_> {
                 continue;
             }
             let register = match var.space {
-                naga::AddressSpace::Uniform => super::BindingRegister::UniformBuffers,
-                naga::AddressSpace::Storage { .. } => super::BindingRegister::StorageBuffers,
+                prism::AddressSpace::Uniform => super::BindingRegister::UniformBuffers,
+                prism::AddressSpace::Storage { .. } => super::BindingRegister::StorageBuffers,
                 _ => continue,
             };
 
@@ -73,8 +75,8 @@ impl CompilationContext<'_> {
         for (name, mapping) in reflection_info.texture_mapping {
             let var = &module.global_variables[mapping.texture];
             let register = match module.types[var.ty].inner {
-                naga::TypeInner::Image {
-                    class: naga::ImageClass::Storage { .. },
+                prism::TypeInner::Image {
+                    class: prism::ImageClass::Storage { .. },
                     ..
                 } => super::BindingRegister::Images,
                 _ => super::BindingRegister::Textures,
@@ -95,29 +97,44 @@ impl CompilationContext<'_> {
             }
         }
 
+        for (handle, mapping) in reflection_info.emulated_storage_mapping {
+            let var = &module.global_variables[handle];
+            let br = var.binding.as_ref().unwrap();
+            let slot = self.layout.get_slot(br);
+            self.name_binding_map.insert(
+                mapping.texture_name,
+                (super::BindingRegister::Textures, slot),
+            );
+            self.emulated_storage_uniforms.push((
+                slot,
+                mapping.width_uniform,
+                mapping.byte_size_uniform,
+            ));
+        }
+
         for (name, location) in reflection_info.varying {
-            match naga_stage {
-                naga::ShaderStage::Vertex => {
+            match prism_stage {
+                prism::ShaderStage::Vertex => {
                     assert_eq!(location.index, 0);
                     unsafe { gl.bind_attrib_location(program, location.location, &name) }
                 }
-                naga::ShaderStage::Fragment => {
+                prism::ShaderStage::Fragment => {
                     assert_eq!(location.index, 0);
                     unsafe { gl.bind_frag_data_location(program, location.location, &name) }
                 }
-                naga::ShaderStage::Compute => {}
-                naga::ShaderStage::Task
-                | naga::ShaderStage::Mesh
-                | naga::ShaderStage::RayGeneration
-                | naga::ShaderStage::AnyHit
-                | naga::ShaderStage::ClosestHit
-                | naga::ShaderStage::Miss => unreachable!(),
+                prism::ShaderStage::Compute => {}
+                prism::ShaderStage::Task
+                | prism::ShaderStage::Mesh
+                | prism::ShaderStage::RayGeneration
+                | prism::ShaderStage::AnyHit
+                | prism::ShaderStage::ClosestHit
+                | prism::ShaderStage::Miss => unreachable!(),
             }
         }
 
         *self.immediates_items = reflection_info.immediates_items;
 
-        if naga_stage == naga::ShaderStage::Vertex {
+        if prism_stage == prism::ShaderStage::Vertex {
             *self.clip_distance_count = reflection_info.clip_distance_count;
         }
     }
@@ -308,25 +325,26 @@ impl super::Device {
                 offset_of_current_mapping: 0,
             })),
             drop_guard: crate::DropGuard::from_option(drop_callback).map(Arc::new),
+            write_generation: Arc::new(etalon_sync::atomic::AtomicU64::new(0)),
         }
     }
 
     unsafe fn compile_shader(
         gl: &glow::Context,
         shader: &str,
-        naga_stage: naga::ShaderStage,
+        prism_stage: prism::ShaderStage,
         #[cfg_attr(target_family = "wasm", allow(unused))] label: Option<&str>,
     ) -> Result<glow::Shader, crate::PipelineError> {
-        let target = match naga_stage {
-            naga::ShaderStage::Vertex => glow::VERTEX_SHADER,
-            naga::ShaderStage::Fragment => glow::FRAGMENT_SHADER,
-            naga::ShaderStage::Compute => glow::COMPUTE_SHADER,
-            naga::ShaderStage::Task
-            | naga::ShaderStage::Mesh
-            | naga::ShaderStage::RayGeneration
-            | naga::ShaderStage::AnyHit
-            | naga::ShaderStage::ClosestHit
-            | naga::ShaderStage::Miss => unreachable!(),
+        let target = match prism_stage {
+            prism::ShaderStage::Vertex => glow::VERTEX_SHADER,
+            prism::ShaderStage::Fragment => glow::FRAGMENT_SHADER,
+            prism::ShaderStage::Compute => glow::COMPUTE_SHADER,
+            prism::ShaderStage::Task
+            | prism::ShaderStage::Mesh
+            | prism::ShaderStage::RayGeneration
+            | prism::ShaderStage::AnyHit
+            | prism::ShaderStage::ClosestHit
+            | prism::ShaderStage::Miss => unreachable!(),
         };
 
         let raw = unsafe { gl.create_shader(target) }.unwrap();
@@ -352,7 +370,7 @@ impl super::Device {
             log::error!("\tShader compilation failed: {msg}");
             unsafe { gl.delete_shader(raw) };
             Err(crate::PipelineError::Linkage(
-                map_naga_stage(naga_stage),
+                map_prism_stage(prism_stage),
                 msg,
             ))
         }
@@ -360,46 +378,46 @@ impl super::Device {
 
     fn create_shader(
         gl: &glow::Context,
-        naga_stage: naga::ShaderStage,
+        prism_stage: prism::ShaderStage,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
         context: CompilationContext,
         program: glow::Program,
     ) -> Result<glow::Shader, crate::PipelineError> {
         let source = 'outer: {
-            use naga::back::glsl;
+            use prism::back::glsl;
             let pipeline_options = glsl::PipelineOptions {
-                shader_stage: naga_stage,
+                shader_stage: prism_stage,
                 entry_point: stage.entry_point.to_owned(),
                 multiview: context
                     .multiview_mask
                     .map(|a| NonZeroU32::new(a.get().count_ones()).unwrap()),
             };
 
-            let naga = match stage.module.source {
-                super::ShaderModuleSource::Naga(ref naga) => naga,
+            let prism = match stage.module.source {
+                super::ShaderModuleSource::Prism(ref prism) => prism,
                 super::ShaderModuleSource::Passthrough { ref source } => {
                     break 'outer Cow::Borrowed(source);
                 }
             };
 
-            let (module, info) = naga::back::pipeline_constants::process_overrides(
-                &naga.module,
-                &naga.info,
-                Some((naga_stage, stage.entry_point)),
+            let (module, info) = prism::back::pipeline_constants::process_overrides(
+                &prism.module,
+                &prism.info,
+                Some((prism_stage, stage.entry_point)),
                 stage.constants,
             )
             .map_err(|e| {
                 let msg = format!("{e}");
-                crate::PipelineError::PipelineConstants(map_naga_stage(naga_stage), msg)
+                crate::PipelineError::PipelineConstants(map_prism_stage(prism_stage), msg)
             })?;
 
             let entry_point_index = module
                 .entry_points
                 .iter()
                 .position(|ep| ep.name.as_str() == stage.entry_point)
-                .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
+                .ok_or(crate::PipelineError::EntryPoint(prism_stage))?;
 
-            use naga::proc::BoundsCheckPolicy;
+            use prism::proc::BoundsCheckPolicy;
             // The image bounds checks require the TEXTURE_LEVELS feature available in GL core 4.3+.
             let version = gl.version();
             let image_check = if !version.is_embedded && (version.major, version.minor) >= (4, 3) {
@@ -409,7 +427,7 @@ impl super::Device {
             };
 
             // Other bounds check are either provided by glsl or not implemented yet.
-            let policies = naga::proc::BoundsCheckPolicies {
+            let policies = prism::proc::BoundsCheckPolicies {
                 index: BoundsCheckPolicy::Unchecked,
                 buffer: BoundsCheckPolicy::Unchecked,
                 image_load: image_check,
@@ -418,50 +436,61 @@ impl super::Device {
 
             let mut output = String::new();
             let needs_temp_options = stage.zero_initialize_workgroup_memory
-                != context.layout.naga_options.zero_initialize_workgroup_memory;
+                != context
+                    .layout
+                    .prism_options
+                    .zero_initialize_workgroup_memory;
             let mut temp_options;
-            let naga_options = if needs_temp_options {
-                // We use a conditional here, as cloning the naga_options could be expensive
+            let prism_options = if needs_temp_options {
+                // We use a conditional here, as cloning the prism_options could be expensive
                 // That is, we want to avoid doing that unless we cannot avoid it
-                temp_options = context.layout.naga_options.clone();
+                temp_options = context.layout.prism_options.clone();
                 temp_options.zero_initialize_workgroup_memory =
                     stage.zero_initialize_workgroup_memory;
                 &temp_options
             } else {
-                &context.layout.naga_options
+                &context.layout.prism_options
             };
             let mut writer = glsl::Writer::new(
                 &mut output,
                 &module,
                 &info,
-                naga_options,
+                prism_options,
                 &pipeline_options,
                 policies,
             )
             .map_err(|e| {
                 let msg = format!("{e}");
-                crate::PipelineError::Linkage(map_naga_stage(naga_stage), msg)
+                crate::PipelineError::Linkage(map_prism_stage(prism_stage), msg)
             })?;
 
             let reflection_info = writer.write().map_err(|e| {
                 let msg = format!("{e}");
-                crate::PipelineError::Linkage(map_naga_stage(naga_stage), msg)
+                crate::PipelineError::Linkage(map_prism_stage(prism_stage), msg)
             })?;
 
-            log::debug!("Naga generated shader:\n{output}");
+            if prism_stage == prism::ShaderStage::Vertex && context.clip_control_zero_to_one {
+                // With GL_ZERO_TO_ONE active, keep Prism's WebGPU Y-flip while preserving [0, 1] Z.
+                output = output.replace(
+                    "gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);",
+                    "gl_Position.y = -gl_Position.y;",
+                );
+            }
+
+            log::debug!("Prism generated shader:\n{output}");
 
             context.consume_reflection(
                 gl,
                 &module,
                 info.get_entry_point(entry_point_index),
                 reflection_info,
-                naga_stage,
+                prism_stage,
                 program,
             );
             Cow::Owned(output)
         };
 
-        unsafe { Self::compile_shader(gl, &source, naga_stage, stage.module.label.as_deref()) }
+        unsafe { Self::compile_shader(gl, &source, prism_stage, stage.module.label.as_deref()) }
     }
 
     unsafe fn create_pipeline<'a>(
@@ -478,9 +507,9 @@ impl super::Device {
             .iter()
             .map(|group| group.as_ref().map(|group| group.binding_to_slot.clone()))
             .collect::<Vec<_>>();
-        for &(naga_stage, stage) in &shaders {
+        for &(prism_stage, stage) in &shaders {
             program_stages.push(super::ProgramStage {
-                naga_stage: naga_stage.to_owned(),
+                prism_stage: prism_stage.to_owned(),
                 shader_id: stage.module.id,
                 entry_point: stage.entry_point.to_owned(),
                 zero_initialize_workgroup_memory: stage.zero_initialize_workgroup_memory,
@@ -533,12 +562,12 @@ impl super::Device {
         layout: &super::PipelineLayout,
         #[cfg_attr(target_family = "wasm", allow(unused))] label: Option<&str>,
         multiview_mask: Option<NonZeroU32>,
-        glsl_version: naga::back::glsl::Version,
+        glsl_version: prism::back::glsl::Version,
         private_caps: PrivateCapabilities,
     ) -> Result<Arc<super::PipelineInner>, crate::PipelineError> {
         let glsl_version = match glsl_version {
-            naga::back::glsl::Version::Embedded { version, .. } => format!("{version} es"),
-            naga::back::glsl::Version::Desktop(version) => format!("{version}"),
+            prism::back::glsl::Version::Embedded { version, .. } => format!("{version} es"),
+            prism::back::glsl::Version::Desktop(version) => format!("{version}"),
         };
         let program = unsafe { gl.create_program() }.unwrap();
         #[cfg(native)]
@@ -551,13 +580,14 @@ impl super::Device {
 
         let mut name_binding_map = NameBindingMap::default();
         let mut immediates_items = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
+        let mut emulated_storage_uniform_names = Vec::new();
         let mut sampler_map = [None; super::MAX_TEXTURE_SLOTS];
         let mut has_stages = wgt::ShaderStages::empty();
         let mut shaders_to_delete = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut clip_distance_count = 0;
 
-        for &(naga_stage, stage) in &shaders {
-            has_stages |= map_naga_stage(naga_stage);
+        for &(prism_stage, stage) in &shaders {
+            has_stages |= map_prism_stage(prism_stage);
             let pc_item = {
                 immediates_items.push(Vec::new());
                 immediates_items.last_mut().unwrap()
@@ -567,11 +597,14 @@ impl super::Device {
                 sampler_map: &mut sampler_map,
                 name_binding_map: &mut name_binding_map,
                 immediates_items: pc_item,
+                emulated_storage_uniforms: &mut emulated_storage_uniform_names,
                 multiview_mask,
                 clip_distance_count: &mut clip_distance_count,
+                clip_control_zero_to_one: private_caps
+                    .contains(PrivateCapabilities::CLIP_CONTROL_ZERO_TO_ONE),
             };
 
-            let shader = Self::create_shader(gl, naga_stage, stage, context, program)?;
+            let shader = Self::create_shader(gl, prism_stage, stage, context, program)?;
             shaders_to_delete.push(shader);
         }
 
@@ -583,7 +616,7 @@ impl super::Device {
                 Self::compile_shader(
                     gl,
                     &shader_src,
-                    naga::ShaderStage::Fragment,
+                    prism::ShaderStage::Fragment,
                     Some("(etalon internal) dummy fragment shader"),
                 )
             }?;
@@ -663,16 +696,31 @@ impl super::Device {
 
         let first_instance_location = if has_stages.contains(wgt::ShaderStages::VERTEX) {
             // If this returns none (the uniform isn't active), that's fine, we just won't set it.
-            unsafe { gl.get_uniform_location(program, naga::back::glsl::FIRST_INSTANCE_BINDING) }
+            unsafe { gl.get_uniform_location(program, prism::back::glsl::FIRST_INSTANCE_BINDING) }
         } else {
             None
         };
+
+        let emulated_storage_uniforms: Arc<[super::EmulatedStorageUniformDesc]> =
+            emulated_storage_uniform_names
+                .into_iter()
+                .map(
+                    |(slot, width_name, byte_size_name)| super::EmulatedStorageUniformDesc {
+                        slot,
+                        width_location: unsafe { gl.get_uniform_location(program, &width_name) },
+                        byte_size_location: unsafe {
+                            gl.get_uniform_location(program, &byte_size_name)
+                        },
+                    },
+                )
+                .collect();
 
         Ok(Arc::new(super::PipelineInner {
             program,
             sampler_map,
             first_instance_location,
             immediates_descs: uniforms,
+            emulated_storage_uniforms,
             clip_distance_count,
         }))
     }
@@ -712,6 +760,7 @@ impl crate::Device for super::Device {
                         offset_of_current_mapping: 0,
                     })),
                     drop_guard: None,
+                    write_generation: Arc::new(etalon_sync::atomic::AtomicU64::new(0)),
                 },
                 desc.size,
             ));
@@ -742,10 +791,15 @@ impl crate::Device for super::Device {
 
         let raw = Some(unsafe { gl.create_buffer() }.map_err(|_| crate::DeviceError::OutOfMemory)?);
         unsafe { gl.bind_buffer(target, raw) };
-        let raw_size = desc
+        let mut raw_size: i32 = desc
             .size
             .try_into()
             .map_err(|_| crate::DeviceError::OutOfMemory)?;
+        if self.shared.emulate_readonly_storage
+            && desc.usage.contains(wgt::BufferUses::STORAGE_READ_ONLY)
+        {
+            raw_size = ((raw_size + 15) & !15).max(16);
+        }
 
         if self
             .shared
@@ -823,6 +877,7 @@ impl crate::Device for super::Device {
                     offset_of_current_mapping: 0,
                 })),
                 drop_guard: None,
+                write_generation: Arc::new(etalon_sync::atomic::AtomicU64::new(0)),
             },
             desc.size,
         ))
@@ -904,6 +959,7 @@ impl crate::Device for super::Device {
         })
     }
     unsafe fn unmap_buffer(&self, buffer: &super::Buffer) {
+        buffer.bump_write_generation();
         let gl = &self.shared.context.lock();
         let mut map_state = buffer.map_state.lock();
         if core::mem::replace(&mut map_state.mapped, false) {
@@ -1377,7 +1433,7 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::PipelineLayoutDescriptor<super::BindGroupLayout>,
     ) -> Result<super::PipelineLayout, crate::DeviceError> {
-        use naga::back::glsl;
+        use prism::back::glsl;
 
         let mut group_infos = Vec::with_capacity(desc.bind_group_layouts.len());
         let mut num_samplers = 0u8;
@@ -1432,15 +1488,21 @@ impl crate::Device for super::Device {
                         ..
                     } => &mut num_uniform_buffers,
                     wgt::BindingType::Buffer {
-                        ty: wgt::BufferBindingType::Storage { .. },
+                        ty: wgt::BufferBindingType::Storage { read_only },
                         ..
-                    } => &mut num_storage_buffers,
+                    } => {
+                        if read_only && self.shared.emulate_readonly_storage {
+                            &mut num_textures
+                        } else {
+                            &mut num_storage_buffers
+                        }
+                    }
                     wgt::BindingType::AccelerationStructure { .. } => unimplemented!(),
                     wgt::BindingType::ExternalTexture => unimplemented!(),
                 };
 
                 binding_to_slot[entry.binding as usize] = *counter;
-                let br = naga::ResourceBinding {
+                let br = prism::ResourceBinding {
                     group: group_index as u32,
                     binding: entry.binding,
                 };
@@ -1458,11 +1520,12 @@ impl crate::Device for super::Device {
 
         Ok(super::PipelineLayout {
             group_infos: group_infos.into_boxed_slice(),
-            naga_options: glsl::Options {
+            prism_options: glsl::Options {
                 version: self.shared.shading_language_version,
                 writer_flags,
                 binding_map,
                 zero_initialize_workgroup_memory: true,
+                emulate_readonly_storage_with_textures: self.shared.emulate_readonly_storage,
             },
         })
     }
@@ -1494,12 +1557,26 @@ impl crate::Device for super::Device {
         });
         for (entry, layout) in layout_and_entry_iter {
             let binding = match layout.ty {
-                wgt::BindingType::Buffer { .. } => {
+                wgt::BindingType::Buffer { ty, .. } => {
                     let bb = &desc.buffers[entry.resource_index as usize];
-                    super::RawBinding::Buffer {
-                        raw: bb.buffer.raw.unwrap(),
-                        offset: bb.offset as i32,
-                        size: bb.size.get() as i32,
+                    if matches!(ty, wgt::BufferBindingType::Storage { read_only: true })
+                        && self.shared.emulate_readonly_storage
+                    {
+                        super::RawBinding::EmulatedStorageBuffer {
+                            raw: bb.buffer.raw.unwrap(),
+                            offset: bb.offset as i32,
+                            size: bb.size.get() as i32,
+                            write_generation: Arc::clone(&bb.buffer.write_generation),
+                            shadow: Arc::new(Mutex::new(
+                                super::EmulatedStorageShadowState::default(),
+                            )),
+                        }
+                    } else {
+                        super::RawBinding::Buffer {
+                            raw: bb.buffer.raw.unwrap(),
+                            offset: bb.offset as i32,
+                            size: bb.size.get() as i32,
+                        }
                     }
                 }
                 wgt::BindingType::Sampler { .. } => {
@@ -1556,7 +1633,15 @@ impl crate::Device for super::Device {
         })
     }
 
-    unsafe fn destroy_bind_group(&self, _group: super::BindGroup) {
+    unsafe fn destroy_bind_group(&self, group: super::BindGroup) {
+        for binding in group.contents.iter() {
+            if let super::RawBinding::EmulatedStorageBuffer { shadow, .. } = binding {
+                if let Some(tex) = shadow.lock().texture.take() {
+                    let gl = &self.shared.context.lock();
+                    unsafe { gl.delete_texture(tex) };
+                }
+            }
+        }
         self.counters.bind_groups.sub(1);
     }
 
@@ -1569,7 +1654,7 @@ impl crate::Device for super::Device {
 
         Ok(super::ShaderModule {
             source: match shader {
-                crate::ShaderInput::Naga(naga) => super::ShaderModuleSource::Naga(naga),
+                crate::ShaderInput::Prism(prism) => super::ShaderModuleSource::Prism(prism),
                 // The backend doesn't yet expose this feature so it should be fine
                 crate::ShaderInput::Glsl { shader, .. } => super::ShaderModuleSource::Passthrough {
                     source: shader.to_owned(),
@@ -1608,9 +1693,9 @@ impl crate::Device for super::Device {
         };
         let gl = &self.shared.context.lock();
         let mut shaders = ArrayVec::new();
-        shaders.push((naga::ShaderStage::Vertex, vertex_stage));
+        shaders.push((prism::ShaderStage::Vertex, vertex_stage));
         if let Some(ref fs) = desc.fragment_stage {
-            shaders.push((naga::ShaderStage::Fragment, fs));
+            shaders.push((prism::ShaderStage::Fragment, fs));
         }
         let inner = unsafe {
             self.create_pipeline(gl, shaders, desc.layout, desc.label, desc.multiview_mask)
@@ -1708,7 +1793,7 @@ impl crate::Device for super::Device {
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
         let gl = &self.shared.context.lock();
         let mut shaders = ArrayVec::new();
-        shaders.push((naga::ShaderStage::Compute, &desc.stage));
+        shaders.push((prism::ShaderStage::Compute, &desc.stage));
         let inner = unsafe { self.create_pipeline(gl, shaders, desc.layout, desc.label, None) }?;
 
         self.counters.compute_pipelines.add(1);
@@ -1832,6 +1917,8 @@ impl crate::Device for super::Device {
         wait_value: crate::FenceValue,
         timeout: Option<core::time::Duration>,
     ) -> Result<bool, crate::DeviceError> {
+        #[cfg(not(any(webgl, Emscripten)))]
+        let started = std::time::Instant::now();
         if fence.satisfied(wait_value) {
             return Ok(true);
         }
@@ -1841,14 +1928,14 @@ impl crate::Device for super::Device {
         // - 1s in Gecko https://searchfox.org/mozilla-central/rev/754074e05178e017ef6c3d8e30428ffa8f1b794d/dom/canvas/WebGLTypes.h#1386
         // - 0 in WebKit https://github.com/WebKit/WebKit/blob/4ef90d4672ca50267c0971b85db403d9684508ea/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp#L110
         // - 0 in Chromium https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc;l=112;drc=a3cb0ac4c71ec04abfeaed199e5d63230eca2551
-        let timeout_ns = if cfg!(any(webgl, Emscripten)) {
-            0
-        } else {
-            timeout
-                .map(|t| t.as_nanos().min(u32::MAX as u128) as u32)
-                .unwrap_or(u32::MAX)
+        #[cfg(any(webgl, Emscripten))]
+        let timeout = {
+            let _ = timeout;
+            Some(core::time::Duration::ZERO)
         };
-        fence.wait(gl, wait_value, timeout_ns)
+        #[cfg(not(any(webgl, Emscripten)))]
+        let timeout = timeout.map(|limit| limit.saturating_sub(started.elapsed()));
+        fence.wait(gl, wait_value, timeout)
     }
 
     unsafe fn start_graphics_debugger_capture(&self) -> bool {
@@ -1857,7 +1944,7 @@ impl crate::Device for super::Device {
             self.render_doc
                 .start_frame_capture(self.shared.context.raw_context(), ptr::null_mut())
         };
-        #[allow(unreachable_code)]
+        #[cfg(not(all(native, feature = "renderdoc")))]
         false
     }
     unsafe fn stop_graphics_debugger_capture(&self) {

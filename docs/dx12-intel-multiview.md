@@ -1,7 +1,7 @@
 # Intel DX12 fragment view-index forwarding
 
 For Intel vendor `0x8086`, device `0x5917`, driver `31.0.101.2141`, Etalon
-enables Naga HLSL's `force_vertex_view_index` interface lowering. It reads
+enables Prism HLSL's `force_vertex_view_index` interface lowering. It reads
 `SV_ViewID` in the vertex stage and forwards the value to the fragment stage
 through a private flat scalar interface. Multiview and selective multiview
 remain enabled. Other adapter/driver combinations retain their existing path.

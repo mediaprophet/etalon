@@ -46,7 +46,6 @@ mod instance;
 mod life_cycle;
 mod mesh_shader;
 mod multiview;
-mod naga_capabilities;
 mod occlusion_query;
 mod oob_indexing;
 mod oom;
@@ -59,6 +58,7 @@ mod planar_texture;
 mod poll;
 mod prepared_compute;
 mod primitive_index;
+mod prism_capabilities;
 mod query_set;
 mod queue_transfer;
 mod ray_tracing;
@@ -87,6 +87,7 @@ mod transition_resources;
 mod vertex_formats;
 mod vertex_indices;
 mod vertex_state;
+mod vertex_storage_emulation;
 mod write_texture;
 mod zero_init;
 
@@ -129,6 +130,7 @@ fn all_tests() -> Vec<etalon_test::GpuTestInitializer> {
     pass_ops::all_tests(&mut tests);
     passthrough::all_tests(&mut tests);
     per_vertex::all_tests(&mut tests);
+    vertex_storage_emulation::all_tests(&mut tests);
     pipeline_cache::all_tests(&mut tests);
     pipeline::all_tests(&mut tests);
     planar_texture::all_tests(&mut tests);
@@ -181,7 +183,7 @@ fn all_tests() -> Vec<etalon_test::GpuTestInitializer> {
     vertex_state::all_tests(&mut tests);
     write_texture::all_tests(&mut tests);
     zero_init::all_tests(&mut tests);
-    naga_capabilities::all_tests(&mut tests);
+    prism_capabilities::all_tests(&mut tests);
 
     tests
 }

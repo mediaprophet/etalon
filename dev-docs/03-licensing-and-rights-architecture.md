@@ -98,7 +98,7 @@ Instead of relying solely on post-hoc legal remedies, Etalon integrates rights e
 
    impl MediaProphetLicenseVerifier {
        pub fn verify_execution_rights(
-           shader_module: &naga::Module,
+           shader_module: &prism::Module,
            executing_agent: &AgentClass,
        ) -> Result<(), RightsViolationError> {
            match executing_agent {
@@ -143,7 +143,7 @@ Every Rust source file, WGSL shader, and `.q42` bundle created in the Etalon wor
 
 ## 5. Upstream Provenance Preservation
 
-Upstream source code originating from the `gfx-rs/wgpu` and `gfx-rs/naga` repositories retains its historical Apache-2.0 and MIT licensing, strictly preserved within:
+Upstream source code originating from the `gfx-rs/wgpu` and `gfx-rs/prism` repositories retains its historical Apache-2.0 and MIT licensing, strictly preserved within:
 [`upstream-licenses/`](../upstream-licenses/)
 
 The upstream licenses apply strictly to unmodified historical source files and do not grant rights to derivative architectures, Qualia-specific integrations, or Etalon hardware agents developed herein.

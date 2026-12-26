@@ -10,7 +10,11 @@ on:
       - dev
       - stable
       - 0.0.41
+      - "0.0.41.*"
+      - 0.0.41.2
       # latest and version-line aliases promote already-qualified stable commits.
+    tags:
+      - "v*"
   workflow_dispatch:
 
 env:
@@ -19,12 +23,12 @@ env:
   #
 
   # This is the MSRV used by all repository infrastructure.
-  REPO_MSRV: "1.96.1"
+  REPO_MSRV: "1.99.1"
   # This is the MSRV used by `etalon` itself.
-  ETALON_MSRV: "1.87"
+  ETALON_MSRV: "1.99.1"
   # This is the MSRV used by the `etalon-core`, `etalon-hal`, `etalon-sync`, and `etalon-types` crates,
   # to ensure that they can be used with firefox.
-  CORE_MSRV: "1.87"
+  CORE_MSRV: "1.99.1"
 
   #
   # Build and test configuration
@@ -32,7 +36,7 @@ env:
 
   CARGO_INCREMENTAL: false
   CARGO_TERM_COLOR: always
-  RUST_LOG: debug,wasm_bindgen_wasm_interpreter=warn,wasm_bindgen_cli_support=warn,walrus=warn,naga=info
+  RUST_LOG: debug,wasm_bindgen_wasm_interpreter=warn,wasm_bindgen_cli_support=warn,walrus=warn,prism=info
   RUST_BACKTRACE: full
   PKG_CONFIG_ALLOW_CROSS: 1 # allow android to work
   RUSTFLAGS: -D warnings --cfg etalon_validate_locks_debug
@@ -214,7 +218,8 @@ jobs:
     name: Clippy ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
 
-    permissions: {}
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repo
@@ -396,26 +401,36 @@ jobs:
 
           # check with no features
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-types --no-default-features
-          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p naga-types --no-default-features
+          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p prism-types --no-default-features
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-sync --no-default-features
-          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p naga --no-default-features
+          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p prism --no-default-features
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-hal --no-default-features
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-core --no-default-features
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon --no-default-features
 
           # Check with all compatible features
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-types --no-default-features --features strict_asserts,fragile-send-sync-non-atomic-wasm,serde,counters
-          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p naga-types --no-default-features --features serialize,deserialize
+          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p prism-types --no-default-features --features serialize,deserialize
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-sync --no-default-features
-          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p naga --no-default-features --features dot-out,spv-in,spv-out,glsl-out,msl-out,serialize,deserialize,wgsl-in,wgsl-out,hlsl-out
+          cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p prism --no-default-features --features dot-out,spv-in,spv-out,glsl-out,msl-out,serialize,deserialize,wgsl-in,wgsl-out,hlsl-out
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-hal --no-default-features --features fragile-send-sync-non-atomic-wasm
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-core --no-default-features --features api_log_info,resource_log_info,strict_asserts,serde,wgsl,spirv,counters,noop
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon --no-default-features --features webgpu,drm,wgsl,strict_asserts,serde,counters
+
+      - name: (Windows) Validate authenticated static DXC release metadata
+        if: matrix.os == 'windows-2022' && matrix.kind == 'native'
+        id: static-dxc
+        shell: pwsh
+        env:
+          DXC_GITHUB_TOKEN: ${{ github.token }}
+        run: ./.github/actions/native-dxc-auth/prepare.ps1
 
       # Building for native platforms with standard tests.
       - name: Check native
         if: matrix.kind == 'native'
         shell: bash
+        env:
+          CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
         run: |
           set -e
 
@@ -436,9 +451,9 @@ jobs:
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-hal --no-default-features --features metal
           cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p etalon-hal --no-default-features --features dx12
 
-          # Check important naga features in isolation
+          # Check important prism features in isolation
           for feature in arbitrary glsl-in glsl-out hlsl-out msl-out spv-in spv-out wgsl-in wgsl-out; do
-            cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p naga --no-default-features --features $feature
+            cargo --locked clippy --target ${{ matrix.target }} ${{ matrix.extra-flags }} -p prism --no-default-features --features $feature
           done
 
           # build docs
@@ -455,7 +470,7 @@ jobs:
                 --package etalon-core-remote \
                 --package etalon-core-remote-types \
                 --package etalon-hal \
-                --package naga \
+                --package prism \
                 --package etalon \
                 --all-features --no-deps --document-private-items
 
@@ -466,6 +481,13 @@ jobs:
           if [ -f "$RUNNER_TEMP/ohos-cxx-errors.log" ]; then
             tail -c 131072 "$RUNNER_TEMP/ohos-cxx-errors.log"
           fi
+
+      - name: (Windows) Remove static DXC transport credentials
+        if: always() && matrix.os == 'windows-2022' && matrix.kind == 'native'
+        shell: pwsh
+        env:
+          DXC_CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
+        run: ./.github/actions/native-dxc-auth/cleanup.ps1
 
   # We run minimal checks on the MSRV of the `etalon` crate, ensuring that
   # its dependency tree does not cause issues for servo or other users.
@@ -502,7 +524,8 @@ jobs:
     name: etalon MSRV Check ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
 
-    permissions: {}
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repo
@@ -542,13 +565,30 @@ jobs:
           # If we find a dependency that needs to be downgraded to achieve
           # the MSRV, we can do it here with `cargo update -p <crate> --precise <version>`
 
+      - name: (Windows) Validate authenticated static DXC release metadata
+        if: matrix.os == 'windows-2022'
+        id: static-dxc
+        shell: pwsh
+        env:
+          DXC_GITHUB_TOKEN: ${{ github.token }}
+        run: ./.github/actions/native-dxc-auth/prepare.ps1
+
       - name: Check native
         shell: bash
+        env:
+          CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
         run: |
           set -e
 
           # check `etalon` with all features.
           cargo check --target ${{ matrix.target }} --all-features -p etalon
+
+      - name: (Windows) Remove static DXC transport credentials
+        if: always() && matrix.os == 'windows-2022'
+        shell: pwsh
+        env:
+          DXC_CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
+        run: ./.github/actions/native-dxc-auth/cleanup.ps1
 
   # We run minimal checks on the MSRV of the core crates, ensuring that
   # its dependency tree does not cause issues for firefox.
@@ -767,7 +807,8 @@ jobs:
     name: Test ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
 
-    permissions: {}
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repo
@@ -840,13 +881,13 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         uses: ./.github/actions/install-mesa
 
-      - name: Delete Naga snapshots
+      - name: Delete Prism snapshots
         shell: bash
         run: |
           set -e
 
           # Delete snapshots so we can ensure there aren't any excess output files.
-          rm -r naga/tests/out
+          rm -r prism/tests/out
 
       # Windows CI intermittently stops making progress for a minute or more at
       # a time, which kills whichever tests happen to be running. Sample the
@@ -858,12 +899,29 @@ jobs:
         with:
           output: host-metrics.csv
 
+      - name: (Windows) Validate authenticated static DXC release metadata
+        if: matrix.os == 'windows-2022'
+        id: static-dxc
+        shell: pwsh
+        env:
+          DXC_GITHUB_TOKEN: ${{ github.token }}
+        run: ./.github/actions/native-dxc-auth/prepare.ps1
+
       - name: Run tests
         shell: bash
+        env:
+          CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
         run: |
           set -e
 
           cargo --locked xtask test --llvm-cov
+
+      - name: (Windows) Remove static DXC transport credentials
+        if: always() && matrix.os == 'windows-2022'
+        shell: pwsh
+        env:
+          DXC_CURL_HOME: ${{ steps.static-dxc.outputs.curl-home }}
+        run: ./.github/actions/native-dxc-auth/cleanup.ps1
 
       - name: (Linux) Qualify prepared submission allocation on software Vulkan
         if: matrix.os == 'ubuntu-24.04'
@@ -886,9 +944,9 @@ jobs:
           # Functional success does not promote the sensing allocation class.
           cargo llvm-cov --no-cfg-coverage --no-report test --locked --all-features -p etalon-sense-gpu --lib -- --ignored --exact prepared::tests::prepared_iq_power_matches_reference_and_reuses_private_lane --test-threads=1
 
-      - name: Check Naga snapshots
+      - name: Check Prism snapshots
         # git diff doesn't check untracked files, we need to stage those then compare with HEAD.
-        run: git add --intent-to-add -- naga/tests/out && git diff --exit-code HEAD -- naga/tests/out
+        run: git add --intent-to-add -- prism/tests/out && git diff --exit-code HEAD -- prism/tests/out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         name: Upload comparison images

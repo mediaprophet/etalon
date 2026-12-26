@@ -136,7 +136,7 @@ Your review must explicitly analyze, resolve, and provide state-of-the-art desig
 
 ### Question 3: Cooperative Matrix / Tensor Core Standardization
 
-- **The Dilemma:** NVIDIA exposes cooperative matrix on Windows via Vulkan (`VK_KHR_cooperative_matrix`), but NOT via standard DX12 wgpu. Naga's SPIR-V output is currently ~19% slower than Microsoft DXC's SPIR-V.
+- **The Dilemma:** NVIDIA exposes cooperative matrix on Windows via Vulkan (`VK_KHR_cooperative_matrix`), but NOT via standard DX12 wgpu. Prism's SPIR-V output is currently ~19% slower than Microsoft DXC's SPIR-V.
 - **Your Mandate:** Research and define the industry's most advanced abstraction for cooperative matrix operations. How should Etalon unify WGSL compute shaders and native SPIR-V/DXC pipelines so that high-level matrix multiply operations auto-select hardware tensor cores regardless of backend without vendor-specific dialect fragmentation?
 
 ### Question 4: WASM Multi-threading & Web Worker Architecture

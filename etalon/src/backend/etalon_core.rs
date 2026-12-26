@@ -845,7 +845,7 @@ impl dispatch::InstanceInterface for ContextetalonCore {
 
     #[cfg(feature = "wgsl")]
     fn wgsl_language_features(&self) -> crate::WgslLanguageFeatures {
-        use wgc::naga::front::wgsl::ImplementedLanguageExtension;
+        use wgc::prism::front::wgsl::ImplementedLanguageExtension;
         ImplementedLanguageExtension::all().iter().copied().fold(
             crate::WgslLanguageFeatures::empty(),
             |acc, wle| {
@@ -970,7 +970,7 @@ impl dispatch::DeviceInterface for CoreDevice {
             feature = "spirv",
             feature = "glsl",
             feature = "wgsl",
-            feature = "naga-ir"
+            feature = "prism-ir"
         )),
         expect(unused)
     )]
@@ -987,7 +987,7 @@ impl dispatch::DeviceInterface for CoreDevice {
             #[cfg(feature = "spirv")]
             ShaderSource::SpirV(ref spv) => {
                 // Parse the given shader code and store its representation.
-                let options = naga::front::spv::Options {
+                let options = prism::front::spv::Options {
                     adjust_coordinate_space: false, // we require NDC_Y_UP feature
                     strict_capabilities: true,
                     block_ctx_dump_prefix: None,
@@ -1000,7 +1000,7 @@ impl dispatch::DeviceInterface for CoreDevice {
                 stage,
                 defines,
             } => {
-                let options = naga::front::glsl::Options {
+                let options = prism::front::glsl::Options {
                     stage,
                     defines: defines
                         .iter()
@@ -1011,8 +1011,8 @@ impl dispatch::DeviceInterface for CoreDevice {
             }
             #[cfg(feature = "wgsl")]
             ShaderSource::Wgsl(ref code) => wgc::pipeline::ShaderModuleSource::Wgsl(Borrowed(code)),
-            #[cfg(feature = "naga-ir")]
-            ShaderSource::Naga(module) => wgc::pipeline::ShaderModuleSource::Naga(module),
+            #[cfg(feature = "prism-ir")]
+            ShaderSource::Prism(module) => wgc::pipeline::ShaderModuleSource::Prism(module),
             ShaderSource::Dummy(_) => panic!("found `ShaderSource::Dummy`"),
         };
         let etalon_shader_module = self.etalon_device.create_shader_module(&descriptor, source);

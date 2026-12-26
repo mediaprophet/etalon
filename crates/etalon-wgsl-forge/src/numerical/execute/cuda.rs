@@ -24,8 +24,8 @@ use super::memory::{BindingUsage, BufferView, MemoryTopology, QualiaSlabAllocato
 use super::oracle_ctx::OracleContext;
 #[cfg(feature = "cuda")]
 use crate::numerical::{
-    AdapterConstraints, AdapterIdentity, BufferAccess, BufferElement, BufferSpec, ForgeError,
-    KernelSpec, ScalarType, Schedule, TargetBackend, emit_shader,
+    emit_shader, AdapterConstraints, AdapterIdentity, BufferAccess, BufferElement, BufferSpec,
+    ForgeError, KernelSpec, ScalarType, Schedule, TargetBackend,
 };
 #[cfg(feature = "cuda")]
 use cudarc::driver::{
@@ -118,7 +118,9 @@ impl CudaComputeContext {
     /// Creates `CudaComputeContext` with the given state.
     pub fn new(capacity_bytes: usize) -> Result<Self, ForgeError> {
         if !etalon_resources::provider_scope::admits_new_owner() {
-            return Err(ForgeError::GpuUnavailable("CUDA owner creation after preparation".into()));
+            return Err(ForgeError::GpuUnavailable(
+                "CUDA owner creation after preparation".into(),
+            ));
         }
         // cudarc dynamic loading panics when the driver library is absent. Probe first
         // so callers can treat CUDA as an optional backend through the existing error.
@@ -185,7 +187,8 @@ impl CudaComputeContext {
 
         Ok(Self {
             owner_generation: {
-                static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                static NEXT_OWNER: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(1);
                 NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             ctx,
@@ -227,7 +230,11 @@ impl CudaComputeContext {
 
     /// Enqueue one replay on the graph's retained compute stream.
     pub fn launch_graph(&self, graph: &CapturedCudaGraph) -> Result<(), ForgeError> {
-        if !self.admitted_provider() { return Err(ForgeError::GpuUnavailable("CUDA graph owner changed after preparation".into())); }
+        if !self.admitted_provider() {
+            return Err(ForgeError::GpuUnavailable(
+                "CUDA graph owner changed after preparation".into(),
+            ));
+        }
         graph
             .graph
             .launch()
@@ -667,7 +674,7 @@ pub(crate) fn nvrtc_compile_to_ptx_cached(
     context: &CudaComputeContext,
     source: &str,
 ) -> Result<cudarc::nvrtc::Ptx, ForgeError> {
-    use cudarc::nvrtc::{CompileOptions, compile_ptx_with_opts};
+    use cudarc::nvrtc::{compile_ptx_with_opts, CompileOptions};
     let (major, minor) = context.ctx.compute_capability().map_err(|e| {
         ForgeError::GpuUnavailable(format!("compute-capability query failed: {:?}", e))
     })?;
@@ -680,25 +687,56 @@ pub(crate) fn nvrtc_compile_to_ptx_cached(
         }
     }
 
-    let mut include_paths = Vec::new();
-    if let Ok(cuda_path) = std::env::var("CUDA_PATH") {
-        include_paths.push(format!("{cuda_path}/include"));
+    let candidates = nvrtc_arch_candidates(major, minor);
+    let mut last_err = None;
+    let mut chosen_arch = candidates[0];
+    let mut compiled_ptx = None;
+    for &candidate in &candidates {
+        let mut include_paths = Vec::new();
+        if let Ok(cuda_path) = std::env::var("CUDA_PATH") {
+            include_paths.push(format!("{cuda_path}/include"));
+        }
+        let opts = CompileOptions {
+            arch: Some(candidate),
+            include_paths,
+            ..Default::default()
+        };
+        match compile_ptx_with_opts(source, opts) {
+            Ok(ptx) => {
+                chosen_arch = candidate;
+                compiled_ptx = Some(ptx);
+                break;
+            }
+            Err(cudarc::nvrtc::CompileError::CompileError {
+                nvrtc,
+                options,
+                log,
+            }) if format!("{nvrtc:?}").contains("INVALID_OPTION") => {
+                last_err = Some(ForgeError::GpuValidation(format!(
+                    "NVRTC compile failed: CompileError {{ nvrtc: {nvrtc:?}, options: {options:?}, log: {log:?} }}"
+                )));
+            }
+            Err(e) => {
+                return Err(ForgeError::GpuValidation(format!(
+                    "NVRTC compile failed: {:?}",
+                    e
+                )));
+            }
+        }
     }
-    let opts = CompileOptions {
-        arch: Some(arch_for_capability(major, minor)),
-        include_paths,
-        ..Default::default()
+    let compiled = match compiled_ptx {
+        Some(ptx) => ptx,
+        None => {
+            return Err(last_err.unwrap_or_else(|| {
+                ForgeError::GpuValidation("NVRTC compile failed: no valid architecture".to_string())
+            }))
+        }
     };
-    let compiled = compile_ptx_with_opts(source, opts)
-        .map_err(|e| ForgeError::GpuValidation(format!("NVRTC compile failed: {:?}", e)))?;
-    // The installed nvrtc can be newer than the driver, which then rejects the PTX
-    // ISA version. Our kernels use only long-stable instructions (incl. the stable
-    // WMMA `mma.sync`), so rewrite `.version` down to one the driver supports.
     let text = downgrade_ptx_isa(&compiled.to_src());
     if let Ok(mut guard) = nvrtc_ptx_cache().lock() {
         guard.insert(key, text.clone());
         log::info!(
-            "cuda_nvrtc|cache_store|arch={arch}|src_hash={:#x}|ptx_bytes={}",
+            "cuda_nvrtc|cache_store|arch={chosen_arch}|src_hash={:#x}|ptx_bytes={}",
             fnv1a64_bytes(source.as_bytes()),
             text.len()
         );
@@ -712,17 +750,22 @@ pub(crate) fn nvrtc_compile_to_ptx_cached(
 /// real arch, so this stays correct (if not arch-optimal) on newer cards.
 #[cfg(feature = "cuda")]
 fn arch_for_capability(major: i32, minor: i32) -> &'static str {
+    // Cap at compute_89 for PTX 8.0 compatibility; floor at compute_75 for CUDA 13+.
     match (major, minor) {
-        (9, 0) => "compute_90",
+        (m, _) if m >= 9 => "compute_89",
         (8, 9) => "compute_89",
         (8, 7) => "compute_87",
         (8, 6) => "compute_86",
-        (8, 0) => "compute_80",
+        (8, _) => "compute_80",
         (7, 5) => "compute_75",
-        (7, 2) => "compute_72",
-        (7, 0) => "compute_70",
-        _ => "compute_70",
+        _ => "compute_75",
     }
+}
+
+#[cfg(feature = "cuda")]
+fn nvrtc_arch_candidates(major: i32, minor: i32) -> [&'static str; 4] {
+    let primary = arch_for_capability(major, minor);
+    [primary, "compute_89", "compute_80", "compute_75"]
 }
 
 /// Rewrites the PTX `.version M.m` directive to a broadly-supported ISA so an
@@ -771,7 +814,11 @@ impl<'a> CudaPipeline<'a> {
         block: (u32, u32, u32),
         shared_mem_bytes: u32,
     ) -> Result<(), ForgeError> {
-        if !self.context.admitted_provider() { return Err(ForgeError::GpuUnavailable("CUDA owner changed after preparation".into())); }
+        if !self.context.admitted_provider() {
+            return Err(ForgeError::GpuUnavailable(
+                "CUDA owner changed after preparation".into(),
+            ));
+        }
         let cfg = LaunchConfig {
             grid_dim: grid,
             block_dim: block,
@@ -811,7 +858,11 @@ impl<'a> CudaPipeline<'a> {
         schedule: &Schedule,
         element_count: usize,
     ) -> Result<(), ForgeError> {
-        if !self.context.admitted_provider() { return Err(ForgeError::GpuUnavailable("CUDA owner changed after preparation".into())); }
+        if !self.context.admitted_provider() {
+            return Err(ForgeError::GpuUnavailable(
+                "CUDA owner changed after preparation".into(),
+            ));
+        }
         let dispatch_x = schedule.dispatch_workgroups(element_count);
         let cfg = LaunchConfig {
             grid_dim: (dispatch_x, 1, 1),
@@ -855,7 +906,11 @@ impl<'a> CudaPipeline<'a> {
         schedule: &Schedule,
         element_count: usize,
     ) -> Result<f32, ForgeError> {
-        if !self.context.admitted_provider() { return Err(ForgeError::GpuUnavailable("CUDA owner changed after preparation".into())); }
+        if !self.context.admitted_provider() {
+            return Err(ForgeError::GpuUnavailable(
+                "CUDA owner changed after preparation".into(),
+            ));
+        }
         let dispatch_x = schedule.dispatch_workgroups(element_count);
         let cfg = LaunchConfig {
             grid_dim: (dispatch_x, 1, 1),
@@ -896,7 +951,11 @@ impl<'a> CudaPipeline<'a> {
         element_count: usize,
         sync: bool,
     ) -> Result<u64, ForgeError> {
-        if !self.context.admitted_provider() { return Err(ForgeError::GpuUnavailable("CUDA owner changed after preparation".into())); }
+        if !self.context.admitted_provider() {
+            return Err(ForgeError::GpuUnavailable(
+                "CUDA owner changed after preparation".into(),
+            ));
+        }
         let dispatch_x = schedule.dispatch_workgroups(element_count);
         let cfg = LaunchConfig {
             grid_dim: (dispatch_x, 1, 1),
@@ -1125,4 +1184,3 @@ extern "C" __global__ void increment(unsigned *value) {
         });
     }
 }
-

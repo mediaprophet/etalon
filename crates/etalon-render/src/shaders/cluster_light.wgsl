@@ -42,7 +42,7 @@ fn screen_to_view(screen_coord: vec2<f32>) -> vec3<f32> {
 
 // ── Pass 1: Build Cluster AABBs ───────────────────────────────────────────────
 
-@compute @workgroup_size(16, 9, 1)
+@compute @workgroup_size(16, 12, 1)
 fn cluster_build_aabbs(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let tile_x = global_id.x;
     let tile_y = global_id.y;

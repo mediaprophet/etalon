@@ -68,8 +68,8 @@ impl MaxFragmentShaderInputDeduction {
         }
     }
 
-    pub fn from_inter_stage_builtin(builtin: naga::BuiltIn) -> Option<Self> {
-        use naga::BuiltIn;
+    pub fn from_inter_stage_builtin(builtin: prism::BuiltIn) -> Option<Self> {
+        use prism::BuiltIn;
 
         Some(Self::InterStageBuiltIn(match builtin {
             BuiltIn::Position { .. } => InterStageBuiltIn::Position,
@@ -126,7 +126,7 @@ impl MaxFragmentShaderInputDeduction {
     }
 }
 
-/// A [`naga::BuiltIn`] that counts towards
+/// A [`prism::BuiltIn`] that counts towards
 /// a [`MaxFragmentShaderInputDeduction::InterStageBuiltIn`].
 ///
 /// See also <https://www.w3.org/TR/webgpu/#inter-stage-builtins>.

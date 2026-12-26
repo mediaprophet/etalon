@@ -14,7 +14,7 @@ publish = false
 # have a less strict MSRV, to allow firefox more leeway in updating their Rust toolchain.
 #
 # See the repo README for more information on MSRV policy.
-rust-version = "1.87"
+rust-version = "1.99"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -84,22 +84,22 @@ serde = [
 ]
 
 ## Enable API tracing.
-trace = ["serde", "std", "dep:ron", "naga/serialize", "etalon-types/trace"]
+trace = ["serde", "std", "dep:ron", "prism/serialize", "etalon-types/trace"]
 
 ## Enable API replaying
-replay = ["serde", "naga/deserialize", "std"]
+replay = ["serde", "prism/deserialize", "std"]
 
 #! ### Shading Language Support
 # --------------------------------------------------------------------
 
 ## Enable `ShaderModuleSource::Wgsl`
-wgsl = ["naga/wgsl-in"]
+wgsl = ["prism/wgsl-in"]
 
 ## Enable `ShaderModuleSource::Glsl`
-glsl = ["naga/glsl-in"]
+glsl = ["prism/glsl-in"]
 
 ## Enable `ShaderModuleSource::SpirV`
-spirv = ["naga/spv-in"]
+spirv = ["prism/spv-in"]
 
 #! ### Other
 # --------------------------------------------------------------------
@@ -186,9 +186,9 @@ etalon-core-deps-linux-android-bsd = { workspace = true, optional = true }
 etalon-core-deps-windows = { workspace = true, optional = true }
 
 [dependencies]
-naga.workspace = true
-naga-types.workspace = true
-etalon-naga-bridge.workspace = true
+prism.workspace = true
+prism-types.workspace = true
+etalon-prism-bridge.workspace = true
 etalon-hal = { workspace = true, default-features = true }
 etalon-sync = { workspace = true, default-features = false }
 etalon-types.workspace = true

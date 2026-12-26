@@ -7,10 +7,10 @@
 //! `0.0`); `Max` keeps the running maximum (slots init `f32::MIN`), so an untouched output slot
 //! reads back its identity on both the GPU and the CPU oracle.
 //!
-//! Certified the forge way: exact CPU oracle, naga validation, A2000 GPU differential.
+//! Certified the forge way: exact CPU oracle, prism validation, A2000 GPU differential.
 
-use crate::numerical::ForgeError;
 use crate::numerical::ir::graph::AccumKind;
+use crate::numerical::ForgeError;
 
 /// Entry-point name of the emitted scatter-accumulate kernel.
 pub const SCATTER_ENTRY: &str = "scatter_main";
@@ -95,10 +95,10 @@ pub fn scatter_gpu(
     o_count: usize,
     op: AccumKind,
 ) -> Result<Vec<f32>, ForgeError> {
-    use crate::numerical::Schedule;
     use crate::numerical::execute::{
         BindingUsage, QualiaCompute, WgpuComputeContext, WgpuPipeline,
     };
+    use crate::numerical::Schedule;
 
     let p = src.len();
     if p == 0 || o_count == 0 || idx.len() != p {

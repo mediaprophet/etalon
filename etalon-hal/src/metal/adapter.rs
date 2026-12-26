@@ -1491,7 +1491,7 @@ impl super::CapabilitiesQuery {
             max_buffer_size: self.max_buffer_size,
             // No limit, use maxBufferSize.
             max_uniform_buffer_binding_size: self.max_buffer_size,
-            // naga bounds-checks use `uint`. Limit to `u32::MAX` if enabled.
+            // prism bounds-checks use `uint`. Limit to `u32::MAX` if enabled.
             max_storage_buffer_binding_size: self
                 .max_buffer_size
                 .min(u64::from(u32::MAX) & !(wgt::STORAGE_BINDING_SIZE_ALIGNMENT as u64 - 1)),
@@ -1565,7 +1565,7 @@ impl super::CapabilitiesQuery {
             alignments: crate::Alignments {
                 buffer_copy_offset: wgt::BufferSize::new(self.buffer_alignment).unwrap(),
                 buffer_copy_pitch: wgt::BufferSize::new(4).unwrap(),
-                // This backend has Naga incorporate bounds checks into the
+                // This backend has Prism incorporate bounds checks into the
                 // Metal Shading Language it generates, so from `etalon_hal`'s
                 // users' point of view, references are tightly checked.
                 uniform_bounds_check_alignment: wgt::BufferSize::new(1).unwrap(),

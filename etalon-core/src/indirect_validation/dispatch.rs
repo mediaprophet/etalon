@@ -82,8 +82,8 @@ impl Dispatch {
         const DST_BUFFER_SIZE: NonZeroU64 = NonZeroU64::new(SRC_BUFFER_SIZE.get() * 2).unwrap();
 
         #[cfg(feature = "wgsl")]
-        let module = naga::front::wgsl::parse_str(&src).map_err(|inner| {
-            CreateShaderModuleError::Parsing(naga::error::ShaderError {
+        let module = prism::front::wgsl::parse_str(&src).map_err(|inner| {
+            CreateShaderModuleError::Parsing(prism::error::ShaderError {
                 source: src.clone(),
                 label: None,
                 inner: Box::new(inner),
@@ -96,17 +96,17 @@ impl Dispatch {
         let info = crate::device::create_validator(
             wgt::Features::IMMEDIATES,
             wgt::DownlevelFlags::empty(),
-            naga::valid::ValidationFlags::all(),
+            prism::valid::ValidationFlags::all(),
         )
         .validate(&module)
         .map_err(|inner| {
-            CreateShaderModuleError::Validation(naga::error::ShaderError {
+            CreateShaderModuleError::Validation(prism::error::ShaderError {
                 source: src,
                 label: None,
                 inner,
             })
         })?;
-        let hal_shader = hal::ShaderInput::Naga(hal::NagaShader {
+        let hal_shader = hal::ShaderInput::Prism(hal::PrismShader {
             module: alloc::borrow::Cow::Owned(module),
             info,
             debug_source: None,

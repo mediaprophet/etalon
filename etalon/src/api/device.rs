@@ -138,7 +138,7 @@ impl Device {
     /// Creates a shader module.
     ///
     /// <div class="warning">
-    // NOTE: Keep this in sync with `naga::front::wgsl::parse_str`!
+    // NOTE: Keep this in sync with `prism::front::wgsl::parse_str`!
     // NOTE: Keep this in sync with `etalon_core::Global::device_create_shader_module`!
     ///
     /// This function may consume a lot of stack space. Compiler-enforced limits for parsing

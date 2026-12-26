@@ -25,9 +25,7 @@ pub use gpu::{
     oracle_affine_f32, oracle_gemv4_f32, oracle_rmsnorm_f32, oracle_rope_f32, oracle_topk2_f32,
     EtalonGpuComputeProvider, GPU_PROVIDER, GPU_PROVIDER_IRI, GPU_SHORT_ALIAS,
 };
-pub use helpers::{
-    make_func_descriptor, ontology_triad, seal_nquin48, verify_nquin48_5field,
-};
+pub use helpers::{make_func_descriptor, ontology_triad, seal_nquin48, verify_nquin48_5field};
 pub use mechanics::{
     oracle_aabb_volume, oracle_excavation_prism_volume, oracle_kinetic_energy,
     oracle_spring_damper_force, oracle_verlet_step, DeterministicMechanicsProvider, MECH_PROVIDER,
@@ -42,18 +40,21 @@ pub use nquin::{
     EtalonNQuinProvider, NQUIN_PROVIDER, NQUIN_PROVIDER_IRI, NQUIN_SHORT_ALIAS,
 };
 pub use render::{
-    oracle_brep_euler_characteristic, oracle_project_10d_to_3d, oracle_sdf_torus_eval,
+    oracle_bioelectric_dipole_preview, oracle_brep_euler_characteristic, oracle_project_10d_to_3d,
+    oracle_radiative_transfer_slice, oracle_sdf_torus_eval, oracle_sh_irradiance_probe,
     oracle_skeletal_lerp_joint, EtalonRenderProvider, RENDER_PROVIDER, RENDER_PROVIDER_IRI,
     RENDER_SHORT_ALIAS,
 };
 pub use sense::{
-    oracle_clock_stamp_drift_ns, oracle_rssi_log_distance_m, oracle_spectrum_bin_hz,
-    EtalonSenseProvider, SENSE_PROVIDER, SENSE_PROVIDER_IRI, SENSE_SHORT_ALIAS,
+    oracle_clock_stamp_drift_ns, oracle_dicom_modality_check, oracle_rssi_log_distance_m,
+    oracle_spectrum_bin_hz, oracle_verify_evidence_gate, EtalonSenseProvider, SENSE_PROVIDER,
+    SENSE_PROVIDER_IRI, SENSE_SHORT_ALIAS,
 };
 pub use signal::{
-    oracle_biquad_df1_step, oracle_cfar_cell_average, oracle_region_mean_u8,
-    oracle_signal_rms_peak, EtalonSignalProvider, SIGNAL_PROVIDER, SIGNAL_PROVIDER_IRI,
-    SIGNAL_SHORT_ALIAS,
+    oracle_biquad_df1_step, oracle_cfar_cell_average, oracle_decode_container_summary,
+    oracle_evaluate_directivity_sh, oracle_region_mean_u8, oracle_render_binaural_frame,
+    oracle_signal_rms_peak, oracle_sonify_emf_envelope, EtalonSignalProvider, SIGNAL_PROVIDER,
+    SIGNAL_PROVIDER_IRI, SIGNAL_SHORT_ALIAS,
 };
 pub use vibescript_abi::VibeNamespaceProvider;
 
@@ -96,21 +97,17 @@ pub const ETALON_EXTENSION_IRIS: [&str; 8] = [
 /// Looks up an Etalon VibeScript provider by its short alias (e.g. `"gpu"`, `"mech"`).
 #[inline]
 pub fn provider_by_alias(alias: &str) -> Option<&'static dyn VibeNamespaceProvider> {
-    for &p in &ETALON_VIBE_PROVIDERS {
-        if p.descriptor().short_alias == alias {
-            return Some(p);
-        }
-    }
-    None
+    ETALON_VIBE_PROVIDERS
+        .iter()
+        .find(|&&p| p.descriptor().short_alias == alias)
+        .copied()
 }
 
 /// Looks up an Etalon VibeScript provider by its canonical namespace IRI.
 #[inline]
 pub fn provider_by_iri(iri: &str) -> Option<&'static dyn VibeNamespaceProvider> {
-    for &p in &ETALON_VIBE_PROVIDERS {
-        if p.descriptor().canonical_iri.iri == iri {
-            return Some(p);
-        }
-    }
-    None
+    ETALON_VIBE_PROVIDERS
+        .iter()
+        .find(|&&p| p.descriptor().canonical_iri.iri == iri)
+        .copied()
 }

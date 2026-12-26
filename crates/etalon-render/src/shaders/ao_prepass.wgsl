@@ -71,11 +71,7 @@ fn nearest_base_color_texel(uv: vec2<f32>, rho: f32) -> vec3<i32> {
     }
     if (wrap_t == 2u) { wrapped.y = wrapped.y - floor(wrapped.y); }
     let dims = textureDimensions(base_color_map, 0);
-    var level = 0u;
-    if ((record & 7u) == 2u && textureNumLevels(base_color_map) > 1u) {
-        let lod = clamp(log2(max(rho, 0.000001)), 0.0, f32(textureNumLevels(base_color_map) - 1u));
-        level = u32(floor(lod + 0.5));
-    }
+    let level = 0u;
     let level_dims = max(dims >> vec2<u32>(level), vec2<u32>(1u));
     let pixel = min(vec2<u32>(floor(wrapped * vec2<f32>(level_dims))), level_dims - vec2<u32>(1u));
     return vec3<i32>(vec2<i32>(pixel), i32(level));
@@ -191,10 +187,11 @@ fn vertex_main(
     @builtin(instance_index) instance_index: u32
 ) -> Output {
     var output: Output;
-    let instance_model = model * mesh_instances[instance_index].world_from_local;
+    let instance = mesh_instances[instance_index];
+    let instance_model = model * instance.world_from_local;
     let world_position = (instance_model * vec4<f32>(position, 1.0)).xyz;
     output.position = camera.view_projection * vec4<f32>(world_position, 1.0);
-    output.normal = normalize((instance_model * vec4<f32>(normal, 0.0)).xyz);
+    output.normal = normalize((model * vec4<f32>(instance.normal_from_local * normal, 0.0)).xyz);
     output.world_position = world_position;
     output.color = color;
     output.uv0 = uv0;

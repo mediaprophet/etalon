@@ -98,14 +98,12 @@ fn evaluate_sggx_ground_brdf(
     let turgor = sggx.view_pos.w;
     let matted = sggx.fiber_tangent.w;
 
-    var effective_tangent = sggx.fiber_tangent.xyz;
-    if (matted > 0.2) {
-        // Flattened horizontally by vehicle/feet
-        effective_tangent = normalize(vec3<f32>(effective_tangent.x, 0.05, effective_tangent.z));
-    } else if (turgor < 0.25) {
-        // Wilted droop: isotropic spread
-        effective_tangent = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.7, 0.1, 0.7), 1.0 - turgor * 4.0));
-    }
+    let base_tangent = normalize(max(abs(sggx.fiber_tangent.xyz), vec3<f32>(1.0e-4, 1.0e-4, 1.0e-4)) * sign(sggx.fiber_tangent.xyz + vec3<f32>(1.0e-6)));
+    let wilt_weight = 1.0 - smoothstep(0.05, 0.30, turgor);
+    let trample_weight = smoothstep(0.15, 0.35, matted);
+    let wilted_tangent = normalize(mix(base_tangent, vec3<f32>(0.7, 0.1, 0.7), wilt_weight));
+    let flattened_tangent = normalize(vec3<f32>(base_tangent.x, 0.05, base_tangent.z));
+    let effective_tangent = normalize(mix(wilted_tangent, flattened_tangent, trample_weight));
 
     let sigma_v = sggx.roughness.x; // e.g. 0.15 (smooth along blade)
     let sigma_t = sggx.roughness.y; // e.g. 0.55 (rough across blade)
@@ -127,4 +125,29 @@ fn evaluate_sggx_ground_brdf(
     let diffuse_brdf = albedo * (1.0 / PI) * max(dot(terrain_normal, L), 0.0);
 
     return (diffuse_brdf + vec3<f32>(specular_brdf)) * sggx.light_dir.w;
+}
+
+fn evaluate_nilson_kuusk_gap_probability(
+    lai: f32,
+    clumping_omega: f32,
+    cos_theta: f32
+) -> f32 {
+    let mu = max(cos_theta, 0.05);
+    let g_ross = 0.5;
+    let tau = (g_ross * clamp(clumping_omega, 0.05, 1.5) * max(lai, 0.0)) / mu;
+    return clamp(exp(-tau), 0.0, 1.0);
+}
+
+fn evaluate_spectral_go_crown_transmittance(
+    lai: f32,
+    clumping_omega: f32,
+    cos_theta: f32,
+    single_scattering_albedo: vec3<f32>
+) -> vec3<f32> {
+    let mu = max(cos_theta, 0.05);
+    let g_ross = 0.5;
+    let tau_clumped = (g_ross * clamp(clumping_omega, 0.05, 1.5) * max(lai, 0.0)) / mu;
+    let omega = clamp(single_scattering_albedo, vec3<f32>(0.0), vec3<f32>(0.999));
+    let atten = sqrt(max(vec3<f32>(1.0) - omega, vec3<f32>(0.001)));
+    return clamp(exp(-tau_clumped * atten), vec3<f32>(0.0), vec3<f32>(1.0));
 }

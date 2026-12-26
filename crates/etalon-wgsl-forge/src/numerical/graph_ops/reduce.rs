@@ -7,11 +7,11 @@
 //! memory, and thread 0 writes the scalar result to `output[0]`. This is the RMSNorm
 //! variance (`Sum` of squares → `L2`/`Mean`) and softmax (`Max`, `Sum`) primitive.
 //!
-//! Certified the forge way: an exact CPU oracle ([`reduce_cpu`]), naga validation, and a
+//! Certified the forge way: an exact CPU oracle ([`reduce_cpu`]), prism validation, and a
 //! GPU differential test on the A2000 ([`reduce_gpu`] vs the oracle within f32 tolerance).
 
-use crate::numerical::ForgeError;
 use crate::numerical::ir::graph::RedKind;
+use crate::numerical::ForgeError;
 
 /// Entry-point name of the emitted reduce kernel.
 pub const REDUCE_ENTRY: &str = "reduce_main";
@@ -118,10 +118,10 @@ pub fn reduce_cpu(input: &[f32], op: RedKind) -> f32 {
 /// wgpu context, uploads `input` (0), a zeroed output (1) and `params=[n,0,0,0]` (2),
 /// dispatches one workgroup of `wg` threads, and returns `output[0]`.
 pub fn reduce_gpu(input: &[f32], op: RedKind) -> Result<f32, ForgeError> {
-    use crate::numerical::Schedule;
     use crate::numerical::execute::{
         BindingUsage, QualiaCompute, WgpuComputeContext, WgpuPipeline,
     };
+    use crate::numerical::Schedule;
 
     if input.is_empty() {
         return Err(ForgeError::GpuValidation(
@@ -183,7 +183,7 @@ mod tests {
     fn reduce_wgsl_validates_each_kind() {
         for op in [RedKind::Sum, RedKind::Mean, RedKind::Max, RedKind::L2] {
             let src = reduce_wgsl(op, 256);
-            let report = validate_wgsl(&src).expect("reduce WGSL must naga-validate");
+            let report = validate_wgsl(&src).expect("reduce WGSL must prism-validate");
             assert!(report.entry_points.iter().any(|e| e == REDUCE_ENTRY));
         }
     }

@@ -186,6 +186,30 @@ impl<R, P: Pod + Zeroable + Copy + Default> MeshSlabArenaGpu<R, P> {
         for lod in 0..4 {
             let idx_slice = lod_indices[lod];
             let count = idx_slice.len() as u32;
+            let (aabb_min, aabb_max) = if count > 0 && !vertices.is_empty() {
+                let mut min_p = [f32::INFINITY; 3];
+                let mut max_p = [f32::NEG_INFINITY; 3];
+                let mut any_valid = false;
+                for &vert_idx in idx_slice {
+                    if let Some(v) = vertices.get(vert_idx as usize) {
+                        for axis in 0..3 {
+                            min_p[axis] = min_p[axis].min(v.position[axis]);
+                            max_p[axis] = max_p[axis].max(v.position[axis]);
+                        }
+                        any_valid = true;
+                    }
+                }
+                if any_valid {
+                    (
+                        [min_p[0], min_p[1], min_p[2], 0.0],
+                        [max_p[0], max_p[1], max_p[2], 0.0],
+                    )
+                } else {
+                    ([0.0; 4], [0.0; 4])
+                }
+            } else {
+                ([0.0; 4], [0.0; 4])
+            };
             if count > 0 {
                 let i_byte_offset = u64::from(cursor) * std::mem::size_of::<u32>() as u64;
                 queue.write_buffer(
@@ -199,23 +223,26 @@ impl<R, P: Pod + Zeroable + Copy + Default> MeshSlabArenaGpu<R, P> {
                 index_count: count,
                 base_vertex: base_vertex as i32,
                 rep_kind: lod_rep_kinds[lod],
+                aabb_min,
+                aabb_max,
             };
             cursor += count;
         }
 
         let entry = ResidentAssetEntry {
+            lod_slices,
+            impostor_atlas_uv: [0.0, 0.0, 1.0, 1.0],
+            bounding_sphere,
+            surfel_slice_offset: 0,
+            surfel_count: 0,
+            sdf_brick_offset: 0,
             asset_id,
             proc_header_index,
             eont_header_index,
-            surfel_slice_offset: 0,
-            surfel_count: 0,
             impostor_atlas_layer: 0,
             flags: 1 | if skin_attrs.is_some() { 4 } else { 0 },
             total_vertex_offset: base_vertex,
             total_vertex_count: v_count,
-            reserved_u32: 0,
-            bounding_sphere,
-            lod_slices,
         };
         self.assets[slot] = entry;
         self.asset_count += 1;
@@ -226,5 +253,35 @@ impl<R, P: Pod + Zeroable + Copy + Default> MeshSlabArenaGpu<R, P> {
             bytemuck::bytes_of(&entry),
         );
         Some(slot as u32)
+    }
+
+    /// Binds a resident `.10d` `MAGIC_IMPO` hemi-octahedral impostor atlas layer and UV transform
+    /// to an already-registered asset slot and mirrors the updated 256-byte entry to the GPU table.
+    pub fn register_impostor_binding(
+        &mut self,
+        queue: &etalon::Queue,
+        slot: u32,
+        impostor_atlas_layer: u16,
+        impostor_atlas_uv: [f32; 4],
+    ) -> bool {
+        let idx = slot as usize;
+        if idx >= self.asset_count as usize
+            || idx >= MAX_SLAB_RESIDENT_ASSETS
+            || idx >= self.descriptor.max_assets as usize
+        {
+            return false;
+        }
+        if !impostor_atlas_uv.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        self.assets[idx].impostor_atlas_layer = impostor_atlas_layer;
+        self.assets[idx].impostor_atlas_uv = impostor_atlas_uv;
+        let entry_offset = (idx * std::mem::size_of::<ResidentAssetEntry>()) as u64;
+        queue.write_buffer(
+            &self.asset_table_buffer,
+            entry_offset,
+            bytemuck::bytes_of(&self.assets[idx]),
+        );
+        true
     }
 }

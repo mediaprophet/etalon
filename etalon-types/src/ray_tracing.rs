@@ -159,7 +159,7 @@ bitflags::bitflags!(
     #[cfg_attr(feature = "serde", serde(transparent))]
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub struct AccelerationStructureGeometryFlags: u8 {
-        /// Is OPAQUE (is there no alpha test) recommended as currently in naga there is no
+        /// Is OPAQUE (is there no alpha test) recommended as currently in prism there is no
         /// candidate intersections yet so currently BLASes without this flag will not have hits.
         /// Not enabling this makes the BLAS unable to be interacted with in WGSL.
         const OPAQUE = 1 << 0;

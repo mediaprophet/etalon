@@ -22,48 +22,70 @@ struct DielectricVolumeIop {
 const PI: f32 = 3.14159265359;
 const TWO_PI: f32 = 6.28318530718;
 
-// Wavelength standards in micrometers for Cauchy dispersion: Red (0.650 μm), Green (0.532 μm), Blue (0.450 μm).
+// Wavelength standards in micrometers for Cauchy dispersion & mantissa-safe phase evaluation:
+// Red (0.650 um), Green (0.532 um), Blue (0.450 um).
 const LAMBDA_RGB_UM: vec3<f32> = vec3<f32>(0.650, 0.532, 0.450);
-// Wavelength standards in meters for EMF phase shifts.
-const LAMBDA_RGB_M: vec3<f32> = vec3<f32>(650.0e-9, 532.0e-9, 450.0e-9);
 
-// Cauchy dispersion: n(λ) = A + B / λ² (λ in micrometers).
+// Cauchy dispersion: n(lambda) = A + B / lambda^2 (lambda in micrometers; all intermediates < 16.0).
 fn cauchy_dispersion(A: f32, B: f32) -> vec3<f32> {
-    let inv_sq = 1.0 / (LAMBDA_RGB_UM * LAMBDA_RGB_UM);
-    return vec3<f32>(A + B * inv_sq.x, A + B * inv_sq.y, A + B * inv_sq.z);
+    let inv_sq = vec3<f32>(1.0) / (LAMBDA_RGB_UM * LAMBDA_RGB_UM);
+    return fma(vec3<f32>(B), inv_sq, vec3<f32>(A));
 }
 
-// Henyey-Greenstein particulate scattering phase function p(θ).
-// For forward-peaked suspended silt/clay, g ≈ 0.85–0.92.
+// 4-lane Hero-Wavelength Cauchy dispersion n(lambda) = A + B * lambda_um^-2 + C * lambda_um^-4.
+fn cauchy_dispersion4_um(lambdas_nm: vec4<f32>, A: f32, B_um2: f32, C_um4: f32) -> vec4<f32> {
+    let wl_um = max(lambdas_nm * 1.0e-3, vec4<f32>(0.20));
+    let inv2 = vec4<f32>(1.0) / (wl_um * wl_um);
+    return fma(fma(vec4<f32>(C_um4), inv2, vec4<f32>(B_um2)), inv2, vec4<f32>(A));
+}
+
+// Henyey-Greenstein particulate scattering phase function p(theta).
+// For forward-peaked suspended silt/clay, g in [0.85, 0.92].
 fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
     let g2 = g * g;
-    let denom = 1.0 + g2 - 2.0 * g * cos_theta;
-    return (1.0 - g2) / (4.0 * PI * pow(max(denom, 0.0001), 1.5));
+    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 0.0001);
+    return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
 }
 
-// Total beam attenuation coefficient c(λ) = a(λ) + b_r(λ) + b_m(λ).
+// Total beam attenuation coefficient c(lambda) = a(lambda) + b_r(lambda) + b_m(lambda).
 fn beam_attenuation_coeff(iop: DielectricVolumeIop) -> vec3<f32> {
     return iop.absorption_coeff + iop.rayleigh_scattering + iop.mie_scattering.xyz;
 }
 
-// Beer-Lambert volume transmittance T(d) = exp(-c(λ) * d).
+// Beer-Lambert volume transmittance T(d) = exp(-c(lambda) * d).
 fn beer_lambert_transmittance(c: vec3<f32>, distance_m: f32) -> vec3<f32> {
     return exp(-c * max(distance_m, 0.0));
 }
 
-// Continuous EMF phase shift Δϕ = (2π / λ) * n(λ) * d (in radians, modulo 2π).
+fn beer_lambert_transmittance4(sigma_ext: vec4<f32>, distance_m: f32) -> vec4<f32> {
+    return exp(-max(sigma_ext, vec4<f32>(0.0)) * max(distance_m, 0.0));
+}
+
+// Continuous EMF phase shift Delta_phi = (2*pi / lambda) * n(lambda) * d (modulo 2*pi).
+// Uses two-stage meter -> millimeter -> micrometer fractional reduction so f32/mobile GPUs
+// preserve sub-wavelength phase precision even across >100 m optical paths.
 fn emf_phase_shift(ior: vec3<f32>, distance_m: f32) -> vec3<f32> {
-    let phi = (TWO_PI / LAMBDA_RGB_M) * ior * distance_m;
-    return fract(phi / TWO_PI) * TWO_PI;
+    let opd_mm = fract(ior * max(distance_m, 0.0) * 1000.0);
+    let cycles = fract((opd_mm * 1000.0) / LAMBDA_RGB_UM);
+    return cycles * TWO_PI;
+}
+
+fn emf_phase_shift4_um(lambdas_nm: vec4<f32>, ior4: vec4<f32>, distance_m: f32) -> vec4<f32> {
+    let wl_um = max(lambdas_nm * 1.0e-3, vec4<f32>(0.20));
+    let opd_mm = fract(ior4 * max(distance_m, 0.0) * 1000.0);
+    return fract((opd_mm * 1000.0) / wl_um) * TWO_PI;
 }
 
 // Wavelength-dependent Schlick Fresnel reflectance with chromatic dispersion.
 fn spectral_schlick_fresnel(cos_theta: f32, ior: vec3<f32>) -> vec3<f32> {
-    // Air-to-dielectric base reflectance F0 = ((n - 1) / (n + 1))²
-    let f0 = ((ior - vec3<f32>(1.0)) / (ior + vec3<f32>(1.0))) * ((ior - vec3<f32>(1.0)) / (ior + vec3<f32>(1.0)));
+    let num = ior - vec3<f32>(1.0);
+    let den = max(ior + vec3<f32>(1.0), vec3<f32>(1.0e-4));
+    let r = num / den;
+    let f0 = r * r;
     let omc = clamp(1.0 - cos_theta, 0.0, 1.0);
-    let omc5 = pow(omc, 5.0);
-    return f0 + (vec3<f32>(1.0) - f0) * omc5;
+    let omc2 = omc * omc;
+    let omc5 = omc2 * omc2 * omc;
+    return fma(vec3<f32>(1.0) - f0, vec3<f32>(omc5), f0);
 }
 
 // Volumetric Subsurface In-Scattering (Backscatter Veil).

@@ -40,7 +40,7 @@ tracy-client = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 bincode = { workspace = true, features = ["serde"] }
 bytemuck.workspace = true
-naga = { workspace = true, features = [
+prism = { workspace = true, features = [
     "deserialize",
     "serialize",
     "wgsl-in",
@@ -52,7 +52,7 @@ naga = { workspace = true, features = [
     "glsl-out",
     "wgsl-out",
 ] }
-naga-test = { workspace = true, features = [] }
+prism-test = { workspace = true, features = [] }
 nanorand.workspace = true
 pollster.workspace = true
 rayon.workspace = true

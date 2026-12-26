@@ -38,7 +38,7 @@
 //!
 //! Every df64 algorithm (Veltkamp split, Dekker `two_prod`, Knuth `two_sum`) relies on
 //! each f32 `+`/`-`/`*` rounding exactly once, with no algebraic reassociation. Some GPU
-//! shader toolchains break that: on the naga→SPIR-V→NVIDIA-Vulkan path on this hardware,
+//! shader toolchains break that: on the prism→SPIR-V→NVIDIA-Vulkan path on this hardware,
 //! the compiler simplifies `c - (c - a)` to `a` (and an fma-based residual `fma(x,y,-(x*y))`
 //! to `0`), which collapses the residual (lo) terms — df64 then silently degrades to f32
 //! (~2e-7 error) instead of ~double precision. Switching `two_prod` from `fma` to the
@@ -64,8 +64,8 @@ pub const GEMM_DF64_WGSL: &str = r#"@group(0) @binding(0) var<storage, read> a: 
 fn quick_two_sum(x: f32, y: f32) -> vec2<f32> { let s = x + y; let e = y - (s - x); return vec2<f32>(s, e); }
 fn two_sum(x: f32, y: f32) -> vec2<f32> { let s = x + y; let v = s - x; let e = (x - (s - v)) + (y - v); return vec2<f32>(s, e); }
 // Veltkamp split of an f32 into two 12-bit halves (factor 2^12+1 = 4097). Uses only
-// IEEE +/-/* that naga preserves, so it does NOT depend on a fused fma (WGSL `fma`
-// does not reliably lower to a true single-rounding FMA on the naga->SPIR-V->NVIDIA
+// IEEE +/-/* that prism preserves, so it does NOT depend on a fused fma (WGSL `fma`
+// does not reliably lower to a true single-rounding FMA on the prism->SPIR-V->NVIDIA
 // path, which silently collapses an fma-based two_prod residual to ~0 = f32 precision).
 fn split(a: f32) -> vec2<f32> { let c = 4097.0 * a; let hi = c - (c - a); let lo = a - hi; return vec2<f32>(hi, lo); }
 // Dekker TwoProduct: exact product as (p, e) with no fma. p = round(x*y); e = the
@@ -97,13 +97,13 @@ mod tests {
     use super::*;
     use crate::numerical::validate::validate_wgsl;
 
-    /// The df64 GEMM source must naga-validate with `gemm_df64` as its entry point.
+    /// The df64 GEMM source must prism-validate with `gemm_df64` as its entry point.
     /// This pins that the `vec2<f32>` hi/lo helpers (`two_sum`/`two_prod` and the
     /// `df_add`/`df_mul` pair-arithmetic, including the `fma` error term) parse and
-    /// type-check under naga — independently of any GPU adapter being present.
+    /// type-check under prism — independently of any GPU adapter being present.
     #[test]
     fn gemm_df64_wgsl_validates() {
-        let report = validate_wgsl(GEMM_DF64_WGSL).expect("df64 GEMM WGSL must naga-validate");
+        let report = validate_wgsl(GEMM_DF64_WGSL).expect("df64 GEMM WGSL must prism-validate");
         assert!(
             report.entry_points.iter().any(|e| e == GEMM_DF64_ENTRY),
             "validated module must expose the {GEMM_DF64_ENTRY} entry point; got {:?}",

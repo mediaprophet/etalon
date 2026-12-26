@@ -1,4 +1,4 @@
-//! Naga module validation, native compiler validation, and CPU oracle drift checking.
+//! Prism module validation, native compiler validation, and CPU oracle drift checking.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ pub struct ValidationReport {
     pub source_hash: String,
     pub entry_points: Vec<String>,
     pub binding_count: usize,
-    pub naga_validated: bool,
+    pub prism_validated: bool,
     pub native_tool_validated: Option<String>,
 }
 
@@ -44,15 +44,15 @@ impl ComparisonReport {
     }
 }
 
-/// Validates a WGSL module via Naga's front-end parser and IR validator.
+/// Validates a WGSL module via Prism's front-end parser and IR validator.
 pub fn validate_wgsl(source: &str) -> Result<ValidationReport, ForgeError> {
-    #[cfg(feature = "naga-validate")]
+    #[cfg(feature = "prism-validate")]
     {
-        let module = naga::front::wgsl::parse_str(source)
+        let module = prism::front::wgsl::parse_str(source)
             .map_err(|error| ForgeError::WgslParse(error.emit_to_string(source)))?;
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
         );
         validator
             .validate(&module)
@@ -73,23 +73,23 @@ pub fn validate_wgsl(source: &str) -> Result<ValidationReport, ForgeError> {
             source_hash: blake3::hash(source.as_bytes()).to_hex().to_string(),
             entry_points,
             binding_count,
-            naga_validated: true,
+            prism_validated: true,
             native_tool_validated: None,
         })
     }
-    #[cfg(not(feature = "naga-validate"))]
+    #[cfg(not(feature = "prism-validate"))]
     {
         Ok(ValidationReport {
             source_hash: blake3::hash(source.as_bytes()).to_hex().to_string(),
             entry_points: Vec::new(),
             binding_count: 0,
-            naga_validated: false,
+            prism_validated: false,
             native_tool_validated: None,
         })
     }
 }
 
-/// Certifies a WGSL kernel source string via Naga validation.
+/// Certifies a WGSL kernel source string via Prism validation.
 pub fn certify_kernel(source: &str) -> Result<ValidationReport, ForgeError> {
     validate_wgsl(source)
 }
@@ -180,7 +180,7 @@ pub fn validate_native(
         source_hash: blake3::hash(source.as_bytes()).to_hex().to_string(),
         entry_points,
         binding_count,
-        naga_validated: false,
+        prism_validated: false,
         native_tool_validated: Some(tool_name.to_string()),
     })
 }

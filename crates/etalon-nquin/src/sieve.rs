@@ -73,16 +73,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nquin_warp_scan_wgsl_parses_and_validates_in_naga() {
-        let module = naga::front::wgsl::parse_str(NQUIN_WARP_SCAN_WGSL)
+    fn nquin_warp_scan_wgsl_parses_and_validates_in_prism() {
+        let module = prism::front::wgsl::parse_str(NQUIN_WARP_SCAN_WGSL)
             .expect("nquin_warp_scan.wgsl must parse cleanly");
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
+        let mut validator = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::empty(),
         );
         validator
             .validate(&module)
-            .expect("nquin_warp_scan.wgsl must validate cleanly through naga");
+            .expect("nquin_warp_scan.wgsl must validate cleanly through prism");
     }
 
     #[test]

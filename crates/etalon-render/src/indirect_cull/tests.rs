@@ -25,18 +25,21 @@ fn make_test_asset() -> ResidentAssetEntry {
         index_count: 3000,
         base_vertex: 0,
         rep_kind: 0,
+        ..Default::default()
     };
     entry.lod_slices[1] = SubmeshSlice {
         first_index: 3000,
         index_count: 1200,
         base_vertex: 0,
         rep_kind: 0,
+        ..Default::default()
     };
     entry.lod_slices[2] = SubmeshSlice {
         first_index: 4200,
         index_count: 360,
         base_vertex: 0,
         rep_kind: 0,
+        ..Default::default()
     };
     entry
 }

@@ -245,8 +245,39 @@ impl<R> OutputChain<R> {
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&params));
     }
 
+    /// Configures late-stage CIE 1931 XYZ -> Rec.2020 -> AgX / ACES / ST.2084 PQ presentation (`OUT-01`).
+    /// `cie_xyz_space_mode`: `0.0` = linear sRGB input, `1.0` = CIE XYZ -> Rec.2020 -> AgX,
+    /// `2.0` = CIE XYZ -> Rec.2020 -> ACES, `3.0` = CIE XYZ -> Rec.2020 -> ST.2084 PQ HDR10.
+    pub fn set_cie_xyz_wide_gamut_mode(
+        &mut self,
+        queue: &etalon::Queue,
+        cie_xyz_space_mode: f32,
+        dither_strength: f32,
+    ) {
+        let params = OutputParams {
+            exposure_scale: self.exposure_scale,
+            surface_is_srgb: if self.surface_is_srgb { 1.0 } else { 0.0 },
+            _padding: [1.0, dither_strength.max(0.0)],
+            white_balance_gains: self.white_balance_gains,
+            _padding2: cie_xyz_space_mode.max(0.0),
+        };
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&params));
+    }
+
     /// `composite`.
     pub fn composite(&self, encoder: &mut etalon::CommandEncoder, target: &etalon::TextureView) {
+        self.composite_profiled(encoder, target, None);
+    }
+
+    /// Executes the final fullscreen-triangle presentation pass with optional hardware `TIMESTAMP_QUERY` profiling.
+    pub fn composite_profiled(
+        &self,
+        encoder: &mut etalon::CommandEncoder,
+        target: &etalon::TextureView,
+        profiler: Option<&mut crate::gpu_timestamp_profiler::GpuTimestampProfiler>,
+    ) {
+        let timestamp_writes =
+            profiler.and_then(|p| p.allocate_render_pass_writes("qualia-sdr-output"));
         let mut pass = encoder.begin_render_pass(&etalon::RenderPassDescriptor {
             label: Some("qualia-sdr-output"),
             color_attachments: &[Some(etalon::RenderPassColorAttachment {
@@ -261,7 +292,7 @@ impl<R> OutputChain<R> {
             depth_stencil_attachment: None,
             occlusion_query_set: None,
             multiview_mask: None,
-            timestamp_writes: None,
+            timestamp_writes,
         });
         pass.set_pipeline(&self.composite_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);

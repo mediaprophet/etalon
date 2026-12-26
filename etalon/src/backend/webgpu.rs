@@ -1933,7 +1933,7 @@ impl WebDevice {
 
 #[cfg(feature = "glsl")]
 pub(crate) fn glsl_to_compilation_info(
-    value: naga::error::ShaderError<naga::front::glsl::ParseErrors>,
+    value: prism::error::ShaderError<prism::front::glsl::ParseErrors>,
 ) -> wgt::CompilationInfo {
     use alloc::string::ToString;
     let messages = value
@@ -1943,7 +1943,7 @@ pub(crate) fn glsl_to_compilation_info(
         .map(|err| wgt::CompilationMessage {
             message: err.to_string(),
             message_type: wgt::CompilationMessageType::Error,
-            location: err.location(&value.source).map(naga_to_source_location),
+            location: err.location(&value.source).map(prism_to_source_location),
         })
         .collect();
     wgt::CompilationInfo { messages }
@@ -1951,7 +1951,7 @@ pub(crate) fn glsl_to_compilation_info(
 
 #[cfg(feature = "spirv")]
 pub(crate) fn spirv_to_compilation_info(
-    value: naga::error::ShaderError<naga::front::spv::Error>,
+    value: prism::error::ShaderError<prism::front::spv::Error>,
 ) -> wgt::CompilationInfo {
     use alloc::{string::ToString, vec};
     wgt::CompilationInfo {
@@ -1963,10 +1963,10 @@ pub(crate) fn spirv_to_compilation_info(
     }
 }
 
-#[cfg(naga)]
-pub(crate) fn naga_to_compilation_info(
-    value: crate::naga::error::ShaderError<
-        crate::naga::WithSpan<crate::naga::valid::ValidationError>,
+#[cfg(prism)]
+pub(crate) fn prism_to_compilation_info(
+    value: crate::prism::error::ShaderError<
+        crate::prism::WithSpan<crate::prism::valid::ValidationError>,
     >,
 ) -> wgt::CompilationInfo {
     use alloc::{string::ToString, vec};
@@ -1977,13 +1977,13 @@ pub(crate) fn naga_to_compilation_info(
             location: value
                 .inner
                 .location(&value.source)
-                .map(naga_to_source_location),
+                .map(prism_to_source_location),
         }],
     }
 }
 
-#[cfg(naga)]
-fn naga_to_source_location(value: crate::naga::SourceLocation) -> wgt::SourceLocation {
+#[cfg(prism)]
+fn prism_to_source_location(value: crate::prism::SourceLocation) -> wgt::SourceLocation {
     wgt::SourceLocation {
         length: value.length,
         offset: value.offset,
@@ -2022,9 +2022,9 @@ impl dispatch::DeviceInterface for WebDevice {
         let shader_module_result = match desc.source {
             #[cfg(feature = "spirv")]
             crate::ShaderSource::SpirV(ref spv) => {
-                use naga::front;
+                use prism::front;
 
-                let options = naga::front::spv::Options {
+                let options = prism::front::spv::Options {
                     adjust_coordinate_space: false,
                     strict_capabilities: true,
                     block_ctx_dump_prefix: None,
@@ -2033,7 +2033,7 @@ impl dispatch::DeviceInterface for WebDevice {
                 spv_parser
                     .parse()
                     .map_err(|inner| {
-                        spirv_to_compilation_info(naga::error::ShaderError {
+                        spirv_to_compilation_info(prism::error::ShaderError {
                             source: String::new(),
                             label: desc.label.map(|s| s.to_string()),
                             inner: Box::new(inner),
@@ -2056,7 +2056,7 @@ impl dispatch::DeviceInterface for WebDevice {
                 stage,
                 defines,
             } => {
-                use naga::front;
+                use prism::front;
 
                 // Parse the given shader code and store its representation.
                 let options = front::glsl::Options {
@@ -2070,7 +2070,7 @@ impl dispatch::DeviceInterface for WebDevice {
                 parser
                     .parse(&options, shader)
                     .map_err(|inner| {
-                        glsl_to_compilation_info(naga::error::ShaderError {
+                        glsl_to_compilation_info(prism::error::ShaderError {
                             source: shader.to_string(),
                             label: desc.label.map(|s| s.to_string()),
                             inner: Box::new(inner),
@@ -2097,8 +2097,8 @@ impl dispatch::DeviceInterface for WebDevice {
                     },
                 ))
             }
-            #[cfg(feature = "naga-ir")]
-            crate::ShaderSource::Naga(ref module) => {
+            #[cfg(feature = "prism-ir")]
+            crate::ShaderSource::Prism(ref module) => {
                 validate_transformed_shader_module(module, "", &desc).map(|v| {
                     (
                         v,
@@ -2113,24 +2113,24 @@ impl dispatch::DeviceInterface for WebDevice {
             }
         };
 
-        #[cfg(naga)]
+        #[cfg(prism)]
         fn validate_transformed_shader_module(
-            module: &naga::Module,
+            module: &prism::Module,
             source: &str,
             desc: &crate::ShaderModuleDescriptor<'_>,
         ) -> Result<webgpu_sys::GpuShaderModuleDescriptor, crate::CompilationInfo> {
-            use naga::{back, valid};
+            use prism::{back, valid};
             let mut validator =
                 valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all());
             let module_info = validator.validate(module).map_err(|err| {
-                naga_to_compilation_info(naga::error::ShaderError {
+                prism_to_compilation_info(prism::error::ShaderError {
                     source: source.to_string(),
                     label: desc.label.map(|s| s.to_string()),
                     inner: err,
                 })
             })?;
 
-            let writer_flags = naga::back::wgsl::WriterFlags::empty();
+            let writer_flags = prism::back::wgsl::WriterFlags::empty();
             let wgsl_text = back::wgsl::write_string(module, &module_info, writer_flags).unwrap();
             Ok(webgpu_sys::GpuShaderModuleDescriptor::new(
                 wgsl_text.as_str(),

@@ -183,7 +183,7 @@ pub enum RequestDeviceError {
     Other(String),
 }
 
-pub use naga_types::wgsl::language_extension::ImplementedLanguageExtension;
+pub use prism_types::wgsl::language_extension::ImplementedLanguageExtension;
 
 /// Describes a pipeline creation error.
 ///

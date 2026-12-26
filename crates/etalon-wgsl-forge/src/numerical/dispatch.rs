@@ -35,7 +35,7 @@
 //!
 //! So a non-NVIDIA GPU can get real f64 *acceleration* (tier 2) instead of dropping
 //! straight to the CPU — **but only where the adapter's WGSL float arithmetic preserves
-//! the df64 error-free transforms.** Many drivers (incl. the naga→SPIR-V→NVIDIA-Vulkan
+//! the df64 error-free transforms.** Many drivers (incl. the prism→SPIR-V→NVIDIA-Vulkan
 //! path) reassociate floats (`c - (c - a)` → `a`, `fma(x,y,-(x*y))` → `0`), which
 //! silently collapses df64 to f32 precision. WGSL exposes no portable way to forbid
 //! that, so tier 2 is gated on a runtime precision probe (`df64_usable`): df64 runs
@@ -372,7 +372,7 @@ pub fn gemm_f64(
 
     // Tier 2: df64 (double-single) emulated-f64 in WGSL — but ONLY on adapters whose
     // WGSL float semantics actually preserve the error-free transforms. Many drivers
-    // (incl. the naga->SPIR-V->NVIDIA-Vulkan path) reassociate floats, collapsing the
+    // (incl. the prism->SPIR-V->NVIDIA-Vulkan path) reassociate floats, collapsing the
     // df64 residuals to ~0 (f32 precision); `df64_usable()` probes for that at runtime
     // so we never return f32-precision results dressed up as f64 — we drop to the CPU
     // floor (exact f64) instead.
@@ -392,7 +392,7 @@ pub fn gemm_f64(
 /// floats and silently collapse df64 to f32? Measured once, then cached.
 ///
 /// df64 (double-single) is correct only where each f32 `+`/`-`/`*` rounds per IEEE
-/// without reassociation. Some drivers — notably the naga->SPIR-V->NVIDIA-Vulkan path
+/// without reassociation. Some drivers — notably the prism->SPIR-V->NVIDIA-Vulkan path
 /// on this hardware — algebraically simplify `c - (c - a)` to `a` and `fma(x,y,-(x*y))`
 /// to `0`, which destroys the residual (lo) terms. WGSL exposes no portable way to
 /// forbid that, so we MEASURE it: run a tiny df64 GEMM whose exact f64 result differs
@@ -426,7 +426,7 @@ fn df64_usable() -> bool {
 /// actually compute, or does it return zeros? Measured once, then cached — the f32 mirror
 /// of `df64_usable`.
 ///
-/// The coopmat kernels are correct and naga-validated, but on wgpu 29.0.3 the
+/// The coopmat kernels are correct and prism-validated, but on wgpu 29.0.3 the
 /// `coopMultiplyAdd` is a no-op that returns all-zeros (gfx-rs/wgpu #9741: coopmat emits
 /// Device-scope SPIR-V memory ops invalid unless `vulkanMemoryModelDeviceScope` is
 /// auto-enabled at device creation — fixed on `main` after 29.0.3, the newest crates.io
@@ -1739,7 +1739,7 @@ mod tests {
     ///   - where the probe reports usable, the direct df64 GEMM is genuinely f64-precise;
     ///   - regardless, `gemm_f64` lands within f64 tolerance via the best working path
     ///     (df64 if usable, else native CUDA-f64, else the exact CPU floor).
-    /// On the naga->SPIR-V->NVIDIA-Vulkan path here, the probe reports NOT usable (the
+    /// On the prism->SPIR-V->NVIDIA-Vulkan path here, the probe reports NOT usable (the
     /// driver reassociates floats), so df64 is correctly skipped and CUDA/CPU is used.
     #[test]
     #[serial_test::serial(gpu)]

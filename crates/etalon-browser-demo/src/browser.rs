@@ -13,7 +13,7 @@ const CASES: &[(&str, &str, bool)] = &[
     ),
     (
         "forge-determinism",
-        "WGSL Forge deterministic emission and Naga validation (WASM CPU)",
+        "WGSL Forge deterministic emission and Prism validation (WASM CPU)",
         false,
     ),
     ("empty-error-scope", "Empty validation error scope", true),

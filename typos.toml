@@ -9,7 +9,7 @@ extend-exclude = [
     '*.spvasm',
     'etalon/src/documentation/images/big-picture.xml',
     # This test has weird pattern-derived variable names.
-    'naga/tests/in/wgsl/abstract-types-builtins.wgsl',
+    'prism/tests/in/wgsl/abstract-types-builtins.wgsl',
     '*.excalidraw',
 ]
 
@@ -23,10 +23,33 @@ extend-ignore-re = ['\b[0-9a-f]{9,40}\b', '(?m)^[*_]User prompt:.*$']
 
 [default.extend-words]
 # Things that aren't typos
+aci = "aci"
+aimd = "aimd"
 consts = "consts"
 lod = "lod"
 metalness = "metalness"
 ND = "ND"
+FIEL = "FIEL"
+numer = "numer"
+thr = "thr"
+ACN = "ACN"
+acn = "acn"
+iz = "iz"
+abd = "abd"
+ot = "ot"
+scap = "scap"
+setp = "setp"
+iy = "iy"
+BA = "BA"
+ALOG = "ALOG"
+alog = "alog"
+abl = "abl"
+ABL = "ABL"
+toi = "toi"
+matric = "matric"
+MOR = "MOR"
+thi = "thi"
+mis = "mis"
 
 # A DXC command line argument
 Fo = "Fo"
@@ -40,6 +63,36 @@ CLL = "CLL"
 # Usernames
 Healthire = "Healthire"
 REASY = "REASY"
+
+[default.extend-identifiers]
+aci = "aci"
+aimd = "aimd"
+FIEL = "FIEL"
+numer = "numer"
+thr = "thr"
+ACN = "ACN"
+acn = "acn"
+iz = "iz"
+abd = "abd"
+ot = "ot"
+scap = "scap"
+setp = "setp"
+iy = "iy"
+BA = "BA"
+ALOG = "ALOG"
+alog = "alog"
+abl = "abl"
+ABL = "ABL"
+toi = "toi"
+matric = "matric"
+MOR = "MOR"
+thi = "thi"
+Fo = "Fo"
+SEH = "SEH"
+CLL = "CLL"
+Healthire = "Healthire"
+REASY = "REASY"
+mis = "mis"
 
 [type.rust.extend-identifiers]
 ba = "ba"

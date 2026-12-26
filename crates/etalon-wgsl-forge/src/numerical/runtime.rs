@@ -29,10 +29,10 @@ use std::path::PathBuf;
 use super::emit::{compile_hlsl_to_spirv, compile_hlsl_to_spirv_cached};
 use super::execute::{BindingUsage, QualiaCompute, WgpuComputeContext, WgpuPipeline};
 use super::oracle::{
-    FftParams, GemmParams, GemvParams, TERNARY_CODES_PER_WORD, TernaryGemvParams, TopKParams,
+    FftParams, GemmParams, GemvParams, TernaryGemvParams, TopKParams, TERNARY_CODES_PER_WORD,
 };
 use super::{
-    BuiltinKernel, ForgeError, ManifestCache, Schedule, TargetBackend, emit_shader, validate_wgsl,
+    emit_shader, validate_wgsl, BuiltinKernel, ForgeError, ManifestCache, Schedule, TargetBackend,
 };
 
 /// A ready-to-use handle for running certified forge kernels on real data.
@@ -60,7 +60,9 @@ impl ForgeRuntime {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn prepared_device(&self) -> etalon_resources::provider_scope::PreparedDevice {
         etalon_resources::provider_scope::PreparedDevice {
-            device: self.context.device.clone(), queue: self.context.queue.clone(), caps: self.context.provider_caps.clone(),
+            device: self.context.device.clone(),
+            queue: self.context.queue.clone(),
+            caps: self.context.provider_caps.clone(),
         }
     }
     /// Build the GPU context, optionally attaching a manifest-cache directory for
@@ -97,7 +99,7 @@ impl ForgeRuntime {
     }
 
     /// Emit + compile a kernel using the configured backend. When `backend` is
-    /// `Wgsl` this is the standard path (emit WGSL → naga validate → wgpu
+    /// `Wgsl` this is the standard path (emit WGSL → prism validate → wgpu
     /// pipeline). When `backend` is `Hlsl` this emits HLSL, compiles to SPIR-V
     /// via DXC, and feeds the SPIR-V into the same wgpu pipeline — reusing the
     /// entire buffer/slab/dispatch bridge.
@@ -129,8 +131,8 @@ impl ForgeRuntime {
                     ))
                 }
             }
-            // SPIR-V: emit via naga → patch workgroup size → compile through
-            // wgpu's ShaderSource::SpirV path. This skips the naga parse +
+            // SPIR-V: emit via prism → patch workgroup size → compile through
+            // wgpu's ShaderSource::SpirV path. This skips the prism parse +
             // validate at runtime (the SPIR-V is pre-compiled) and enables
             // workgroup-size specialization via binary patching.
             TargetBackend::Spirv => {
@@ -140,7 +142,7 @@ impl ForgeRuntime {
                 WgpuPipeline::compile_spirv(&self.context, &spirv_bytes, &kernel.entry_point)
             }
             // MSL: compile through wgpu's Metal backend. wgpu on macOS accepts
-            // MSL source directly via ShaderSource::Wgsl (naga transpiles WGSL→MSL),
+            // MSL source directly via ShaderSource::Wgsl (prism transpiles WGSL→MSL),
             // but for pre-emitted MSL we use the Metal-specific path. On non-Apple
             // platforms MSL falls back to WGSL.
             TargetBackend::Msl => {
@@ -782,7 +784,7 @@ impl ForgeRuntime {
         Ok(out)
     }
 
-    /// Real-data causal scaled dot-product attention using certified Naga-validated WGSL kernel.
+    /// Real-data causal scaled dot-product attention using certified Prism-validated WGSL kernel.
     ///
     /// Wires GPU storage buffers matching [`synthesize_causal_attention`](super::synthesize_causal_attention):
     /// - binding 0: `query` (StorageRead, `[head_count * head_dim]`)
@@ -869,7 +871,7 @@ impl ForgeRuntime {
 ///
 /// Supported values: `wgsl` (default), `hlsl`, `spirv`, `ptx`, `msl`, `cuda-c`.
 /// HLSL has a wired execution bridge (HLSL → DXC → SPIR-V → wgpu).
-/// SPIR-V emits via naga's spv-out. PTX and CUDA-C emit source for CUDA driver
+/// SPIR-V emits via prism's spv-out. PTX and CUDA-C emit source for CUDA driver
 /// execution. MSL emits Metal Shading Language for Apple Silicon.
 /// Unrecognised values fall back to `wgsl`.
 fn forge_backend_from_env() -> TargetBackend {

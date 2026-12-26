@@ -61,6 +61,7 @@ pub(crate) use bitflags_independent_two_arg;
 /// Alternatively we also want to separate WebGPU features from native etalon features.
 macro_rules! bitflags_array {
         (
+            @no_from_internal_flags
             $(#[$outer:meta])*
             pub struct ($name:ident, $name_bits:ident): [$T:ty; $Len:expr];
 
@@ -404,13 +405,6 @@ macro_rules! bitflags_array {
                     }
                 }
 
-                /// Combines the flags from the internal flags into the entire flags struct
-                pub fn from_internal_flags($($lower_inner_name: $inner_name,)*) -> Self {
-                    Self {
-                        $($lower_inner_name,)*
-                    }
-                }
-
                 /// Returns an iterator over the set flags.
                 pub const fn iter(&self) -> bitflags::iter::Iter<$name> {
                     bitflags::iter::Iter::__private_const_new($name::FLAGS, *self, *self)
@@ -446,6 +440,45 @@ macro_rules! bitflags_array {
                     }
                 }
             )*
+        };
+        (
+            $(#[$outer:meta])*
+            pub struct ($name:ident, $name_bits:ident): [$T:ty; $Len:expr];
+
+            $(
+                $(#[$bit_outer:meta])*
+                $vis:vis struct $inner_name:ident $lower_inner_name:ident {
+                    $(
+                        $(#[doc $($args:tt)*])*
+                        const $Flag:tt = $value:expr;
+                    )*
+                }
+            )*
+        ) => {
+            $crate::bitflags_array! {
+                @no_from_internal_flags
+                $(#[$outer])*
+                pub struct ($name, $name_bits): [$T; $Len];
+
+                $(
+                    $(#[$bit_outer])*
+                    $vis struct $inner_name $lower_inner_name {
+                        $(
+                            $(#[doc $($args)*])*
+                            const $Flag = $value;
+                        )*
+                    }
+                )*
+            }
+
+            impl $name {
+                /// Combines the flags from the internal flags into the entire flags struct
+                pub fn from_internal_flags($($lower_inner_name: $inner_name,)*) -> Self {
+                    Self {
+                        $($lower_inner_name,)*
+                    }
+                }
+            }
         };
     }
 pub(crate) use bitflags_array;

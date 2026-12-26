@@ -10,19 +10,27 @@ publish = false
 description = "Deterministic shader generation, multi-target emission, and verification for Etalon"
 
 [features]
-default = ["std", "wgsl", "naga-validate"]
+default = ["std", "wgsl", "prism-validate"]
 std = []
 wgsl = []
-naga-validate = ["dep:naga", "naga/wgsl-in"]
+prism-validate = ["dep:prism", "prism/wgsl-in", "prism/spv-out", "prism/glsl-out"]
 dxc = []
 cuda = ["dep:cudarc"]
-runtime = ["dep:wgpu", "dep:etalon-resources", "dep:pollster", "dep:half", "dep:futures-channel", "dep:naga", "naga/spv-out"]
+runtime = [
+    "dep:wgpu",
+    "dep:etalon-resources",
+    "dep:pollster",
+    "dep:half",
+    "dep:futures-channel",
+    "dep:prism",
+    "prism/spv-out"
+]
 gpu-runtime = ["runtime"]
 gpu-native-dx12 = ["runtime", "wgpu/dx12"]
 
 [dependencies]
 etalon-signal = { path = "../etalon-signal" }
-naga = { workspace = true, optional = true, features = ["wgsl-in"] }
+prism = { workspace = true, optional = true, features = ["wgsl-in"] }
 blake3 = "1.5"
 bytemuck = { workspace = true, features = ["derive"] }
 hashbrown = { workspace = true }
@@ -32,12 +40,21 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 thiserror = "2.0.21"
 
-wgpu = { package = "etalon", path = "../../etalon", optional = true, default-features = false, features = ["std", "wgsl", "spirv"] }
+wgpu = { package = "etalon", path = "../../etalon", optional = true, default-features = false, features = [
+    "std",
+    "wgsl",
+    "spirv"
+] }
 etalon-resources = { path = "../etalon-resources", optional = true, features = ["device"] }
 pollster = { workspace = true, optional = true }
 half = { workspace = true, optional = true }
-futures-channel = { version = "0.3", optional = true }
+futures-channel = { version = "0.3.32", optional = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 cudarc = { version = "0.19.8", optional = true, features = ["cuda-13030"] }
 
 [dev-dependencies]
 serial_test = "3.2"
+
+[lints]
+workspace = true

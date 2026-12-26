@@ -30,9 +30,9 @@ fn all_builtin_wgsl_kernels_emit_and_report_validation() {
         );
         let report = validate_wgsl(&shader.source).expect("builtin validation report must succeed");
         assert_eq!(report.source_hash, shader.source_hash);
-        assert_eq!(report.naga_validated, cfg!(feature = "naga-validate"));
+        assert_eq!(report.prism_validated, cfg!(feature = "prism-validate"));
         assert_eq!(report.native_tool_validated, None);
-        if report.naga_validated {
+        if report.prism_validated {
             assert_eq!(report.entry_points, vec![spec.entry_point]);
         } else {
             assert!(report.entry_points.is_empty());
@@ -42,7 +42,7 @@ fn all_builtin_wgsl_kernels_emit_and_report_validation() {
 }
 
 #[test]
-fn emit_kernel_high_level_ops_wgsl_validates_with_naga() {
+fn emit_kernel_high_level_ops_wgsl_validates_with_prism() {
     let sched = Schedule {
         tile: TileConfig::new(1, 64, 64),
         ..Schedule::default()
@@ -73,7 +73,7 @@ fn emit_kernel_high_level_ops_wgsl_validates_with_naga() {
             !src.contains("// Stub"),
             "WGSL kernel must not be a stub: {op:?}"
         );
-        certify_kernel(&src).expect("Naga certification must pass");
+        certify_kernel(&src).expect("Prism certification must pass");
     }
 }
 

@@ -147,7 +147,7 @@ pub enum DispatchError {
     BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
     #[error("Not all immediate data required by the pipeline has been set via set_immediates (missing byte ranges: {missing})")]
     MissingImmediateData {
-        missing: naga::valid::ImmediateSlots,
+        missing: prism::valid::ImmediateSlots,
     },
 }
 

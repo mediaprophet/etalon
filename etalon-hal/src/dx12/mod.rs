@@ -34,18 +34,18 @@ in the heap. To help visualize this, the generated HLSL looks like this:
 
 ```cpp
 // These bindings alias the same descriptors. Depending on the type, the shader will use the correct one.
-SamplerState nagaSamplerHeap[2048]: register(s0, space0);
-SamplerComparisonState nagaComparisonSamplerHeap[2048]: register(s2048, space1);
+SamplerState prismSamplerHeap[2048]: register(s0, space0);
+SamplerComparisonState prismComparisonSamplerHeap[2048]: register(s2048, space1);
 
-StructuredBuffer<uint> nagaGroup0SamplerIndexArray : register(t0, space0);
-StructuredBuffer<uint> nagaGroup1SamplerIndexArray : register(t1, space0);
+StructuredBuffer<uint> prismGroup0SamplerIndexArray : register(t0, space0);
+StructuredBuffer<uint> prismGroup1SamplerIndexArray : register(t1, space0);
 
 // Indexes into group 0 index array
-static const SamplerState myLinearSampler = nagaSamplerHeap[nagaGroup0SamplerIndexArray[0]];
+static const SamplerState myLinearSampler = prismSamplerHeap[prismGroup0SamplerIndexArray[0]];
 
 // Indexes into group 1 index array
-static const SamplerState myAnisoSampler = nagaSamplerHeap[nagaGroup1SamplerIndexArray[0]];
-static const SamplerComparisonState myCompSampler = nagaComparisonSamplerHeap[nagaGroup1SamplerIndexArray[1]];
+static const SamplerState myAnisoSampler = prismSamplerHeap[prismGroup1SamplerIndexArray[0]];
+static const SamplerComparisonState myCompSampler = prismComparisonSamplerHeap[prismGroup1SamplerIndexArray[1]];
 ```
 
 Without this transform we would need separate set of sampler descriptors for each unique combination of samplers
@@ -545,10 +545,7 @@ impl Surface {
 
 #[derive(Debug, Clone, Copy)]
 enum MemoryArchitecture {
-    Unified {
-        #[allow(unused)]
-        cache_coherent: bool,
-    },
+    Unified { cache_coherent: bool },
     NonUnified,
 }
 
@@ -556,13 +553,12 @@ enum MemoryArchitecture {
 struct PrivateCapabilities {
     instance_flags: wgt::InstanceFlags,
     workarounds: Workarounds,
-    #[allow(unused)]
     heterogeneous_resource_heaps: bool,
     memory_architecture: MemoryArchitecture,
     heap_create_not_zeroed: bool,
     casting_fully_typed_format_supported: bool,
     suballocation_supported: bool,
-    shader_model: naga::back::hlsl::ShaderModel,
+    shader_model: prism::back::hlsl::ShaderModel,
     max_sampler_descriptor_heap_size: u32,
     unrestricted_buffer_texture_copy_pitch_supported: bool,
 }
@@ -1207,7 +1203,7 @@ pub struct PipelineLayout {
     // Storing for each associated bind group, which tables we created
     // in the root signature. This is required for binding descriptor sets.
     bind_group_infos: [Option<BindGroupInfo>; crate::MAX_BIND_GROUPS],
-    naga_options: naga::back::hlsl::Options,
+    prism_options: prism::back::hlsl::Options,
 }
 
 impl crate::DynPipelineLayout for PipelineLayout {}
@@ -1231,8 +1227,9 @@ pub struct ShaderCache {
 pub(super) struct ShaderCacheKey {
     source: String,
     entry_point: String,
-    stage: naga::ShaderStage,
-    shader_model: naga::back::hlsl::ShaderModel,
+    stage: prism::ShaderStage,
+    shader_model: prism::back::hlsl::ShaderModel,
+    ieee_strict_math: bool,
 }
 
 pub(super) struct ShaderCacheValue {
@@ -1776,7 +1773,7 @@ pub struct HlslPassthroughShader {
 
 #[derive(Debug)]
 pub enum ShaderModuleSource {
-    Naga(crate::NagaShader),
+    Prism(crate::PrismShader),
     DxilPassthrough(DxilPassthroughShader),
     HlslPassthrough(HlslPassthroughShader),
 }

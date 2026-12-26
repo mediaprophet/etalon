@@ -1,17 +1,20 @@
 //! Decoupled volumetric, HUD, and EMF rendering substrate.
 
-#[cfg(feature = "gpu")]
+#[cfg(test)]
+mod ao_normal_tests;
+
 pub mod emf;
 pub mod hud;
 pub mod scene_contract;
 #[cfg(feature = "gpu")]
 pub mod volumetric;
 
-#[cfg(feature = "gpu")]
 pub use emf::{
-    checked_field_bytes, checked_grid_cell_count, EmfFieldCell, EmfPipeline, EmfPipelineDesc,
-    EmfSliceUniform, EMF_VOLUMETRIC_WGSL,
+    checked_field_bytes, checked_grid_cell_count, EmfFieldCell, EmfSliceUniform,
+    EMF_VOLUMETRIC_WGSL,
 };
+#[cfg(feature = "gpu")]
+pub use emf::{EmfPipeline, EmfPipelineDesc};
 pub use hud::{
     AlignItems, ComputedUiRect, Edges, FlexDirection, HudVertex, JustifyContent, Margin, Padding,
     SizeRule, UiLayoutNode, UiLayoutStyle, UiLayoutTree, MAX_UI_NODES, NO_UI_NODE,
@@ -63,6 +66,9 @@ pub mod readback;
 #[cfg(feature = "gpu")]
 pub mod compute_readback;
 
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+pub mod vbd_spatial_filter;
+
 #[cfg(feature = "gpu")]
 pub mod indirect_cull;
 pub mod instance_culling;
@@ -86,16 +92,20 @@ pub mod lighting;
 #[cfg(feature = "gpu")]
 pub mod texture_precomputed;
 
+pub mod anchor_vision;
 pub mod control;
 pub mod frame_lock;
 pub mod frame_quality;
 pub mod geo_viewport;
+pub mod gpu_timestamp_profiler;
 pub mod ibl_cubemap;
-pub mod naga_webgl2;
+pub mod live_presence;
+pub mod prism_webgl2;
 pub mod shaders;
 pub mod skeletal;
 pub mod spatial_math;
 pub mod spectral;
+pub mod studio_story;
 pub mod surface_frames;
 pub mod texture_codec;
 pub mod token_crest;
@@ -107,4 +117,10 @@ pub mod webizen_core;
 pub use frame_lock::{
     CompanionDeviceRole, CompanionSyncMessage, ConicalDomeWedge, FrameLockPacket, FrustumWedge,
     FRAME_LOCK_MAGIC, FRAME_LOCK_VERSION,
+};
+#[cfg(feature = "gpu")]
+pub use gpu_timestamp_profiler::GpuTimestampProfiler;
+pub use gpu_timestamp_profiler::{
+    decode_timestamp_pairs_to_report, GpuFrameTimingReport, GpuPassTimingSample,
+    TARGET_FRAME_BUDGET_MS,
 };

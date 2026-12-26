@@ -62,7 +62,7 @@ impl ShaderModule {
 ///
 /// This type is unique to the Rust API of `etalon`. In the WebGPU specification,
 /// only WGSL source code strings are accepted.
-#[cfg_attr(feature = "naga-ir", expect(clippy::large_enum_variant))]
+#[cfg_attr(feature = "prism-ir", expect(clippy::large_enum_variant))]
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum ShaderSource<'a> {
@@ -78,8 +78,8 @@ pub enum ShaderSource<'a> {
     Glsl {
         /// The source code of the shader.
         shader: alloc::borrow::Cow<'a, str>,
-        /// The shader stage that the shader targets. For example, `naga::ShaderStage::Vertex`
-        stage: naga::ShaderStage,
+        /// The shader stage that the shader targets. For example, `prism::ShaderStage::Vertex`
+        stage: prism::ShaderStage,
         /// Key-value pairs to represent defines sent to the glsl preprocessor.
         ///
         /// If the same name is defined multiple times, the last value is used.
@@ -88,10 +88,10 @@ pub enum ShaderSource<'a> {
     /// WGSL module as a string slice.
     #[cfg(feature = "wgsl")]
     Wgsl(alloc::borrow::Cow<'a, str>),
-    /// Naga module.
-    #[cfg(feature = "naga-ir")]
-    Naga(alloc::borrow::Cow<'static, naga::Module>),
-    /// Dummy variant because `Naga` doesn't have a lifetime and without enough active features it
+    /// Prism module.
+    #[cfg(feature = "prism-ir")]
+    Prism(alloc::borrow::Cow<'static, prism::Module>),
+    /// Dummy variant because `Prism` doesn't have a lifetime and without enough active features it
     /// could be the last one active.
     #[doc(hidden)]
     Dummy(PhantomData<&'a ()>),

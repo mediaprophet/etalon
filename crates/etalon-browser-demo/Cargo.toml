@@ -27,8 +27,11 @@ bytemuck = { workspace = true }
 etalon-wgsl-forge = { path = "../etalon-wgsl-forge", default-features = false, features = [
     "std",
     "wgsl",
-    "naga-validate"
+    "prism-validate"
 ] }
 
 [dev-dependencies]
 etalon-types = { workspace = true }
+
+[lints]
+workspace = true

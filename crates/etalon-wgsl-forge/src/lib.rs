@@ -1,17 +1,30 @@
 //! Pure IR, multi-target shader emission, and hardware certification for Etalon.
+#![allow(
+    clippy::disallowed_types,
+    clippy::manual_clamp,
+    clippy::manual_range_patterns,
+    clippy::wrong_self_convention
+)]
 
 pub mod autotune;
 pub mod cache;
 pub mod certifier;
 pub mod certify;
 pub mod emit;
-pub mod ir;
 pub mod geometry_specs;
+pub mod ir;
 pub mod ir_builtins;
+pub mod layout_verifier;
 pub mod p64_operator_wgsl;
+pub mod production_ir;
+pub mod production_lowering;
+pub mod production_quality;
 pub mod routing;
 pub mod schedule;
 pub mod token_crest;
+pub mod wesl_domains;
+pub mod wesl_linker;
+pub mod wesl_stdlib;
 
 #[cfg(test)]
 mod tests;
@@ -43,18 +56,27 @@ pub use ir::{
     TensorViewDesc,
 };
 pub use ir_builtins::BuiltinKernel;
+#[cfg(feature = "prism-validate")]
+pub use layout_verifier::verify_wgsl_struct_layout;
+pub use layout_verifier::{LayoutMismatchError, VerifiedFieldLayout, VerifiedStructLayout};
 pub use routing::{
     emit_routed_shader, CudaRouteSupport, CudaUnavailableReason, RouteCapabilities,
     RoutePreference, RouteReason, RoutedShader,
 };
 pub use schedule::{AdapterConstraints, Schedule, ScheduleSpace, TileConfig, WorkgroupSize};
+#[cfg(feature = "prism-validate")]
+pub use wesl_linker::{
+    validate_linked_multi_backend, GlslEntryPointOutput, MultiBackendValidationConfig,
+    MultiBackendValidationReport,
+};
+pub use wesl_linker::{LinkedWeslShader, WeslError, WeslModuleRegistry, WeslPackage};
 
 pub const FORGE_SCHEMA_VERSION: &str = "0.0.1-etalon";
 pub const FORGE_SCHEMA_VERSION_NUM: u32 = 1;
 pub const WGPU_API_VERSION: &str = "30.0.0-etalon";
-pub const NAGA_API_VERSION: &str = "30.0.0-etalon";
+pub const PRISM_API_VERSION: &str = "30.0.0-etalon";
 pub const CUDARC_API_VERSION: &str = "0.12";
 pub const FORGE_CACHE_MAGIC: [u8; 8] = *b"ETALFORG";
 
-#[cfg(feature = "runtime")]
+#[cfg(all(feature = "runtime", not(target_family = "wasm")))]
 pub mod numerical;

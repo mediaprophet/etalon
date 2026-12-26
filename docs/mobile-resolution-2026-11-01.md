@@ -35,7 +35,7 @@ Android scanning is read-only and bounded to 256 directory entries, 256 KiB of c
 
 ## Qualification findings retained
 
-The first hosted run (`ffe6bcb69`, [41273157279](https://github.com/mediaprophet/etalon/actions/runs/41273157279)) passed 17 cases and failed three. The top-k literal was corrected to an exact hexadecimal f32 value and both embedded tensor shaders pass Naga validation. Later hosted runs [41273657755](https://github.com/mediaprophet/etalon/actions/runs/41273657755) and [41274003094](https://github.com/mediaprophet/etalon/actions/runs/41274003094) passed 18 cases and failed the canvas case and subsequent lease case through device loss.
+The first hosted run (`ffe6bcb69`, [41273157279](https://github.com/mediaprophet/etalon/actions/runs/41273157279)) passed 17 cases and failed three. The top-k literal was corrected to an exact hexadecimal f32 value and both embedded tensor shaders pass Prism validation. Later hosted runs [41273657755](https://github.com/mediaprophet/etalon/actions/runs/41273657755) and [41274003094](https://github.com/mediaprophet/etalon/actions/runs/41274003094) passed 18 cases and failed the canvas case and subsequent lease case through device loss.
 
 The exact retained WASM artifact passed all 20 cases locally. The corrected source `56f8f87c` also passed the complete browser controller on Windows Chrome 156: 20 cases on Intel graphics, 20 on SwiftShader Core, 20 on SwiftShader Compatibility, and all injected adapter/property/negotiation checks. Those local device reports are not uploaded automatically.
 

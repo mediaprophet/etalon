@@ -60,6 +60,10 @@ pub struct ContactManifold3D {
     pub normal: [f32; 3],
     pub points: [ContactPoint3D; MAX_MANIFOLD_POINTS],
     pub point_count: usize,
+    /// Cached averaged-manifold linear tangent friction impulses `[jt1, jt2]` at patch centroid.
+    pub centroid_tangent_impulse: [f32; 2],
+    /// Cached normal-axis angular twist friction impulse bounded by `mu * sum(d_i * lambda_{n,i})`.
+    pub twist_impulse: f32,
 }
 
 impl Default for ContactManifold3D {
@@ -71,6 +75,8 @@ impl Default for ContactManifold3D {
             normal: [0.0, 1.0, 0.0],
             points: [ContactPoint3D::default(); MAX_MANIFOLD_POINTS],
             point_count: 0,
+            centroid_tangent_impulse: [0.0; 2],
+            twist_impulse: 0.0,
         }
     }
 }
@@ -83,19 +89,18 @@ impl ContactManifold3D {
             body_a,
             body_b,
             normal,
-            points: [
-                ContactPoint3D {
-                    local_a: [0.0; 3],
-                    local_b: [0.0; 3],
-                    world_point: [0.0; 3],
-                    penetration: 0.0,
-                    normal_impulse: 0.0,
-                    tangent_impulse: [0.0; 2],
-                    feature_id: 0,
-                };
-                MAX_MANIFOLD_POINTS
-            ],
+            points: [ContactPoint3D {
+                local_a: [0.0; 3],
+                local_b: [0.0; 3],
+                world_point: [0.0; 3],
+                penetration: 0.0,
+                normal_impulse: 0.0,
+                tangent_impulse: [0.0; 2],
+                feature_id: 0,
+            }; MAX_MANIFOLD_POINTS],
             point_count: 0,
+            centroid_tangent_impulse: [0.0; 2],
+            twist_impulse: 0.0,
         }
     }
 

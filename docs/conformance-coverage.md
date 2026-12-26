@@ -72,7 +72,7 @@ full upstream WGSL shader and API parameter matrices. The retired native Deno
 runner itself did not establish real-browser DOM/worker coverage either.
 
 Etalon's existing Rust unit, compile, dependency, validation, GPU, example,
-benchmark-smoke, trace, Naga snapshot and browser-WASM tests are retained.
+benchmark-smoke, trace, Prism snapshot and browser-WASM tests are retained.
 Their commands remain in [testing.md](testing.md). No Rust tests outside the
 retired Deno runner/bindings have been deleted or disabled.
 

@@ -76,19 +76,19 @@ fn main() {
             func: resource_creation::run_bench,
         },
         Benchmark {
-            name: "naga::front",
+            name: "prism::front",
             func: shader::frontends,
         },
         Benchmark {
-            name: "naga::valid",
+            name: "prism::valid",
             func: shader::validation,
         },
         Benchmark {
-            name: "naga::compact",
+            name: "prism::compact",
             func: shader::compact,
         },
         Benchmark {
-            name: "naga::back",
+            name: "prism::back",
             func: shader::backends,
         },
         Benchmark {

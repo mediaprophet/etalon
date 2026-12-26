@@ -1,6 +1,6 @@
 # Runbook 03: Phase 2 — Extracting `etalon-agent`, `etalon-wgsl-forge`, and `etalon-nquin`
 
-- **Prerequisite:** Complete [`01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md`](./01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md) and [`02-PHASE1-ETALON-HAL-AND-NAGA-SILICON-UNLOCKS.md`](./02-PHASE1-ETALON-HAL-AND-NAGA-SILICON-UNLOCKS.md).
+- **Prerequisite:** Complete [`01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md`](./01-CRITICAL-BUG-FIXES-AND-TRUTHFULNESS-GATES.md) and [`02-PHASE1-ETALON-HAL-AND-PRISM-SILICON-UNLOCKS.md`](./02-PHASE1-ETALON-HAL-AND-PRISM-SILICON-UNLOCKS.md).
 - **Target Crates:** `crates/etalon-agent`, `crates/etalon-wgsl-forge`, `crates/etalon-nquin`
 - **Objective:** Extract the hardware stewardship, multi-target shader forge, and 48-byte semantic graph acceleration crates with **zero upward dependencies back into `QualiaDB`** and immediate vertical-slice verification.
 
@@ -109,7 +109,7 @@ c:\github\etalon\crates\etalon-wgsl-forge\
     │   ├── hlsl_wave.rs   # HLSL SM 6.0-6.9 WaveOps emission (no subprocess!)
     │   ├── cuda_c.rs      # CUDA C / PTX emission (DP4A for M<=4, WMMA for M>=8)
     │   └── cache.rs       # Length-delimited blake3 artifact + device-keyed tuning cache
-    ├── certifier.rs       # Naga validation + CPU oracle numerical drift check
+    ├── certifier.rs       # Prism validation + CPU oracle numerical drift check
     └── autotune.rs        # Pareto-frontier schedule tuner (warmed & clock-aware)
 ```
 

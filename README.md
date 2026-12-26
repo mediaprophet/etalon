@@ -13,7 +13,7 @@ Etalon supplies Rust execution, accelerator and device-facing building blocks. Q
 
 Version 0.0.2 provides foundations for this direction. Implemented synthesis-related building blocks include deterministic shader/kernel generation and rendering; these do not establish a general waveform generator, physical RF transmitter or complete EMF simulation/inference system. Qualification is specific to the API, backend and device exercised.
 
-Named after the optical Fabry-Pérot etalon, Etalon is an independent project founded and maintained by Timothy Charles Holborn ([mediaprophet](https://github.com/mediaprophet)). Its development began with an MIT-licensed fork of a wgpu source snapshot declaring version `30.0.0`, at revision [`e084b66aab767940ff1236604d194c9e1c2844b0`](https://github.com/gfx-rs/wgpu/tree/e084b66aab767940ff1236604d194c9e1c2844b0). That snapshot supplied some graphics, validation and shader-compiler foundations, including Naga.
+Named after the optical Fabry-Pérot etalon, Etalon is an independent project founded and maintained by Timothy Charles Holborn ([mediaprophet](https://github.com/mediaprophet)). Its development began with an MIT-licensed fork of a wgpu source snapshot declaring version `30.0.0`, at revision [`e084b66aab767940ff1236604d194c9e1c2844b0`](https://github.com/gfx-rs/wgpu/tree/e084b66aab767940ff1236604d194c9e1c2844b0). That snapshot supplied some graphics, validation and shader-compiler foundations, including Prism.
 
 Work to create Etalon began from that starting point on 20 October 2026. Etalon development combines substantial improvements to inherited functions with new libraries and systems for sensing, signal processing, generated compute kernels, tensor operations, semantic data and QualiaDB/Webizen integration. The wgpu reference identifies the origin of part of the codebase; Etalon's identity and scope are defined by its own development.
 
@@ -68,8 +68,8 @@ etalon/
 ├── etalon-core/            # Core state machine, validation, and resource management
 ├── etalon-hal/             # Hardware Abstraction Layer (Vulkan, DX12, Metal, GLES)
 ├── etalon-types/           # Common types, structures, flags, and device limits
-├── etalon-naga-bridge/     # Maps etalon features/limits to naga validation capabilities
-├── naga/                   # Shader translation and validation engine (WGSL, SPIR-V, MSL, HLSL)
+├── etalon-prism-bridge/     # Maps etalon features/limits to prism validation capabilities
+├── prism/                   # Shader translation and validation engine (WGSL, SPIR-V, MSL, HLSL)
 ├── crates/                 # Etalon extensions (agent, nquin, render, tensor, wasm, wgsl-forge)
 ├── examples/               # Standalone and feature examples
 ├── .github/workflows/      # CI pipelines for multiplatform verification
@@ -103,7 +103,7 @@ Use `tag = "v0.0.2-release"` for 0.0.2, or `branch = "latest"` to follow qualifi
 
 The earlier `v0.0.2` tag remains the historical prerelease and does **not** contain the final fixes. It has not been moved. `trunk`, `main`, `qualia-main`, and `v0.0.1.x` are retained historical refs; they are not the current release channels.
 
-> **Note:** Etalon's crates use the `etalon-*` names, or keep upstream names (`naga`, `naga-types`), at version `0.0.2`. A project that also depends on upstream `wgpu`/`naga` from crates.io gets two separate copies. Their types are not interchangeable.
+> **Note:** Etalon's crates use the `etalon-*` names, or keep upstream names (`prism`, `prism-types`), at version `0.0.2`. A project that also depends on upstream `wgpu`/`prism` from crates.io gets two separate copies. Their types are not interchangeable.
 
 Request an adapter and device:
 
@@ -166,10 +166,10 @@ cargo build -p etalon
 cargo check -p etalon --target wasm32-unknown-unknown
 ```
 
-### Run Naga Shader Test Suite:
+### Run Prism Shader Test Suite:
 
 ```bash
-cargo test -p naga
+cargo test -p prism
 ```
 
 Contributor documentation, including where tests live, is in [`docs/`](docs/) (see [`docs/testing.md`](docs/testing.md)).
@@ -182,7 +182,7 @@ Contributor documentation, including where tests live, is in [`docs/`](docs/) (s
 
 The starting source was **[wgpu revision `e084b66aab767940ff1236604d194c9e1c2844b0`](https://github.com/gfx-rs/wgpu/tree/e084b66aab767940ff1236604d194c9e1c2844b0)**, whose workspace declared version **`30.0.0`**. It was forked under the MIT licence before the changes that began creating Etalon. The first Etalon development commit is [`bcfb954f`](https://github.com/mediaprophet/etalon/commit/bcfb954fbc2f35b28c1cd2ea6777311769c16b0c), dated 20 October 2026. The full source revision identifies the exact starting snapshot rather than assuming equivalence with a release tag.
 
-The gfx-rs developers and contributors are credited for inherited wgpu/Naga material. Etalon's subsequent improvements to that material and its new libraries have their own development history. The starting snapshot offered the MIT or Apache-2.0 licence; both original texts are preserved:
+The gfx-rs developers and contributors are credited for inherited wgpu/Prism material. Etalon's subsequent improvements to that material and its new libraries have their own development history. The starting snapshot offered the MIT or Apache-2.0 licence; both original texts are preserved:
 
 - [Apache License 2.0](upstream-licenses/LICENSE-APACHE)
 - [MIT License](upstream-licenses/LICENSE-MIT)

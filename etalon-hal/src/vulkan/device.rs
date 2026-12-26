@@ -257,11 +257,77 @@ impl super::DeviceShared {
         let allocation = allocation.lock();
         let mask = self.private_caps.non_coherent_map_mask;
         Some(ranges.map(move |range| {
+            let offset = (allocation.offset() + range.start) & !mask;
+            let end = (allocation.offset() + range.end + mask) & !mask;
+            let alloc_end = allocation.offset() + allocation.size();
+            let size = match *allocation {
+                super::BufferMemoryBacking::Managed(_) if end > alloc_end => vk::WHOLE_SIZE,
+                _ => end - offset,
+            };
             vk::MappedMemoryRange::default()
                 .memory(allocation.memory())
-                .offset((allocation.offset() + range.start) & !mask)
-                .size((range.end - range.start + mask) & !mask)
+                .offset(offset)
+                .size(size)
         }))
+    }
+}
+
+/// Rank eligible host-visible memory types for CPU readback (`GpuToCpu` / `MAP_READ`).
+///
+/// Priority order:
+/// 1. `HOST_VISIBLE | HOST_CACHED | HOST_COHERENT`
+/// 2. `HOST_VISIBLE | HOST_CACHED`
+/// 3. `HOST_VISIBLE | HOST_COHERENT`
+/// 4. `HOST_VISIBLE`
+fn rank_gpu_to_cpu_memory_types(types: &[vk::MemoryType], eligible_bits: u32) -> u32 {
+    let tiers = [
+        vk::MemoryPropertyFlags::HOST_VISIBLE
+            | vk::MemoryPropertyFlags::HOST_CACHED
+            | vk::MemoryPropertyFlags::HOST_COHERENT,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_CACHED,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+        vk::MemoryPropertyFlags::HOST_VISIBLE,
+    ];
+
+    for tier in tiers {
+        let matching = types.iter().enumerate().fold(0u32, |bits, (i, ty)| {
+            let bit = 1 << i;
+            if eligible_bits & bit != 0 && ty.property_flags.contains(tier) {
+                bits | bit
+            } else {
+                bits
+            }
+        });
+        if matching != 0 {
+            return matching;
+        }
+    }
+
+    0
+}
+
+fn resolve_gpu_to_cpu_memory_allocation(
+    types: &[vk::MemoryType],
+    requirements: &mut vk::MemoryRequirements,
+) -> gpu_allocator::MemoryLocation {
+    let ranked = rank_gpu_to_cpu_memory_types(types, requirements.memory_type_bits);
+    if ranked == 0 {
+        return gpu_allocator::MemoryLocation::GpuToCpu;
+    }
+
+    requirements.memory_type_bits = ranked;
+    let has_coherent = types.iter().enumerate().any(|(i, ty)| {
+        ranked & (1 << i) != 0
+            && ty
+                .property_flags
+                .contains(vk::MemoryPropertyFlags::HOST_COHERENT)
+    });
+    if has_coherent {
+        gpu_allocator::MemoryLocation::GpuToCpu
+    } else {
+        // Non-coherent HOST_VISIBLE | HOST_CACHED memory requires MemoryLocation::Unknown
+        // so gpu-allocator honors memory_type_bits instead of rejecting non-coherent heaps.
+        gpu_allocator::MemoryLocation::Unknown
     }
 }
 
@@ -308,13 +374,14 @@ impl MemoryProperties {
 
         let required_flags = match location {
             MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            MemoryLocation::CpuToGpu | MemoryLocation::GpuToCpu => {
+            MemoryLocation::CpuToGpu => {
                 vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
             }
+            MemoryLocation::GpuToCpu => vk::MemoryPropertyFlags::HOST_VISIBLE,
             MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
         };
 
-        self.types().iter().enumerate().fold(0, |allowed, (i, ty)| {
+        let allowed = self.types().iter().enumerate().fold(0, |allowed, (i, ty)| {
             let bit = 1 << i;
             let heap = ty.heap_index as usize;
             let within_budget = self.heap_usage()[heap]
@@ -331,7 +398,13 @@ impl MemoryProperties {
             } else {
                 allowed
             }
-        })
+        });
+
+        if location == MemoryLocation::GpuToCpu {
+            rank_gpu_to_cpu_memory_types(self.types(), allowed)
+        } else {
+            allowed
+        }
     }
 }
 
@@ -769,39 +842,40 @@ impl super::Device {
     fn compile_stage(
         &self,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
-        naga_stage: naga::ShaderStage,
-        binding_map: &naga::back::spv::BindingMap,
+        prism_stage: prism::ShaderStage,
+        binding_map: &prism::back::spv::BindingMap,
     ) -> Result<CompiledStage, crate::PipelineError> {
-        let stage_flags = crate::auxil::map_naga_stage(naga_stage);
+        let stage_flags = crate::auxil::map_prism_stage(prism_stage);
         let vk_module = match *stage.module {
             super::ShaderModule::Raw(raw) => raw,
             super::ShaderModule::Intermediate {
-                ref naga_shader,
+                ref prism_shader,
                 runtime_checks,
             } => {
-                let pipeline_options = naga::back::spv::PipelineOptions {
+                let pipeline_options = prism::back::spv::PipelineOptions {
                     entry_point: stage.entry_point.to_owned(),
-                    shader_stage: naga_stage,
+                    shader_stage: prism_stage,
                 };
                 let needs_temp_options = !runtime_checks.bounds_checks
                     || !runtime_checks.force_loop_bounding
                     || !runtime_checks.ray_query_initialization_tracking
                     || !binding_map.is_empty()
-                    || naga_shader.debug_source.is_some()
+                    || prism_shader.debug_source.is_some()
                     || !stage.zero_initialize_workgroup_memory
                     || !runtime_checks.task_shader_dispatch_tracking
                     || !runtime_checks.mesh_shader_primitive_indices_clamp
-                    || !runtime_checks.int_div_checks;
+                    || !runtime_checks.int_div_checks
+                    || runtime_checks.ieee_strict_math;
 
                 let mut temp_options;
                 let options = if needs_temp_options {
-                    temp_options = self.naga_options.clone();
+                    temp_options = self.prism_options.clone();
                     if !runtime_checks.bounds_checks {
-                        temp_options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
-                            index: naga::proc::BoundsCheckPolicy::Unchecked,
-                            buffer: naga::proc::BoundsCheckPolicy::Unchecked,
-                            image_load: naga::proc::BoundsCheckPolicy::Unchecked,
-                            binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+                        temp_options.bounds_check_policies = prism::proc::BoundsCheckPolicies {
+                            index: prism::proc::BoundsCheckPolicy::Unchecked,
+                            buffer: prism::proc::BoundsCheckPolicy::Unchecked,
+                            image_load: prism::proc::BoundsCheckPolicy::Unchecked,
+                            binding_array: prism::proc::BoundsCheckPolicy::Unchecked,
                         };
                     }
                     if !runtime_checks.force_loop_bounding {
@@ -814,16 +888,16 @@ impl super::Device {
                         temp_options.binding_map = binding_map.clone();
                     }
 
-                    if let Some(ref debug) = naga_shader.debug_source {
-                        temp_options.debug_info = Some(naga::back::spv::DebugInfo {
+                    if let Some(ref debug) = prism_shader.debug_source {
+                        temp_options.debug_info = Some(prism::back::spv::DebugInfo {
                             source_code: &debug.source_code,
                             file_name: debug.file_name.as_ref(),
-                            language: naga::back::spv::SourceLanguage::WGSL,
+                            language: prism::back::spv::SourceLanguage::WGSL,
                         })
                     }
                     if !stage.zero_initialize_workgroup_memory {
                         temp_options.zero_initialize_workgroup_memory =
-                            naga::back::spv::ZeroInitializeWorkgroupMemoryMode::None;
+                            prism::back::spv::ZeroInitializeWorkgroupMemoryMode::None;
                     }
                     if !runtime_checks.task_shader_dispatch_tracking {
                         temp_options.task_dispatch_limits = None;
@@ -831,16 +905,20 @@ impl super::Device {
                     temp_options.mesh_shader_primitive_indices_clamp =
                         runtime_checks.mesh_shader_primitive_indices_clamp;
                     temp_options.emit_int_div_checks = runtime_checks.int_div_checks;
+                    temp_options.flags.set(
+                        prism::back::spv::WriterFlags::IEEE_STRICT_MATH,
+                        runtime_checks.ieee_strict_math,
+                    );
 
                     &temp_options
                 } else {
-                    &self.naga_options
+                    &self.prism_options
                 };
 
-                let (module, info) = naga::back::pipeline_constants::process_overrides(
-                    &naga_shader.module,
-                    &naga_shader.info,
-                    Some((naga_stage, stage.entry_point)),
+                let (module, info) = prism::back::pipeline_constants::process_overrides(
+                    &prism_shader.module,
+                    &prism_shader.info,
+                    Some((prism_stage, stage.entry_point)),
                     stage.constants,
                 )
                 .map_err(|e| {
@@ -848,8 +926,8 @@ impl super::Device {
                 })?;
 
                 let spv = {
-                    profiling::scope!("naga::spv::write_vec");
-                    naga::back::spv::write_vec(&module, &info, options, Some(&pipeline_options))
+                    profiling::scope!("prism::spv::write_vec");
+                    prism::back::spv::write_vec(&module, &info, options, Some(&pipeline_options))
                 }
                 .map_err(|e| crate::PipelineError::Linkage(stage_flags, format!("{e}")))?;
                 self.create_shader_module_impl(&spv, &None)?
@@ -1007,47 +1085,57 @@ impl super::Device {
             return Ok(());
         };
 
-        let preferred_flags = match location {
-            MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            MemoryLocation::CpuToGpu => {
-                vk::MemoryPropertyFlags::HOST_VISIBLE
-                    | vk::MemoryPropertyFlags::HOST_COHERENT
-                    | vk::MemoryPropertyFlags::DEVICE_LOCAL
-            }
-            MemoryLocation::GpuToCpu => {
-                vk::MemoryPropertyFlags::HOST_VISIBLE
-                    | vk::MemoryPropertyFlags::HOST_COHERENT
-                    | vk::MemoryPropertyFlags::HOST_CACHED
-            }
-            MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
-        };
-
-        let mut selected_heap = memory_properties
-            .types()
-            .iter()
-            .enumerate()
-            .find(|(i, ty)| {
-                (1 << i) & requirements.memory_type_bits != 0
-                    && ty.property_flags.contains(preferred_flags)
-            });
-
-        if selected_heap.is_none() {
-            let required_flags = match location {
+        let selected_heap = if location == MemoryLocation::GpuToCpu {
+            let ranked_bits = rank_gpu_to_cpu_memory_types(
+                memory_properties.types(),
+                requirements.memory_type_bits,
+            );
+            memory_properties
+                .types()
+                .iter()
+                .enumerate()
+                .find(|(i, _)| (1 << i) & ranked_bits != 0)
+        } else {
+            let preferred_flags = match location {
                 MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
-                MemoryLocation::CpuToGpu | MemoryLocation::GpuToCpu => {
-                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
+                MemoryLocation::CpuToGpu => {
+                    vk::MemoryPropertyFlags::HOST_VISIBLE
+                        | vk::MemoryPropertyFlags::HOST_COHERENT
+                        | vk::MemoryPropertyFlags::DEVICE_LOCAL
                 }
+                MemoryLocation::GpuToCpu => unreachable!(),
                 MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
             };
-            selected_heap = memory_properties
+
+            let preferred = memory_properties
                 .types()
                 .iter()
                 .enumerate()
                 .find(|(i, ty)| {
                     (1 << i) & requirements.memory_type_bits != 0
-                        && ty.property_flags.contains(required_flags)
+                        && ty.property_flags.contains(preferred_flags)
                 });
-        }
+
+            preferred.or_else(|| {
+                let required_flags = match location {
+                    MemoryLocation::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                    MemoryLocation::CpuToGpu => {
+                        vk::MemoryPropertyFlags::HOST_VISIBLE
+                            | vk::MemoryPropertyFlags::HOST_COHERENT
+                    }
+                    MemoryLocation::GpuToCpu => unreachable!(),
+                    MemoryLocation::Unknown => vk::MemoryPropertyFlags::empty(),
+                };
+                memory_properties
+                    .types()
+                    .iter()
+                    .enumerate()
+                    .find(|(i, ty)| {
+                        (1 << i) & requirements.memory_type_bits != 0
+                            && ty.property_flags.contains(required_flags)
+                    })
+            })
+        };
 
         if let Some((_, ty)) = selected_heap {
             let i = ty.heap_index as usize;
@@ -1101,8 +1189,7 @@ impl crate::Device for super::Device {
         let is_cpu_write = desc.usage.contains(wgt::BufferUses::MAP_WRITE);
 
         let location = match (is_cpu_read, is_cpu_write) {
-            (true, true) => gpu_allocator::MemoryLocation::CpuToGpu,
-            (true, false) => gpu_allocator::MemoryLocation::GpuToCpu,
+            (true, _) => gpu_allocator::MemoryLocation::GpuToCpu,
             (false, true) => gpu_allocator::MemoryLocation::CpuToGpu,
             (false, false) => gpu_allocator::MemoryLocation::GpuOnly,
         };
@@ -1111,6 +1198,32 @@ impl crate::Device for super::Device {
             .inspect_err(|_| {
                 unsafe { self.shared.raw.destroy_buffer(raw, None) };
             })?;
+
+        let allocator_location = if location == gpu_allocator::MemoryLocation::GpuToCpu {
+            let mem_properties = unsafe {
+                self.shared
+                    .instance
+                    .raw
+                    .get_physical_device_memory_properties(self.shared.physical_device)
+            };
+            resolve_gpu_to_cpu_memory_allocation(
+                mem_properties.memory_types_as_slice(),
+                &mut requirements,
+            )
+        } else {
+            location
+        };
+
+        if allocator_location == gpu_allocator::MemoryLocation::Unknown {
+            let mask = self.shared.private_caps.non_coherent_map_mask;
+            if mask > 0 {
+                let atom_size = mask + 1;
+                requirements.alignment = requirements.alignment.max(atom_size);
+                if let Some(aligned_size) = requirements.size.checked_add(mask) {
+                    requirements.size = aligned_size & !mask;
+                }
+            }
+        }
 
         let name = desc.label.unwrap_or("Unlabeled buffer");
 
@@ -1131,7 +1244,7 @@ impl crate::Device for super::Device {
                 &gpu_allocator::vulkan::AllocationCreateDesc {
                     name,
                     requirements,
-                    location,
+                    location: allocator_location,
                     linear: true, // Buffers are always linear
                     allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
                 },
@@ -1776,11 +1889,11 @@ impl crate::Device for super::Device {
 
             for &(binding, binding_info) in &layout.binding_map {
                 binding_map.insert(
-                    naga::ResourceBinding {
+                    prism::ResourceBinding {
                         group: group as u32,
                         binding,
                     },
-                    naga::back::spv::BindingInfo {
+                    prism::back::spv::BindingInfo {
                         descriptor_set: group as u32,
                         binding: binding_info.binding,
                         binding_array_size: binding_info.binding_array_size.map(NonZeroU32::get),
@@ -2076,41 +2189,45 @@ impl crate::Device for super::Device {
         shader: crate::ShaderInput,
     ) -> Result<super::ShaderModule, crate::ShaderError> {
         let shader_module = match shader {
-            crate::ShaderInput::Naga(naga_shader)
+            crate::ShaderInput::Prism(prism_shader)
                 if self
                     .shared
                     .workarounds
                     .contains(super::Workarounds::SEPARATE_ENTRY_POINTS)
-                    || !naga_shader.module.overrides.is_empty() =>
+                    || !prism_shader.module.overrides.is_empty() =>
             {
                 super::ShaderModule::Intermediate {
-                    naga_shader,
+                    prism_shader,
                     runtime_checks: desc.runtime_checks,
                 }
             }
-            crate::ShaderInput::Naga(naga_shader) => {
-                let mut naga_options = self.naga_options.clone();
-                naga_options.debug_info =
-                    naga_shader
+            crate::ShaderInput::Prism(prism_shader) => {
+                let mut prism_options = self.prism_options.clone();
+                prism_options.debug_info =
+                    prism_shader
                         .debug_source
                         .as_ref()
-                        .map(|d| naga::back::spv::DebugInfo {
+                        .map(|d| prism::back::spv::DebugInfo {
                             source_code: d.source_code.as_ref(),
                             file_name: d.file_name.as_ref(),
-                            language: naga::back::spv::SourceLanguage::WGSL,
+                            language: prism::back::spv::SourceLanguage::WGSL,
                         });
                 if !desc.runtime_checks.bounds_checks {
-                    naga_options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
-                        index: naga::proc::BoundsCheckPolicy::Unchecked,
-                        buffer: naga::proc::BoundsCheckPolicy::Unchecked,
-                        image_load: naga::proc::BoundsCheckPolicy::Unchecked,
-                        binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
+                    prism_options.bounds_check_policies = prism::proc::BoundsCheckPolicies {
+                        index: prism::proc::BoundsCheckPolicy::Unchecked,
+                        buffer: prism::proc::BoundsCheckPolicy::Unchecked,
+                        image_load: prism::proc::BoundsCheckPolicy::Unchecked,
+                        binding_array: prism::proc::BoundsCheckPolicy::Unchecked,
                     };
                 }
-                let spv = naga::back::spv::write_vec(
-                    &naga_shader.module,
-                    &naga_shader.info,
-                    &naga_options,
+                prism_options.flags.set(
+                    prism::back::spv::WriterFlags::IEEE_STRICT_MATH,
+                    desc.runtime_checks.ieee_strict_math,
+                );
+                let spv = prism::back::spv::write_vec(
+                    &prism_shader.module,
+                    &prism_shader.info,
+                    &prism_options,
                     None,
                 )
                 .map_err(|e| crate::ShaderError::Compilation(format!("{e}")))?;
@@ -2212,7 +2329,7 @@ impl crate::Device for super::Device {
             } => {
                 compiled_vs = Some(self.compile_stage(
                     vertex_stage,
-                    naga::ShaderStage::Vertex,
+                    prism::ShaderStage::Vertex,
                     &desc.layout.binding_map,
                 )?);
                 stages.push(compiled_vs.as_ref().unwrap().create_info);
@@ -2224,14 +2341,14 @@ impl crate::Device for super::Device {
                 if let Some(t) = task_stage.as_ref() {
                     compiled_ts = Some(self.compile_stage(
                         t,
-                        naga::ShaderStage::Task,
+                        prism::ShaderStage::Task,
                         &desc.layout.binding_map,
                     )?);
                     stages.push(compiled_ts.as_ref().unwrap().create_info);
                 }
                 compiled_ms = Some(self.compile_stage(
                     mesh_stage,
-                    naga::ShaderStage::Mesh,
+                    prism::ShaderStage::Mesh,
                     &desc.layout.binding_map,
                 )?);
                 stages.push(compiled_ms.as_ref().unwrap().create_info);
@@ -2241,7 +2358,7 @@ impl crate::Device for super::Device {
             Some(ref stage) => {
                 let compiled = self.compile_stage(
                     stage,
-                    naga::ShaderStage::Fragment,
+                    prism::ShaderStage::Fragment,
                     &desc.layout.binding_map,
                 )?;
                 stages.push(compiled.create_info);
@@ -2463,7 +2580,7 @@ impl crate::Device for super::Device {
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
         let compiled = self.compile_stage(
             &desc.stage,
-            naga::ShaderStage::Compute,
+            prism::ShaderStage::Compute,
             &desc.layout.binding_map,
         )?;
 
@@ -2521,7 +2638,7 @@ impl crate::Device for super::Device {
 
         let compiled_ray_gen = self.compile_stage(
             &desc.ray_generation,
-            naga::ShaderStage::RayGeneration,
+            prism::ShaderStage::RayGeneration,
             &desc.layout.binding_map,
         )?;
 
@@ -2538,7 +2655,7 @@ impl crate::Device for super::Device {
 
         let compiled_miss = self.compile_stage(
             &desc.miss,
-            naga::ShaderStage::Miss,
+            prism::ShaderStage::Miss,
             &desc.layout.binding_map,
         )?;
 
@@ -2560,7 +2677,7 @@ impl crate::Device for super::Device {
         for group in desc.intersection {
             let compiled_closest_hits = self.compile_stage(
                 &group.closest_hit,
-                naga::ShaderStage::ClosestHit,
+                prism::ShaderStage::ClosestHit,
                 &desc.layout.binding_map,
             )?;
 
@@ -2581,7 +2698,7 @@ impl crate::Device for super::Device {
             if let Some(any_hit) = &group.any_hit {
                 let compiled_any_hit = self.compile_stage(
                     any_hit,
-                    naga::ShaderStage::AnyHit,
+                    prism::ShaderStage::AnyHit,
                     &desc.layout.binding_map,
                 )?;
 
@@ -3088,13 +3205,16 @@ impl crate::Device for super::Device {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
                 })?;
 
-            self.shared
+            if let Err(e) = self
+                .shared
                 .raw
                 .bind_buffer_memory(raw_buffer, allocation.memory(), allocation.offset())
                 .map_err(super::map_host_device_oom_and_ioca_err)
-                .inspect_err(|_| {
-                    self.shared.raw.destroy_buffer(raw_buffer, None);
-                })?;
+            {
+                self.shared.raw.destroy_buffer(raw_buffer, None);
+                let _ = self.mem_allocator.free(allocation);
+                return Err(e);
+            }
 
             if let Some(label) = desc.label {
                 self.shared.set_object_name(raw_buffer, label);
@@ -3106,13 +3226,18 @@ impl crate::Device for super::Device {
                 .size(desc.size)
                 .ty(conv::map_acceleration_structure_format(desc.format));
 
-            let raw_acceleration_structure = ray_tracing_functions
+            let raw_acceleration_structure = match ray_tracing_functions
                 .acceleration_structure
                 .create_acceleration_structure(&vk_info, None)
                 .map_err(super::map_host_oom_and_ioca_err)
-                .inspect_err(|_| {
+            {
+                Ok(raw_as) => raw_as,
+                Err(e) => {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
-                })?;
+                    let _ = self.mem_allocator.free(allocation);
+                    return Err(e);
+                }
+            };
 
             if let Some(label) = desc.label {
                 self.shared
@@ -3124,17 +3249,22 @@ impl crate::Device for super::Device {
                     .query_type(vk::QueryType::ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR)
                     .query_count(1);
 
-                let raw = self
+                let raw = match self
                     .shared
                     .raw
                     .create_query_pool(&vk_info, None)
                     .map_err(super::map_host_device_oom_err)
-                    .inspect_err(|_| {
+                {
+                    Ok(pool) => pool,
+                    Err(e) => {
                         ray_tracing_functions
                             .acceleration_structure
                             .destroy_acceleration_structure(raw_acceleration_structure, None);
                         self.shared.raw.destroy_buffer(raw_buffer, None);
-                    })?;
+                        let _ = self.mem_allocator.free(allocation);
+                        return Err(e);
+                    }
+                };
                 Some(raw)
             } else {
                 None
@@ -3328,7 +3458,9 @@ struct ImageWithoutMemory {
 
 #[cfg(test)]
 mod tests {
-    use super::MemoryProperties;
+    use super::{
+        rank_gpu_to_cpu_memory_types, resolve_gpu_to_cpu_memory_allocation, MemoryProperties,
+    };
     use ash::vk;
     use gpu_allocator::MemoryLocation;
 
@@ -3382,12 +3514,119 @@ mod tests {
         );
         assert_eq!(
             props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(15), 100),
-            0b1001
+            0b1000
+        );
+        assert_eq!(
+            props.memory_types_within_budget(MemoryLocation::GpuToCpu, &requirements(0b0111), 100),
+            0b0001
         );
         assert_eq!(
             props.memory_types_within_budget(MemoryLocation::GpuOnly, &requirements(15), 100),
             0b0010
         );
+    }
+
+    #[test]
+    fn gpu_to_cpu_memory_type_selection_priority() {
+        let hv = vk::MemoryPropertyFlags::HOST_VISIBLE;
+        let hc = vk::MemoryPropertyFlags::HOST_CACHED;
+        let hcoh = vk::MemoryPropertyFlags::HOST_COHERENT;
+
+        let mut props = memory_properties();
+        props.base.memory_type_count = 5;
+        props.base.memory_heap_count = 2;
+        props.base.memory_types[..5].copy_from_slice(&[
+            vk::MemoryType {
+                property_flags: hv,
+                heap_index: 0,
+            },
+            vk::MemoryType {
+                property_flags: hv | hcoh,
+                heap_index: 0,
+            },
+            vk::MemoryType {
+                property_flags: hv | hc,
+                heap_index: 0,
+            },
+            vk::MemoryType {
+                property_flags: hv | hc | hcoh,
+                heap_index: 1,
+            },
+            vk::MemoryType {
+                property_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                heap_index: 0,
+            },
+        ]);
+        props.heap_budget = [4096, 4096].into_iter().collect();
+        props.heap_usage = [0, 0].into_iter().collect();
+
+        // Tier 1: HOST_VISIBLE | HOST_CACHED | HOST_COHERENT wins over all lower tiers.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_1111),
+            1 << 3
+        );
+        assert_eq!(
+            props.memory_types_within_budget(
+                MemoryLocation::GpuToCpu,
+                &requirements(0b1_1111),
+                100
+            ),
+            1 << 3
+        );
+
+        // Tier 2: Non-coherent HOST_VISIBLE | HOST_CACHED beats uncached HOST_VISIBLE | HOST_COHERENT.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0111),
+            1 << 2
+        );
+        assert_eq!(
+            props.memory_types_within_budget(
+                MemoryLocation::GpuToCpu,
+                &requirements(0b1_0111),
+                100
+            ),
+            1 << 2
+        );
+
+        // Also falls back to Tier 2 when Tier 1 heap exceeds budget.
+        props.heap_usage[1] = 4096;
+        assert_eq!(
+            props.memory_types_within_budget(
+                MemoryLocation::GpuToCpu,
+                &requirements(0b1_1111),
+                100
+            ),
+            1 << 2
+        );
+
+        // Tier 3: Uncached HOST_VISIBLE | HOST_COHERENT beats bare HOST_VISIBLE.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0011),
+            1 << 1
+        );
+
+        // Tier 4: Bare HOST_VISIBLE fallback.
+        assert_eq!(
+            rank_gpu_to_cpu_memory_types(props.types(), 0b1_0001),
+            1 << 0
+        );
+
+        // DEVICE_LOCAL-only memory is never eligible for GpuToCpu.
+        assert_eq!(rank_gpu_to_cpu_memory_types(props.types(), 0b1_0000), 0);
+
+        let mut req_coherent = requirements(0b0_1111);
+        assert_eq!(
+            resolve_gpu_to_cpu_memory_allocation(props.types(), &mut req_coherent),
+            MemoryLocation::GpuToCpu
+        );
+        assert_eq!(req_coherent.memory_type_bits, 1 << 3);
+
+        let mut req_noncoherent_cached = requirements(0b0_0111);
+        assert_eq!(
+            resolve_gpu_to_cpu_memory_allocation(props.types(), &mut req_noncoherent_cached),
+            MemoryLocation::Unknown
+        );
+        assert_eq!(req_noncoherent_cached.memory_type_bits, 1 << 2);
     }
 
     #[test]

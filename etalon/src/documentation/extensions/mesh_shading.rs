@@ -87,7 +87,7 @@ An example of using mesh shaders to render a single triangle can be seen
 
 ### Limits
 
-> **NOTE**: More limits will be added when support is added to `naga`.
+> **NOTE**: More limits will be added when support is added to `prism`.
 
 - `Limits::max_task_mesh_workgroup_total_count` - the maximum total number of workgroups from a `draw_mesh_tasks` command or similar. The dimensions passed must be less than or equal to this limit when multiplied together.
 - `Limits::max_task_mesh_workgroups_per_dimension` - the maximum for each of the 3 workgroup dimensions in a `draw_mesh_tasks` command. Each dimension passed must be less than or equal to this limit.
@@ -101,7 +101,7 @@ An example of using mesh shaders to render a single triangle can be seen
 - `max_mesh_multiview_count` - the maximum number of views used when multiview rendering with a mesh shader pipeline.
 - `max_mesh_output_layers` - the maximum number of output layers for a mesh shader pipeline.
 
-## Naga implementation
+## Prism implementation
 
 ### Supported frontends
 
@@ -124,7 +124,7 @@ An example of using mesh shaders to render a single triangle can be seen
 
 ## `WGSL` extension specification
 
-The majority of changes relating to mesh shaders will be in WGSL and `naga`.
+The majority of changes relating to mesh shaders will be in WGSL and `prism`.
 
 Using any of these features in a `wgsl` program will require adding the `enable etalon_mesh_shader;` directive to the top of a program.
 

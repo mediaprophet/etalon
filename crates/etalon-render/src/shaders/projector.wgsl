@@ -68,7 +68,7 @@ struct VertexOutput {
     @location(2) epistemic_q: f32,
     @location(3) v_band: f32,
     @location(4) alpha_gain: f32,
-    // Dawn (WebGPU) rejects non-flat integral inter-stage outputs; naga (native) is lenient.
+    // Dawn (WebGPU) rejects non-flat integral inter-stage outputs; prism (native) is lenient.
     @location(5) @interpolate(flat) pick_id: u32,
 };
 

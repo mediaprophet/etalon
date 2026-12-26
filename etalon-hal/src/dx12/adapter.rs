@@ -451,19 +451,19 @@ impl super::Adapter {
                     // don't expose this adapter if it doesn't support DXIL
                     return None;
                 }
-                ShaderModel::V6_0 => naga::back::hlsl::ShaderModel::V6_0,
-                ShaderModel::V6_1 => naga::back::hlsl::ShaderModel::V6_1,
-                ShaderModel::V6_2 => naga::back::hlsl::ShaderModel::V6_2,
-                ShaderModel::V6_3 => naga::back::hlsl::ShaderModel::V6_3,
-                ShaderModel::V6_4 => naga::back::hlsl::ShaderModel::V6_4,
-                ShaderModel::V6_5 => naga::back::hlsl::ShaderModel::V6_5,
-                ShaderModel::V6_6 => naga::back::hlsl::ShaderModel::V6_6,
-                ShaderModel::V6_7 => naga::back::hlsl::ShaderModel::V6_7,
-                ShaderModel::V6_8 => naga::back::hlsl::ShaderModel::V6_8,
-                ShaderModel::V6_9 => naga::back::hlsl::ShaderModel::V6_9,
+                ShaderModel::V6_0 => prism::back::hlsl::ShaderModel::V6_0,
+                ShaderModel::V6_1 => prism::back::hlsl::ShaderModel::V6_1,
+                ShaderModel::V6_2 => prism::back::hlsl::ShaderModel::V6_2,
+                ShaderModel::V6_3 => prism::back::hlsl::ShaderModel::V6_3,
+                ShaderModel::V6_4 => prism::back::hlsl::ShaderModel::V6_4,
+                ShaderModel::V6_5 => prism::back::hlsl::ShaderModel::V6_5,
+                ShaderModel::V6_6 => prism::back::hlsl::ShaderModel::V6_6,
+                ShaderModel::V6_7 => prism::back::hlsl::ShaderModel::V6_7,
+                ShaderModel::V6_8 => prism::back::hlsl::ShaderModel::V6_8,
+                ShaderModel::V6_9 => prism::back::hlsl::ShaderModel::V6_9,
             }
         } else {
-            naga::back::hlsl::ShaderModel::V5_1
+            prism::back::hlsl::ShaderModel::V5_1
         };
         let private_caps = super::PrivateCapabilities {
             instance_flags,
@@ -539,7 +539,7 @@ impl super::Adapter {
                 | wgt::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
                 // See note below the table https://learn.microsoft.com/en-us/windows/win32/direct3d12/hardware-support
                 | wgt::Features::PARTIALLY_BOUND_BINDING_ARRAY,
-            shader_model >= naga::back::hlsl::ShaderModel::V5_1 && rbt >= ResourceBindingTier::T3,
+            shader_model >= prism::back::hlsl::ShaderModel::V5_1 && rbt >= ResourceBindingTier::T3,
         );
         if !non_uniform_storage_texture_arrays_supported {
             features.remove(wgt::Features::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING);
@@ -605,7 +605,7 @@ impl super::Adapter {
 
         features.set(
             wgt::Features::SHADER_INT64,
-            shader_model >= naga::back::hlsl::ShaderModel::V6_0
+            shader_model >= prism::back::hlsl::ShaderModel::V6_0
                 && hr.is_ok()
                 && features1.Int64ShaderOps.as_bool(),
         );
@@ -624,16 +624,16 @@ impl super::Adapter {
 
         features.set(
             wgt::Features::SHADER_F16,
-            shader_model >= naga::back::hlsl::ShaderModel::V6_2 && float16_supported,
+            shader_model >= prism::back::hlsl::ShaderModel::V6_2 && float16_supported,
         );
         features.set(
             wgt::Features::SHADER_I16,
-            shader_model >= naga::back::hlsl::ShaderModel::V6_2 && float16_supported,
+            shader_model >= prism::back::hlsl::ShaderModel::V6_2 && float16_supported,
         );
 
         features.set(
             wgt::Features::SUBGROUP,
-            shader_model >= naga::back::hlsl::ShaderModel::V6_0
+            shader_model >= prism::back::hlsl::ShaderModel::V6_0
                 && hr.is_ok()
                 && features1.WaveOps.as_bool(),
         );
@@ -650,7 +650,7 @@ impl super::Adapter {
         // Once ray tracing pipelines are supported they also will go here
         let supports_ray_tracing = features5.RaytracingTier.0
             >= Direct3D12::D3D12_RAYTRACING_TIER_1_1.0
-            && shader_model >= naga::back::hlsl::ShaderModel::V6_5
+            && shader_model >= prism::back::hlsl::ShaderModel::V6_5
             && has_features5;
 
         features.set(
@@ -695,7 +695,7 @@ impl super::Adapter {
 
             atomic_int64_buffers = hr9 && hr11 && hr.is_ok()
                 // Int64 atomics show up in SM6.6.
-                && shader_model >= naga::back::hlsl::ShaderModel::V6_6
+                && shader_model >= prism::back::hlsl::ShaderModel::V6_6
                 // They require Int64 to be available in the shader at all.
                 && features1.Int64ShaderOps.as_bool()
                 // As our RWByteAddressBuffers can exist on both descriptor heaps and
@@ -709,7 +709,7 @@ impl super::Adapter {
 
             atomic_int64_textures = hr9 && hr11 && hr.is_ok()
                 // Int64 atomics show up in SM6.6.
-                && shader_model >= naga::back::hlsl::ShaderModel::V6_6
+                && shader_model >= prism::back::hlsl::ShaderModel::V6_6
                 // They require Int64 to be available in the shader at all.
                 && features1.Int64ShaderOps.as_bool()
                 // Textures are typed resources, so we need this flag.
@@ -735,7 +735,7 @@ impl super::Adapter {
             }
             .is_ok()
                 && features7.MeshShaderTier != Direct3D12::D3D12_MESH_SHADER_TIER_NOT_SUPPORTED
-                && shader_model >= naga::back::hlsl::ShaderModel::V6_5
+                && shader_model >= prism::back::hlsl::ShaderModel::V6_5
         };
         features.set(
             wgt::Features::EXPERIMENTAL_MESH_SHADER,
@@ -752,7 +752,7 @@ impl super::Adapter {
             }
             .is_ok()
                 && features3.BarycentricsSupported.as_bool()
-                && shader_model >= naga::back::hlsl::ShaderModel::V6_1
+                && shader_model >= prism::back::hlsl::ShaderModel::V6_1
         };
         features.set(
             wgt::Features::SHADER_BARYCENTRICS | wgt::Features::SHADER_PER_VERTEX,
@@ -761,18 +761,18 @@ impl super::Adapter {
 
         features.set(
             wgt::Features::MULTIVIEW,
-            view_instancing && shader_model >= naga::back::hlsl::ShaderModel::V6_1,
+            view_instancing && shader_model >= prism::back::hlsl::ShaderModel::V6_1,
         );
         features.set(
             wgt::Features::SELECTIVE_MULTIVIEW,
-            view_instancing && shader_model >= naga::back::hlsl::ShaderModel::V6_1,
+            view_instancing && shader_model >= prism::back::hlsl::ShaderModel::V6_1,
         );
 
         features.set(
             wgt::Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW,
             mesh_shader_supported
                 && view_instancing
-                && shader_model >= naga::back::hlsl::ShaderModel::V6_1,
+                && shader_model >= prism::back::hlsl::ShaderModel::V6_1,
         );
 
         // Presentation timing infrastructure utilizing DXGI swapchain timing primitives

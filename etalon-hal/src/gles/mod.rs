@@ -75,7 +75,7 @@ we don't bother with that combination.
 
 ### GLES & GL 4.1
 
-- `@builtin(instance_index)` translates to `gl_InstanceID + naga_vs_first_instance`
+- `@builtin(instance_index)` translates to `gl_InstanceID + prism_vs_first_instance`
 - We bind instance buffers with offset emulation.
 - We _do not_ advertise support for `INDIRECT_FIRST_INSTANCE` and cpu-side pretend the `first_instance` is 0 on indirect calls.
 
@@ -118,7 +118,7 @@ use etalon_sync::{
 
 use arrayvec::ArrayVec;
 use glow::HasContext;
-use naga::FastHashMap;
+use prism::FastHashMap;
 
 use crate::{CopyExtent, TextureDescriptor};
 
@@ -244,6 +244,26 @@ bitflags::bitflags! {
         /// `GL_ARB_shader_image_load_store`; GLES needs `GL_NV_image_formats`
         /// (which itself depends on `GL_EXT_texture_norm16`).
         const TEXTURE_FORMAT_NORM16_STORAGE = 1 << 20;
+        /// Supports native `[0, 1]` clip-space depth via `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`.
+        const CLIP_CONTROL_ZERO_TO_ONE = 1 << 21;
+    }
+}
+
+#[cfg(not(webgl))]
+pub(super) type ClipControlFun = unsafe extern "system" fn(u32, u32);
+
+#[cfg(not(webgl))]
+pub(super) unsafe fn load_clip_control(
+    mut loader: impl FnMut(&str) -> *const core::ffi::c_void,
+) -> Option<ClipControlFun> {
+    let mut ptr = loader("glClipControl");
+    if ptr.is_null() {
+        ptr = loader("glClipControlEXT");
+    }
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { core::mem::transmute::<*const core::ffi::c_void, ClipControlFun>(ptr) })
     }
 }
 
@@ -287,10 +307,12 @@ struct AdapterShared {
     limits: wgt::Limits,
     workarounds: Workarounds,
     options: wgt::GlBackendOptions,
-    shading_language_version: naga::back::glsl::Version,
+    shading_language_version: prism::back::glsl::Version,
     next_shader_id: AtomicU32,
     program_cache: Mutex<ProgramCache>,
     es: bool,
+    emulate_readonly_storage: bool,
+    clip_control_zero_to_one: bool,
 
     /// Result of `gl.get_parameter_i32(glow::MAX_SAMPLES)`.
     /// Cached here so it doesn't need to be queried every time texture format capabilities are requested.
@@ -311,6 +333,8 @@ impl fmt::Debug for AdapterShared {
             next_shader_id,
             program_cache: _,
             es,
+            emulate_readonly_storage,
+            clip_control_zero_to_one,
             max_msaa_samples,
         } = self;
         f.debug_struct("AdapterShared")
@@ -322,6 +346,8 @@ impl fmt::Debug for AdapterShared {
             .field("shading_language_version", shading_language_version)
             .field("next_shader_id", next_shader_id)
             .field("es", es)
+            .field("emulate_readonly_storage", emulate_readonly_storage)
+            .field("clip_control_zero_to_one", clip_control_zero_to_one)
             .field("max_msaa_samples", max_msaa_samples)
             .finish_non_exhaustive()
     }
@@ -366,6 +392,7 @@ pub struct Queue {
     /// Keep a reasonably large buffer filled with zeroes, so that we can implement `ClearBuffer` of
     /// zeroes by copying from it.
     zero_buffer: glow::Buffer,
+    emulated_storage: Mutex<EmulatedStorageQueueState>,
     temp_query_results: Mutex<Vec<u64>>,
     draw_buffer_count: AtomicU8,
     current_index_buffer: Mutex<Option<glow::Buffer>>,
@@ -396,6 +423,14 @@ pub struct Buffer {
     /// `Buffer` is `Clone`, so the guard is shared via `Arc`
     /// and only fires its callback once every clone is dropped.
     drop_guard: Option<Arc<crate::DropGuard>>,
+    write_generation: Arc<etalon_sync::atomic::AtomicU64>,
+}
+
+impl Buffer {
+    fn bump_write_generation(&self) {
+        self.write_generation
+            .fetch_add(1, core::sync::atomic::Ordering::Release);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -627,7 +662,7 @@ struct BindGroupLayoutInfo {
 #[derive(Debug)]
 pub struct PipelineLayout {
     group_infos: Box<[Option<BindGroupLayoutInfo>]>,
-    naga_options: naga::back::glsl::Options,
+    prism_options: prism::back::glsl::Options,
 }
 
 impl crate::DynPipelineLayout for PipelineLayout {}
@@ -636,7 +671,7 @@ impl PipelineLayout {
     /// # Panics
     /// If the pipeline layout does not contain a bind group layout used by
     /// the resource binding.
-    fn get_slot(&self, br: &naga::ResourceBinding) -> u8 {
+    fn get_slot(&self, br: &prism::ResourceBinding) -> u8 {
         let group_info = self.group_infos[br.group as usize].as_ref().unwrap();
         group_info.binding_to_slot[br.binding as usize]
     }
@@ -651,11 +686,41 @@ enum BindingRegister {
 }
 
 #[derive(Debug)]
+struct EmulatedStorageShadowState {
+    texture: Option<glow::Texture>,
+    synced_generation: u64,
+    synced_offset: i32,
+    synced_size: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Default for EmulatedStorageShadowState {
+    fn default() -> Self {
+        Self {
+            texture: None,
+            synced_generation: u64::MAX,
+            synced_offset: -1,
+            synced_size: -1,
+            width: 0,
+            height: 0,
+        }
+    }
+}
+
+#[derive(Debug)]
 enum RawBinding {
     Buffer {
         raw: glow::Buffer,
         offset: i32,
         size: i32,
+    },
+    EmulatedStorageBuffer {
+        raw: glow::Buffer,
+        offset: i32,
+        size: i32,
+        write_generation: Arc<etalon_sync::atomic::AtomicU64>,
+        shadow: Arc<Mutex<EmulatedStorageShadowState>>,
     },
     Texture {
         raw: glow::Texture,
@@ -679,7 +744,7 @@ type ShaderId = u32;
 
 #[derive(Debug)]
 pub enum ShaderModuleSource {
-    Naga(crate::NagaShader),
+    Prism(crate::PrismShader),
     Passthrough { source: String },
 }
 
@@ -746,11 +811,34 @@ unsafe impl Send for ImmediateDesc {}
 type SamplerBindMap = [Option<u8>; MAX_TEXTURE_SLOTS];
 
 #[derive(Debug)]
+struct EmulatedStorageQueueState {
+    slots: [(i32, u32); MAX_TEXTURE_SLOTS],
+    uniforms: Arc<[EmulatedStorageUniformDesc]>,
+}
+
+impl Default for EmulatedStorageQueueState {
+    fn default() -> Self {
+        Self {
+            slots: [(1, 0); MAX_TEXTURE_SLOTS],
+            uniforms: Arc::from([]),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct EmulatedStorageUniformDesc {
+    slot: u8,
+    width_location: Option<glow::UniformLocation>,
+    byte_size_location: Option<glow::UniformLocation>,
+}
+
+#[derive(Debug)]
 struct PipelineInner {
     program: glow::Program,
     sampler_map: SamplerBindMap,
     first_instance_location: Option<glow::UniformLocation>,
     immediates_descs: ArrayVec<ImmediateDesc, MAX_IMMEDIATES_COMMANDS>,
+    emulated_storage_uniforms: Arc<[EmulatedStorageUniformDesc]>,
     clip_distance_count: u32,
 }
 
@@ -786,7 +874,7 @@ struct ColorTargetDesc {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ProgramStage {
-    naga_stage: naga::ShaderStage,
+    prism_stage: prism::ShaderStage,
     shader_id: ShaderId,
     entry_point: String,
     zero_initialize_workgroup_memory: bool,
@@ -974,8 +1062,6 @@ enum Command {
     },
     CopyBufferToTexture {
         src: Buffer,
-        #[allow(unused)]
-        src_target: BindTarget,
         dst: glow::Texture,
         dst_target: BindTarget,
         dst_format: wgt::TextureFormat,
@@ -986,8 +1072,6 @@ enum Command {
         src_target: BindTarget,
         src_format: wgt::TextureFormat,
         dst: Buffer,
-        #[allow(unused)]
-        dst_target: BindTarget,
         copy: crate::BufferTextureCopy,
     },
     SetIndexBuffer(glow::Buffer),
@@ -1052,6 +1136,15 @@ enum Command {
     SetDepthBias(wgt::DepthBiasState),
     ConfigureDepthStencil(crate::FormatAspects),
     SetAlphaToCoverage(bool),
+    BindEmulatedStorage {
+        slot: u32,
+        buffer: glow::Buffer,
+        offset: i32,
+        size: i32,
+        write_generation: Arc<etalon_sync::atomic::AtomicU64>,
+        shadow: Arc<Mutex<EmulatedStorageShadowState>>,
+    },
+    SetEmulatedStorageUniforms(Arc<[EmulatedStorageUniformDesc]>),
     SetVertexAttribute {
         buffer: Option<glow::Buffer>,
         buffer_desc: VertexBufferDesc,

@@ -9,12 +9,12 @@ import subprocess
 import tempfile
 import tomllib
 
-TOOLCHAIN = "1.96.1"
+TOOLCHAIN = "1.99.1"
 PACKAGES = {
     "etalon": ["std", "wgsl"],
     "etalon-nquin": ["std"],
     "etalon-tensor": ["std"],
-    "etalon-wgsl-forge": ["std", "wgsl", "naga-validate"],
+    "etalon-wgsl-forge": ["std", "wgsl", "prism-validate"],
     "etalon-render": [],
     "etalon-wasm": ["std"],
     "etalon-agent": ["std"],
@@ -89,13 +89,13 @@ def verify_metadata(metadata, project, repository, revision):
     found = set()
     for package in metadata["packages"]:
         name = package["name"]
-        if name.startswith("etalon-") or name == "etalon" or name in ("naga", "naga-types"):
+        if name.startswith("etalon-") or name == "etalon" or name in ("prism", "prism-types"):
             if name == "etalon-external-consumer":
                 continue
             source = package.get("source") or ""
             if not source.startswith(f"git+{repository}?") or source.rsplit("#", 1)[-1] != revision:
                 raise ValueError(f"{name} resolved outside the candidate Git revision: {source}")
-            if package["version"] != "0.0.2":
+            if package["version"] != "0.0.3":
                 raise ValueError(f"{name} has unexpected release version {package['version']}")
             found.add(name)
     if not set(PACKAGES).issubset(found):

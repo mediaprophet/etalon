@@ -2,6 +2,8 @@
 // RENDERER_IMPLEMENTATION_PLAN.md). Uses an area-weighted normal stream for
 // smooth legacy direct lighting. Shares the orbit camera with projector/ambient.
 
+override SKIP_ABSENT_MATERIAL_MAPS: bool = false;
+
 struct Camera {
     view_projection: mat4x4<f32>,
     yaw: f32,
@@ -146,78 +148,84 @@ fn nearest_texel(uv: vec2<f32>, role: u32, dims: vec2<u32>, levels: u32, rho: f3
 }
 
 fn sample_base_color(uv: vec2<f32>) -> vec4<f32> {
+    if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.x == 0u) { return vec4<f32>(1.0); }
     let sampled = textureSample(base_color_map, base_color_sampler, uv);
     let dims = textureDimensions(base_color_map, 0);
     let dx = dpdx(uv) * vec2<f32>(dims);
     let dy = dpdy(uv) * vec2<f32>(dims);
     let rho = max(length(dx), length(dy));
     if ((material.coverage.y & 1u) != 0u && is_nearest_filter(0u, rho)) {
-        let p = nearest_texel(uv, 0u, dims, textureNumLevels(base_color_map), rho);
+        let p = nearest_texel(uv, 0u, dims, 1u, rho);
         return textureLoad(base_color_map, p.xy, p.z);
     }
     return sampled;
 }
 
 fn sample_normal(uv: vec2<f32>) -> vec4<f32> {
+    if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.y == 0u) { return vec4<f32>(0.5, 0.5, 1.0, 1.0); }
     let sampled = textureSample(normal_map, normal_sampler, uv);
     let dims = textureDimensions(normal_map, 0);
     let dx = dpdx(uv) * vec2<f32>(dims);
     let dy = dpdy(uv) * vec2<f32>(dims);
     let rho = max(length(dx), length(dy));
     if ((material.coverage.y & 2u) != 0u && is_nearest_filter(1u, rho)) {
-        let p = nearest_texel(uv, 1u, dims, textureNumLevels(normal_map), rho);
+        let p = nearest_texel(uv, 1u, dims, 1u, rho);
         return textureLoad(normal_map, p.xy, p.z);
     }
     return sampled;
 }
 
 fn sample_metallic_roughness(uv: vec2<f32>) -> vec4<f32> {
+    if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.z == 0u) { return vec4<f32>(0.0, 1.0, 1.0, 1.0); }
     let sampled = textureSample(metallic_roughness_map, metallic_roughness_sampler, uv);
     let dims = textureDimensions(metallic_roughness_map, 0);
     let dx = dpdx(uv) * vec2<f32>(dims);
     let dy = dpdy(uv) * vec2<f32>(dims);
     let rho = max(length(dx), length(dy));
     if ((material.coverage.y & 4u) != 0u && is_nearest_filter(2u, rho)) {
-        let p = nearest_texel(uv, 2u, dims, textureNumLevels(metallic_roughness_map), rho);
+        let p = nearest_texel(uv, 2u, dims, 1u, rho);
         return textureLoad(metallic_roughness_map, p.xy, p.z);
     }
     return sampled;
 }
 
 fn sample_occlusion(uv: vec2<f32>) -> vec4<f32> {
+    if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags.w == 0u) { return vec4<f32>(1.0); }
     let sampled = textureSample(occlusion_map, occlusion_sampler, uv);
     let dims = textureDimensions(occlusion_map, 0);
     let dx = dpdx(uv) * vec2<f32>(dims);
     let dy = dpdy(uv) * vec2<f32>(dims);
     let rho = max(length(dx), length(dy));
     if ((material.coverage.y & 8u) != 0u && is_nearest_filter(3u, rho)) {
-        let p = nearest_texel(uv, 3u, dims, textureNumLevels(occlusion_map), rho);
+        let p = nearest_texel(uv, 3u, dims, 1u, rho);
         return textureLoad(occlusion_map, p.xy, p.z);
     }
     return sampled;
 }
 
 fn sample_emissive(uv: vec2<f32>) -> vec4<f32> {
+    if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags_extra.x == 0u) { return vec4<f32>(1.0); }
     let sampled = textureSample(emissive_map, emissive_sampler, uv);
     let dims = textureDimensions(emissive_map, 0);
     let dx = dpdx(uv) * vec2<f32>(dims);
     let dy = dpdy(uv) * vec2<f32>(dims);
     let rho = max(length(dx), length(dy));
     if ((material.coverage.y & 16u) != 0u && is_nearest_filter(4u, rho)) {
-        let p = nearest_texel(uv, 4u, dims, textureNumLevels(emissive_map), rho);
+        let p = nearest_texel(uv, 4u, dims, 1u, rho);
         return textureLoad(emissive_map, p.xy, p.z);
     }
     return sampled;
 }
 
 fn sample_stylized_ramp(uv: vec2<f32>) -> vec4<f32> {
+    if (SKIP_ABSENT_MATERIAL_MAPS && material.texture_flags_extra.y == 0u) { return vec4<f32>(1.0); }
     let sampled = textureSample(stylized_ramp_map, stylized_ramp_sampler, uv);
     let dims = textureDimensions(stylized_ramp_map, 0);
     let dx = dpdx(uv) * vec2<f32>(dims);
     let dy = dpdy(uv) * vec2<f32>(dims);
     let rho = max(length(dx), length(dy));
     if ((material.coverage.y & 32u) != 0u && is_nearest_filter(5u, rho)) {
-        let p = nearest_texel(uv, 5u, dims, textureNumLevels(stylized_ramp_map), rho);
+        let p = nearest_texel(uv, 5u, dims, 1u, rho);
         return textureLoad(stylized_ramp_map, p.xy, p.z);
     }
     return sampled;
@@ -340,7 +348,15 @@ fn vertex_main(
 
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // Derivatives precede alpha discard and per-fragment cascade branches.
+    let near_receiver = shadow_receiver_coordinates(input.sun_shadow_near_position);
+    let far_receiver = shadow_receiver_coordinates(input.sun_shadow_far_position);
+    let near_plane = shadow_receiver_gradient(dpdx(near_receiver), dpdy(near_receiver), sun_shadow.params.y, sun_shadow.params.z);
+    let far_plane = shadow_receiver_gradient(dpdx(far_receiver), dpdy(far_receiver), sun_shadow.params.y, sun_shadow.params.z);
     var n = normalize(input.normal);
+    let double_sided = (material.flags.z & 2u) != 0u;
+    let to_eye = camera._padding0.yzw - input.world_position;
+    let normal_side = select(1.0, -1.0, double_sided && dot(n, to_eye) < 0.0);
     let normal_sample = sample_normal(material_uv(input.uv0, 1u));
     if (material.texture_flags.y != 0u) {
         let encoded = normal_sample.xyz * 2.0 - vec3<f32>(1.0);
@@ -350,6 +366,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         n = normalize(tangent * (encoded.x * normal_scale)
             + bitangent * (encoded.y * normal_scale) + n * encoded.z);
     }
+    n *= normal_side;
 
     // Configurable directional key/sun light:
     // _padding1.w = sun_dir_x, _padding2.x = sun_dir_y, _padding2.y = sun_dir_z
@@ -390,6 +407,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         input.sun_shadow_near_position,
         input.sun_shadow_far_position,
         input.camera_depth,
+        near_plane,
+        far_plane,
         n,
         key
     );
@@ -416,7 +435,10 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     );
     let roughness = clamp(material.factors.y * mr_sample.g, 0.045, 1.0);
     let metallic = clamp(material.factors.x * mr_sample.b, 0.0, 1.0);
-    let view_dir = normalize(vec3<f32>(sin(camera.yaw), sin(camera.pitch), cos(camera.yaw)));
+    var view_dir = normalize(vec3<f32>(sin(camera.yaw), sin(camera.pitch), cos(camera.yaw)));
+    if double_sided && dot(to_eye, to_eye) > 1e-12 {
+        view_dir = normalize(to_eye);
+    }
     let environment_radiance = sample_environment_lighting(
         input.world_position,
         n,
@@ -469,8 +491,28 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         / max(4.0 * ndotv * ndotl, 1e-4);
     let diffuse = (vec3<f32>(1.0) - fresnel) * base * ((1.0 - metallic) / 3.14159265);
     let ambient = base * (1.0 - metallic) * amb_int * ambient_visibility;
+    // Branchless 4-lane .emf PROSPECT-D foliar Beer-Lambert mesophyll transmittance
+    // ([0.445, 0.545, 0.610, 0.675] um) + SGGX cuticular wax microflake velvet sheen.
+    let foliage_mask = select(0.0, 1.0, (material.flags.z & 1u) != 0u);
+    let back_l = max(dot(view_dir, -key), 0.0);
+    let leaf_path = 0.38 / max(ndotv, 0.28);
+    let chl_sigma4 = vec4<f32>(3.15, 0.52, 1.60, 2.90);
+    let prospect_tau4 = exp(-chl_sigma4 * leaf_path);
+    let lambda_um4 = vec4<f32>(0.445, 0.545, 0.610, 0.675);
+    let wax_ior4 = vec4<f32>(1.44) + vec4<f32>(0.0048) / (lambda_um4 * lambda_um4);
+    let wax_f0_4 = ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)))
+        * ((wax_ior4 - vec4<f32>(1.0)) / (wax_ior4 + vec4<f32>(1.0)));
+    let sggx_velvet = (pow(1.0 - ndotv, 2.4) / max(ndotv + roughness, 0.22)) * (0.24 + 0.52 * ndotl);
+    let trans_phase = pow(back_l, 2.8) * (0.35 + 0.65 * (1.0 - ndotl));
+    let foliar_rad4 = prospect_tau4 * (trans_phase * 0.52) + (wax_f0_4 * 6.5 + prospect_tau4 * 0.35) * (sggx_velvet * 0.22);
+    let foliar_tristimulus = vec3<f32>(
+        dot(foliar_rad4, vec4<f32>(0.04, 0.18, 0.52, 0.26)),
+        dot(foliar_rad4, vec4<f32>(0.05, 0.72, 0.19, 0.04)),
+        dot(foliar_rad4, vec4<f32>(0.84, 0.14, 0.02, 0.00))
+    );
+    let foliage_scatter = base * foliar_tristimulus * (foliage_mask * 2.15 * sun_int * (0.35 + 0.65 * sun_visibility));
     let col = environment_radiance
-        + ambient + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + emissive;
+        + ambient + (diffuse + specular) * (ndotl * sun_int * sun_visibility) + foliage_scatter + emissive;
     return vec4<f32>(apply_atmosphere(col, input.world_position), alpha);
 }
 
@@ -515,6 +557,8 @@ fn cascaded_shadow_visibility(
     near_clip: vec4<f32>,
     far_clip: vec4<f32>,
     camera_depth: f32,
+    near_plane: vec3<f32>,
+    far_plane: vec3<f32>,
     normal: vec3<f32>,
     light: vec3<f32>
 ) -> f32 {
@@ -523,11 +567,11 @@ fn cascaded_shadow_visibility(
     }
     let split = sun_shadow.params.w;
     let overlap = clamp(split * 0.08, 0.5, 4.0);
-    let near_visibility = sample_shadow_map(sun_shadow_near, near_clip, normal, light);
+    let near_visibility = sample_shadow_map(sun_shadow_near, near_clip, near_plane, normal, light);
     if (camera_depth <= split - overlap) {
         return near_visibility;
     }
-    let far_visibility = sample_shadow_map(sun_shadow_far, far_clip, normal, light);
+    let far_visibility = sample_shadow_map(sun_shadow_far, far_clip, far_plane, normal, light);
     if (camera_depth >= split + overlap) {
         return far_visibility;
     }
@@ -538,6 +582,7 @@ fn cascaded_shadow_visibility(
 fn sample_shadow_map(
     shadow_map: texture_depth_2d,
     light_clip: vec4<f32>,
+    plane: vec3<f32>,
     normal: vec3<f32>,
     light: vec3<f32>
 ) -> f32 {
@@ -549,17 +594,17 @@ fn sample_shadow_map(
     if (ndc.z < 0.0 || ndc.z > 1.0 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
         return 1.0;
     }
-    let slope_bias = sun_shadow.params.z * (1.0 - max(dot(normal, light), 0.0));
-    let compare_depth = ndc.z - slope_bias;
     let texel = sun_shadow.params.y;
     var visibility = 0.0;
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            let sample_uv = clamp(uv + offset, vec2<f32>(0.0), vec2<f32>(1.0));
+            let compare_depth = shadow_receiver_compare_depth(ndc.z, plane, (sample_uv - uv) / texel, fract(sample_uv / texel - vec2<f32>(0.5)), dot(normal, light), sun_shadow.params.z);
             visibility += textureSampleCompareLevel(
                 shadow_map,
                 sun_shadow_sampler,
-                clamp(uv + offset, vec2<f32>(0.0), vec2<f32>(1.0)),
+                sample_uv,
                 compare_depth
             );
         }

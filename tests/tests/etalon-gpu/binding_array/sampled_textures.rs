@@ -288,7 +288,7 @@ static PARTIAL_BINDING_ARRAY_FOLLOWED_BY_STORAGE_BUFFER: GpuTestConfiguration =
 /// Regression test for a DX12 descriptor-table bug. A *partially-bound* binding
 /// array (binding 0) is followed by another binding (binding 1, a storage buffer)
 /// in the same bind group. On DX12 the root-signature range reserves the array's
-/// full declared size and naga assigns binding 1's shader register *after* the
+/// full declared size and prism assigns binding 1's shader register *after* the
 /// whole array, but the backend used to stage only the bound array views —
 /// shifting binding 1's descriptor so the buffer was read from the wrong heap slot
 /// (garbage). The shader output here depends only on the trailing buffer, so a

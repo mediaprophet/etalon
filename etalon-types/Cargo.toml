@@ -14,7 +14,7 @@ publish = false
 # have a less strict MSRV, to allow firefox more leeway in updating their Rust toolchain.
 #
 # See the repo README for more information on MSRV policy.
-rust-version = "1.87"
+rust-version = "1.99"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -30,6 +30,10 @@ targets = [
 missing_debug_implementations = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(web_sys_unstable_apis)'] }
 
+[lints.rustdoc]
+invalid_html_tags = "allow"
+broken_intra_doc_links = "allow"
+
 [lints.clippy]
 std_instead_of_core = "warn"
 std_instead_of_alloc = "warn"
@@ -39,14 +43,14 @@ alloc_instead_of_core = "warn"
 
 [features]
 default = ["std"]
-std = ["js-sys?/std", "web-sys?/std", "naga-types/std"]
+std = ["js-sys?/std", "web-sys?/std", "prism-types/std"]
 strict_asserts = []
 fragile-send-sync-non-atomic-wasm = []
 serde = [
     "dep:serde",
     "bitflags/serde",
-    "naga-types/serialize",
-    "naga-types/deserialize",
+    "prism-types/serialize",
+    "prism-types/deserialize",
 ]
 # Enables some internal instrumentation for debugging purposes.
 counters = []
@@ -57,7 +61,7 @@ web = ["dep:js-sys", "dep:web-sys"]
 exhaust = ["dep:exhaust"]
 
 [dependencies]
-naga-types = { workspace = true, features = [] }
+prism-types = { workspace = true, features = [] }
 
 bitflags.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }

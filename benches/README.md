@@ -116,6 +116,6 @@ This benchmark measures the performance of creating large buffers.
 
 This benchmark measures the performance of creating large bind groups of 5 to 50,000 resources.
 
-#### `naga::back`, `naga::compact`, `naga::front`, and `naga::valid`
+#### `prism::back`, `prism::compact`, `prism::front`, and `prism::valid`
 
-These benchmark measures the performance of naga parsing, validating, and generating shaders.
+These benchmark measures the performance of prism parsing, validating, and generating shaders.

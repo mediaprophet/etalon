@@ -54,7 +54,7 @@ etalon-core = { workspace = true, default-features = true, features = ["trace"] 
 etalon-hal = { workspace = true, default-features = true, features = ["validation_canary"] }
 etalon-sync.workspace = true
 etalon-types.workspace = true
-naga = { workspace = true, features = [
+prism = { workspace = true, features = [
     "spv-out",
     "wgsl-out",
     "hlsl-out",
@@ -127,6 +127,7 @@ cargo_metadata.workspace = true
 [lints.clippy]
 bool_assert_comparison = "allow"
 disallowed_types = "allow"
+chunks_exact_to_as_chunks = "allow"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wasm_test)'] }

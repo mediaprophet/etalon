@@ -1,7 +1,7 @@
 **/*.frag
 **/*.vert
 **/target/
-naga/tests/in/
-naga/tests/out/
+prism/tests/in/
+prism/tests/out/
 # Preserve byte-exact upstream references and recorded source hashes.
 sensing-vendor-adapters/sdk-reference/

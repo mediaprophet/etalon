@@ -8,7 +8,7 @@ exclude-dev = true
 multiple-versions = "deny"
 skip-tree = [{ name = "rustc-hash", version = "1.1.0" }]
 skip = [
-    # naga depends on hashbrown 0.16 directly, while naga -> indexmap pulls hashbrown 0.17
+    # prism depends on hashbrown 0.16 directly, while prism -> indexmap pulls hashbrown 0.17
     { name = "hashbrown", version = "0.16.1" },
     { name = "cpufeatures", version = "=0.2.17" },
     { name = "libloading", version = "=0.8.9" },
@@ -80,7 +80,10 @@ private = { ignore = true }
 unknown-registry = "deny"
 unknown-git = "deny"
 required-git-spec = "rev"
-allow-git = ["https://github.com/mediaprophet/vibe-script.git"]
+allow-git = [
+    "https://github.com/mediaprophet/vibe-script.git",
+    "https://github.com/mediaprophet/anvil.git",
+]
 
 [sources.allow-org]
 github = []

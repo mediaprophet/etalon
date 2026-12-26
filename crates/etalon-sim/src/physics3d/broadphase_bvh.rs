@@ -160,7 +160,12 @@ impl Aabb3D {
 
     /// Slab ray-AABB intersection test. Returns `Some((t_enter, t_exit))` if the ray hits within `[0.0, max_toi]`.
     #[inline]
-    pub fn ray_intersect(&self, origin: [f32; 3], dir: [f32; 3], max_toi: f32) -> Option<(f32, f32)> {
+    pub fn ray_intersect(
+        &self,
+        origin: [f32; 3],
+        dir: [f32; 3],
+        max_toi: f32,
+    ) -> Option<(f32, f32)> {
         let mut t_min = 0.0f32;
         let mut t_max = max_toi;
 
@@ -295,7 +300,10 @@ impl<const MAX_LEAVES: usize> BroadphaseBvh<MAX_LEAVES> {
         }
         self.leaves[leaf_slot].tight_aabb = new_tight_aabb;
 
-        if self.leaves[leaf_slot].fat_aabb.contains_aabb(&new_tight_aabb) {
+        if self.leaves[leaf_slot]
+            .fat_aabb
+            .contains_aabb(&new_tight_aabb)
+        {
             return false;
         }
 
@@ -409,12 +417,7 @@ impl<const MAX_LEAVES: usize> BroadphaseBvh<MAX_LEAVES> {
                 let mut i = start;
                 while i < end {
                     let leaf = &self.leaves[i];
-                    if leaf.active
-                        && leaf
-                            .fat_aabb
-                            .ray_intersect(origin, dir, max_toi)
-                            .is_some()
-                    {
+                    if leaf.active && leaf.fat_aabb.ray_intersect(origin, dir, max_toi).is_some() {
                         if count < out_collider_ids.len() {
                             out_collider_ids[count] = leaf.collider_id;
                             count += 1;
@@ -428,6 +431,43 @@ impl<const MAX_LEAVES: usize> BroadphaseBvh<MAX_LEAVES> {
             c += 1;
         }
         count
+    }
+
+    /// Compiles all currently active leaves into a 64-byte quantized [`super::quad_bvh64::QuadBvh64`]
+    /// using caller-provided scratch index buffers (`scratch_ids`, `scratch_aabbs`,
+    /// `scratch_order`).
+    pub fn build_quad_bvh64<const MAX_NODES: usize, const MAX_PRIMS: usize>(
+        &self,
+        out_bvh: &mut super::quad_bvh64::QuadBvh64<MAX_NODES, MAX_PRIMS>,
+        scratch_ids: &mut [u32],
+        scratch_aabbs: &mut [Aabb3D],
+        scratch_order: &mut [usize],
+    ) -> usize {
+        let cap = scratch_ids
+            .len()
+            .min(scratch_aabbs.len())
+            .min(scratch_order.len());
+        let mut count = 0usize;
+        let mut i = 0usize;
+        while i < MAX_LEAVES && count < cap {
+            if self.leaves[i].active {
+                scratch_ids[count] = self.leaves[i].collider_id;
+                scratch_aabbs[count] = self.leaves[i].fat_aabb;
+                count += 1;
+            }
+            i += 1;
+        }
+        let _ = scratch_order;
+        let n_built = out_bvh.build_sah(&scratch_aabbs[..count]);
+        let mut p = 0usize;
+        while p < out_bvh.prim_count {
+            let local_idx = out_bvh.prim_indices[p] as usize;
+            if local_idx < count {
+                out_bvh.prim_indices[p] = scratch_ids[local_idx];
+            }
+            p += 1;
+        }
+        n_built
     }
 }
 

@@ -32,17 +32,17 @@
 //! executor (the CUDA twin of the wgpu [`executor`](crate::numerical::graph_ops::executor),
 //! keeping intermediates device-side across nodes) is a separate, later deliverable; this
 //! module is the **codegen** half. The emitted CUDA-C for every supported node is
-//! NVRTC-compile-validated (the CUDA analogue of naga-validate).
+//! NVRTC-compile-validated (the CUDA analogue of prism-validate).
 
 use std::fmt::Write;
 
-use super::GeneratedShader;
 use super::cuda_c::{
     GEMM_F32_ENTRY, GEMM_F32_SRC, GEMV_F32_ENTRY, GEMV_F32_SRC, Q4K_SOA_WMMA_GEMV_ENTRY,
     Q4K_SOA_WMMA_GEMV_SRC, WMMA_GEMM_TILED_ENTRY, WMMA_GEMM_TILED_SRC,
 };
+use super::GeneratedShader;
 use crate::numerical::ir::graph::{ComputeGraph, EwKind, GraphNode, Lowerer, OpNode, RedKind};
-use crate::numerical::{FORGE_SCHEMA_VERSION, ForgeError, Schedule};
+use crate::numerical::{ForgeError, Schedule, FORGE_SCHEMA_VERSION};
 
 /// CUDA-C expression for a unary [`EwKind`] (`f(v)`), or `None` if not unary. Mirrors the
 /// WGSL [`elementwise_wgsl`](crate::numerical::graph_ops::elementwise::elementwise_wgsl)
@@ -605,7 +605,7 @@ mod cuda_tests {
     }
 
     /// NVRTC-compile every CudaCLowerer-emitted kit kernel (elementwise arities, each reduce
-    /// kind, broadcast, gemv) — the CUDA analogue of the WGSL kit's naga-validate. Proves the
+    /// kind, broadcast, gemv) — the CUDA analogue of the WGSL kit's prism-validate. Proves the
     /// emitted CUDA-C is valid (compiles to PTX) for the full node coverage, independent of a
     /// multi-node executor.
     #[test]

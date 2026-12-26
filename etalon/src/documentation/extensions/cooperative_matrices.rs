@@ -52,11 +52,11 @@ On the `Adapter`, `etalon` exposes:
 
 Each `CooperativeMatrixProperties` describes a single supported configuration. Fields are:
 
-- `m_size`: height of matrices A and C (type: `naga::CooperativeSize`)
-- `n_size`: width of matrices B and C (type: `naga::CooperativeSize`)
-- `k_size`: shared inner dimension of A and B (type: `naga::CooperativeSize`)
-- `ab_type`: scalar element type for A and B (type: `naga::Scalar`)
-- `cr_type`: scalar element type for C and the result (type: `naga::Scalar`)
+- `m_size`: height of matrices A and C (type: `prism::CooperativeSize`)
+- `n_size`: width of matrices B and C (type: `prism::CooperativeSize`)
+- `k_size`: shared inner dimension of A and B (type: `prism::CooperativeSize`)
+- `ab_type`: scalar element type for A and B (type: `prism::Scalar`)
+- `cr_type`: scalar element type for C and the result (type: `prism::Scalar`)
 - `saturating_accumulation`: `bool` indicating whether overflow clamping on accumulation
   is supported for this configuration
 
@@ -130,14 +130,14 @@ Returns all cooperative matrix configurations supported by the adapter/backend.
 ### Structures
 
 - `CooperativeMatrixProperties`
-  - `m_size: naga::CooperativeSize`
-  - `n_size: naga::CooperativeSize`
-  - `k_size: naga::CooperativeSize`
-  - `ab_type: naga::Scalar`
-  - `cr_type: naga::Scalar`
+  - `m_size: prism::CooperativeSize`
+  - `n_size: prism::CooperativeSize`
+  - `k_size: prism::CooperativeSize`
+  - `ab_type: prism::Scalar`
+  - `cr_type: prism::Scalar`
   - `saturating_accumulation: bool`
 
-The `naga` types (`CooperativeSize`, `Scalar`) are part of the shader translation layer and
+The `prism` types (`CooperativeSize`, `Scalar`) are part of the shader translation layer and
 determine the legal WGSL/cooperative matrix combinations.
 
 There are currently no dedicated `etalon` buffer or texture types for cooperative matrices; they are
@@ -464,7 +464,7 @@ Key points from the example:
   tiles are mapped to lanes beyond what is guaranteed by the spec.
 - Avoid divergent control flow around cooperative operations.
 - Consider providing a fallback non-cooperative implementation for devices that do not support the feature.
-- This is an experimental extension; API and semantics may change across versions of `etalon` and `naga`.
+- This is an experimental extension; API and semantics may change across versions of `etalon` and `prism`.
 
 */
 

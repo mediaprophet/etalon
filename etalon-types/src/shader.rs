@@ -56,6 +56,14 @@ pub struct ShaderRuntimeChecks {
     /// (`INT_MIN / -1`). The caller **MUST** ensure that all divisors are non-zero
     /// and that no signed overflow occurs.
     pub int_div_checks: bool,
+
+    /// Preserve strict IEEE-754 floating-point operation boundaries by disabling
+    /// FMA contraction and unsafe floating-point optimizations across backends.
+    ///
+    /// Required by algorithms that depend on exact rounding boundaries, such as
+    /// Dekker/Veltkamp error-free transformations (`df64`). Defaults to `false`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub ieee_strict_math: bool,
 }
 
 impl ShaderRuntimeChecks {
@@ -92,6 +100,7 @@ impl ShaderRuntimeChecks {
             task_shader_dispatch_tracking: all_checks,
             mesh_shader_primitive_indices_clamp: all_checks,
             int_div_checks: all_checks,
+            ieee_strict_math: false,
         }
     }
 }

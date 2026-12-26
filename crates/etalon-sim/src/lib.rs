@@ -16,18 +16,22 @@
 //!   weather (`space_weather`), Rothermel/Byram fire ecology (`fire_ecology`), Mohr-Coulomb/McKyes-Ali
 //!   soil geomechanics & excavation (`geomechanics`), and `evaluate_heliophysical_fire_weather` coupling
 
+pub mod acoustics_continuum;
 pub mod character;
 pub mod continuum_3d;
 pub mod ecs;
 pub mod environment;
 pub mod input;
 pub mod kinematics;
+pub mod maxwell_emf;
 pub mod navigation;
 pub mod physics3d;
 pub mod time;
 
 // Module-level aliases preserving 100% path compatibility with `qualia-sim`
-pub use environment::{atmosphere, coupling, excavation, fire_ecology, geomechanics, space_weather};
+pub use environment::{
+    atmosphere, coupling, excavation, fire_ecology, geomechanics, space_weather,
+};
 pub use navigation::navmesh;
 
 // Re-export rendering-coupled simulation modules consolidated in `etalon-render`
@@ -86,8 +90,8 @@ pub use flora_archetype::{
     FloraArchetypeConfig, FloraBiomechanicsEvaluator, RaunkiaerLifeForm, StemSupportRegime,
 };
 pub use geomechanics::{
-    critical_trench_depth_m, evaluate_excavation_pass, evaluate_soil_compaction,
-    ExcavationVerdict, SoilMechanicsProfile, ToolEffector, ToolKind,
+    critical_trench_depth_m, evaluate_excavation_pass, evaluate_soil_compaction, ExcavationVerdict,
+    SoilMechanicsProfile, ToolEffector, ToolKind,
 };
 pub use ground_cover::{
     spatial_hash_2d, EcotopePatch, GroundCoverLod, ToroidalGroundCoverClipmap, TOROIDAL_GRID_DIM,
@@ -104,7 +108,11 @@ pub use input::{
     KEY_ARROW_RIGHT, KEY_ARROW_UP, KEY_D, KEY_E, KEY_ESCAPE, KEY_Q, KEY_S, KEY_SHIFT, KEY_SPACE,
     KEY_TAB, KEY_W, MAX_TOUCH_POINTS,
 };
-pub use kinematics::{RoverKinematics, VehicleChassisConfig, VehicleState, WheelConfig};
+pub use kinematics::{
+    DriveLayout, LandVehicle6Dof, PowertrainConfig, RoverKinematics, SuspensionCastMode,
+    VehicleChassisConfig, VehicleConfig6Dof, VehicleInput6Dof, VehicleState, WheelConfig,
+    WheelMount6Dof, WheelSide, WheelState6Dof, MAX_GEARS, MAX_VEHICLE_WHEELS,
+};
 pub use leaf_biophysics::{
     LeafEconomicsProfile, LeafVascularSkeleton, VeinEdge, MAX_VEIN_EDGES, NO_PARENT_VEIN,
 };
@@ -121,20 +129,26 @@ pub use optics::{
     PURE_WATER_RAYLEIGH_RGB, WAVELENGTH_BLUE_NM, WAVELENGTH_GREEN_NM, WAVELENGTH_RED_NM,
 };
 pub use physics3d::{
-    cast_capsule, cast_ray, cast_sphere, compute_narrowphase_contact,
-    couple_rigid_body_with_botanical_stem, couple_rigid_body_with_hydro,
-    couple_rigid_body_with_soil, evaluate_and_fracture_body, gjk_intersect, overlap_aabb,
-    step_spring, step_thermal, step_xpbd_world, Aabb3D, ArticulatedRagdoll, BallMotorJoint,
-    BroadphaseBvh, ColliderShape3D, ContactManifold3D, ContactPoint3D, DrivenSpring,
-    FixedMotorJoint, FractureOutcome3D, MotorJoint3D, NarrowphaseContact, RagdollMode, RayHit3D,
+    build_islands_zero_heap, build_quad_bvh64_sah_into, cast_capsule, cast_capsule_triangle_blocks,
+    cast_ray, cast_sphere, collide_capsule_triangle_block, collide_segment_capsule_triangle_block,
+    collide_sphere_triangle_block, compute_narrowphase_contact, compute_narrowphase_world64,
+    cook_triangle_blocks_soa4_into, couple_rigid_body_with_botanical_stem,
+    couple_rigid_body_with_hydro, couple_rigid_body_with_soil, evaluate_and_fracture_body,
+    gjk_intersect, overlap_aabb, overlap_quad_bvh64_aabb, raycast_quad_bvh64_candidates,
+    raycast_triangle_block_soa4, solve_ragdoll_joint_pd, step_spring, step_thermal,
+    step_xpbd_world, step_xpbd_world64, step_xpbd_world_configured, Aabb3D, ArticulatedRagdoll,
+    BallMotorJoint, BroadphaseBvh, ColliderShape3D, ConstraintColoring, ContactManifold3D,
+    ContactPoint3D, DrivenSpring, FixedMotorJoint, FractureOutcome3D, MotorJoint3D,
+    NarrowphaseContact, QuadBvh64, QuadBvh64Node, RagdollJointMotorPd, RagdollMode, RayHit3D,
     RevoluteMotorJoint, RigidBody3D, RigidBodyType3D, SdfPrimitive, ShapeCastHit3D,
-    SpringState, SpringSuspensionJoint, ThermalTargets,
+    SimIslandBuilder, SpringState, SpringSuspensionJoint, SwingTwistConeLimits, ThermalTargets,
+    TriEdgeKey, TriangleBlockContact, TriangleBlockSoA4, WorldMotor64, XpbdSolverConfig,
 };
 pub use ripple::{InteractiveRippleBuffer, RIPPLE_GRID_DIM, RIPPLE_TOTAL_CELLS};
 pub use space_weather::{
     evaluate_solar_cycle_phase, evaluate_space_weather_coupling, AtmosphericElectricCircuit,
-    GeomagneticStormState, HaleMagneticCycle, SchwabeSolarCycle, SolarWindState,
-    BASELINE_TSI_W_M2, HALE_CYCLE_YEARS, SCHWABE_CYCLE_YEARS,
+    GeomagneticStormState, HaleMagneticCycle, SchwabeSolarCycle, SolarWindState, BASELINE_TSI_W_M2,
+    HALE_CYCLE_YEARS, SCHWABE_CYCLE_YEARS,
 };
 pub use time::{
     AgentState, CommandPayload, CommandReceipt, CommandReceiptStatus, DeterministicPrng,
@@ -194,7 +208,12 @@ mod tests {
         let _transition = hysteresis.update(0.6, 1, dt);
         assert!(hysteresis.wetness_ratio > 0.0);
 
-        ripple.inject_impulse(character.state.position[0], character.state.position[2], 0.15, 0.3);
+        ripple.inject_impulse(
+            character.state.position[0],
+            character.state.position[2],
+            0.15,
+            0.3,
+        );
         ripple.step(dt);
 
         let wave_h = ripple.sample_height(character.state.position[0], character.state.position[2]);

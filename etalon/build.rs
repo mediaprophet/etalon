@@ -45,9 +45,9 @@ fn main() {
             )
         },
 
-        // This alias is _only_ if _we_ need naga in the wrapper. etalon-core provides
-        // its own re-export of naga, which can be used in other situations
-        naga: { any(feature = "naga-ir", feature = "spirv", feature = "glsl") },
+        // This alias is _only_ if _we_ need prism in the wrapper. etalon-core provides
+        // its own re-export of prism, which can be used in other situations
+        prism: { any(feature = "prism-ir", feature = "spirv", feature = "glsl") },
         // ⚠️ Keep in sync with target.cfg() definition in etalon-hal/Cargo.toml and cfg_alias in `etalon-hal` crate ⚠️
         static_dxc: { all(target_os = "windows", feature = "static-dxc", not(target_arch = "aarch64"), target_env = "msvc") },
         custom: {any(feature = "custom")},

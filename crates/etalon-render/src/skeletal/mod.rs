@@ -20,9 +20,13 @@ pub mod authoring;
 pub mod blend_space_1d;
 pub mod blend_space_2d;
 pub mod clip_state_machine;
+pub mod cosserat_rod;
+pub mod dca_multibody;
+pub mod exoskeletal_cuticle;
 pub mod gpu_morph;
 pub mod gpu_skin;
 pub mod ik_motor;
+pub mod mobility_risk_eval;
 pub mod pga_f64;
 pub mod player;
 pub mod pose;
@@ -30,6 +34,7 @@ pub mod root_motion;
 pub mod skin;
 pub mod time_policy;
 pub mod transform_hierarchy;
+pub mod vbd_soft_tissue;
 
 /// Submodule namespace preserving `skeletal::absm::*` import paths.
 pub mod absm {
@@ -65,6 +70,21 @@ pub use clip_state_machine::{
     LayerBlendOp, SimAnimationSignal, SimBlendPoint2D, SimBlendSpace2D, SimRootMotionDelta,
     SimRootMotionExtractor, SimSignalQueue, TransitionMode,
 };
+pub use cosserat_rod::{
+    compute_darboux_vector, hydrostatic_cavity_axial_force, step_cosserat_rod_zero_heap,
+    CosseratElement, CosseratElementGpu, CosseratEnvironment, CosseratNode, COSSERAT_ROD_WGSL,
+    MAX_COSSERAT_NODES,
+};
+pub use dca_multibody::{
+    resolve_loop_closures_zero_heap, solve_aba_zero_heap, solve_dca_parallel_chain_zero_heap,
+    BodyDensitometryInertia, DcaAssemblyNodeGpu, DcaBodyGpu, DcaBodyNode, LoopClosureConstraint,
+    SpatialMat6, SpatialVec6, DCA_MULTIBODY_WGSL, MAX_DCA_BODIES, MAX_DCA_LOOPS,
+};
+pub use exoskeletal_cuticle::{
+    step_exoskeletal_cuticle_zero_heap, ApodemeActuator, BicondylarHinge, CuticleSclerite,
+    ExoHingeGpu, HemolymphHydraulics, EXOSKELETAL_CUTICLE_WGSL, MAX_EXO_APODEMES,
+    MAX_EXO_SCLERITES,
+};
 pub use gpu_morph::{
     compute_ontogenetic_morph_weights_from_header_zero_heap,
     compute_ontogenetic_morph_weights_zero_heap, evaluate_morph_deltas_zero_heap,
@@ -80,6 +100,13 @@ pub use ik_motor::{
     solve_constrained_fabrik_motor_ik_zero_heap, solve_two_bone_motor_ik_zero_heap,
     JointConstraint, TwoBoneIkResult, MAX_IK_CHAIN,
 };
+pub use mobility_risk_eval::{
+    evaluate_bone_fracture_load, evaluate_coupled_mobility_and_fracture_risk,
+    evaluate_gait_stability, evaluate_joint_mobility, sideways_fall_trochanteric_impact_force_n,
+    AnatomicBoneSite, BiologicalSexBasis, BoneFractureLoadEvaluation, BoneFractureLoadInput,
+    CoupledMobilityFractureSummary, FractureCallusStage, GaitStabilityEvaluation,
+    GaitStabilityInput, JointMobilityEvaluation, JointMobilityInput,
+};
 pub use pga_f64::{Motor, MotorBivector};
 pub use player::{
     clip_view, BodyFitSource, BodyFitSpec, ClipRecord, PlaybackReceipt, PlayerError,
@@ -90,6 +117,10 @@ pub use skin::{skin_vertices_into, SkinWeight};
 pub use time_policy::PoseTimePolicy;
 pub use transform_hierarchy::{
     AnimationClip, AnimationEvent, BoneTrack, Keyframe3D, Transform3D, ZeroHeapSkeleton, MAX_BONES,
+};
+pub use vbd_soft_tissue::{
+    step_vbd_soft_tissue_zero_heap, VbdTetElement, VbdVertex, VbdVertexGpu, MAX_VBD_COLORS,
+    MAX_VBD_TETS, MAX_VBD_VERTICES, VBD_SOFT_TISSUE_WGSL,
 };
 
 pub const MAX_JOINTS: usize = 128;

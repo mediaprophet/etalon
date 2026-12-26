@@ -1,0 +1,36 @@
+use etalon_test::{
+    apply, gpu_test, GpuTestConfiguration, GpuTestInitializer, TestParameters, TestingContext,
+};
+
+pub fn all_tests(vec: &mut Vec<GpuTestInitializer>) {
+    vec.push(VALIDATE_CAPABILITIES);
+}
+
+pub fn validate_capabilities(ctx: TestingContext) {
+    use prism::valid::Capabilities as Caps;
+    let device_caps = etalon_core::device::features_to_prism_capabilities(
+        ctx.adapter.features(),
+        ctx.adapter.get_downlevel_capabilities().flags,
+    );
+    let max_caps = match ctx.adapter.get_info().backend {
+        etalon::Backend::Vulkan => prism::back::spv::supported_capabilities(),
+        etalon::Backend::Dx12 => prism::back::hlsl::supported_capabilities(),
+        etalon::Backend::Metal => {
+            prism::back::msl::supported_capabilities() | Caps::BUFFER_BINDING_ARRAY
+        }
+        etalon::Backend::Gl => prism::back::glsl::supported_capabilities(),
+        etalon::Backend::BrowserWebGpu => prism::back::wgsl::supported_capabilities(),
+        etalon::Backend::Noop => Caps::all(),
+    };
+    let diff = device_caps - max_caps;
+    assert_eq!(diff, Caps::empty());
+}
+
+#[apply(gpu_test!)]
+static VALIDATE_CAPABILITIES: GpuTestConfiguration = GpuTestConfiguration::new()
+    .parameters(
+        TestParameters::default()
+            .downlevel_flags(etalon::DownlevelFlags::empty())
+            .limits(etalon::Limits::downlevel_defaults()),
+    )
+    .run_sync(validate_capabilities);

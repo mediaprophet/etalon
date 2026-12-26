@@ -30,7 +30,7 @@ pub(super) struct StageCompiler<'d> {
     /// The outputs of the most recently compiled stage.
     pub io: validation::StageIo,
 
-    /// Stages checked against their Naga module's interface.
+    /// Stages checked against their Prism module's interface.
     pub validated: wgt::ShaderStages,
 }
 
@@ -38,7 +38,7 @@ pub(super) struct StageCompiler<'d> {
 pub(super) struct CompiledStage<'a> {
     module: StageModule<'a>,
     pub entry_point: String,
-    constants: Cow<'a, naga::back::PipelineConstants>,
+    constants: Cow<'a, prism::back::PipelineConstants>,
     zero_initialize_workgroup_memory: bool,
 }
 
@@ -110,18 +110,18 @@ impl<'d> StageCompiler<'d> {
         shader_module.same_device(self.device)?;
 
         let entry_point = shader_module
-            .finalize_entry_point_name(stage.to_naga(), desc.entry_point.as_deref())
+            .finalize_entry_point_name(stage.to_prism(), desc.entry_point.as_deref())
             .map_err(stage_err)?;
 
         match *state {
-            ShaderModuleState::NagaModule {
+            ShaderModuleState::PrismModule {
                 ref shader,
                 runtime_checks,
             } => {
-                let (module, info) = naga::back::pipeline_constants::process_overrides(
+                let (module, info) = prism::back::pipeline_constants::process_overrides(
                     &shader.module,
                     &shader.info,
-                    Some((stage.to_naga(), &entry_point)),
+                    Some((stage.to_prism(), &entry_point)),
                     &desc.constants,
                 )
                 .map_err(|error| CreatePipelineError::PipelineConstants {
@@ -143,7 +143,7 @@ impl<'d> StageCompiler<'d> {
                 self.validated |= stage_bit;
 
                 // HAL modules own their shader data, so borrowed override results must be cloned.
-                let hal_shader = hal::ShaderInput::Naga(hal::NagaShader {
+                let hal_shader = hal::ShaderInput::Prism(hal::PrismShader {
                     module: Cow::Owned(module.into_owned()),
                     info: info.into_owned(),
                     debug_source: shader.debug_source.clone(),
