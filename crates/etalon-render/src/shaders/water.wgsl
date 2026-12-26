@@ -1242,14 +1242,17 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var base_tint = water_body * (0.93 + ripple_energy * 0.14) + subsurface + caustics;
 
     // WP-SOTA-16 Underwater Screen-Space Refraction (5/14 WebGL2 TUs; clamped integer depth load).
-    if (water.viewport.w > 0.5) {
+    // Guard against 1x1 fallback dummy textures even if viewport.w carries shoreline metadata.
+    let refract_dims = textureDimensions(water_opaque_copy, 0);
+    let depth_dims_check = textureDimensions(water_scene_depth, 0);
+    if (water.viewport.w > 0.5 && refract_dims.x > 1u && refract_dims.y > 1u && depth_dims_check.x > 1u && depth_dims_check.y > 1u) {
         let vp_w = max(water.viewport.x, 1.0);
         let vp_h = max(water.viewport.y, 1.0);
         let screen_uv = clamp(input.clip_position.xy / vec2<f32>(vp_w, vp_h), vec2<f32>(0.001), vec2<f32>(0.999));
         let ior_water = 1.333;
         let refract_amp = (1.0 - 1.0 / ior_water) * clamp(0.03 + 0.045 * (1.0 - depth_factor), 0.015, 0.075);
         let refr_uv = clamp(screen_uv + normal.xz * refract_amp, vec2<f32>(0.001), vec2<f32>(0.999));
-        let depth_dims = vec2<i32>(textureDimensions(water_scene_depth, 0));
+        let depth_dims = vec2<i32>(depth_dims_check);
         let max_px = max(depth_dims - vec2<i32>(1), vec2<i32>(0));
         let refr_px = clamp(vec2<i32>(refr_uv * vec2<f32>(depth_dims)), vec2<i32>(0), max_px);
         let bg_depth = textureLoad(water_scene_depth, refr_px, 0).r;

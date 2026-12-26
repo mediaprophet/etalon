@@ -1190,7 +1190,10 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         material_uv_linear(uv0_dy, 1u)
     );
     if (material.texture_flags.y != 0u) {
-        let encoded = normal_sample.xyz * 2.0 - vec3<f32>(1.0);
+        var encoded = normal_sample.xyz * 2.0 - vec3<f32>(1.0);
+        if (normal_sample.b < 0.02) {
+            encoded.z = sqrt(max(1.0 - dot(encoded.xy, encoded.xy), 0.0));
+        }
         let normal_scale = bitcast<f32>(material.texture_flags_extra.w);
         n = normalize(
             t_geom * (encoded.x * normal_scale)
@@ -1321,11 +1324,17 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         ),
         material.texture_flags.z != 0u
     );
-    let roughness = clamp(
+    let base_rough = clamp(
         material.factors.y * mr_sample.g + micro_rough_delta,
         0.045,
         1.0
     );
+    // Kaplanyan/Toksvig geometric specular anti-aliasing suppresses grazing shimmer.
+    let dndu = dpdx(n);
+    let dndv = dpdy(n);
+    let n_var = clamp(0.18 * (dot(dndu, dndu) + dot(dndv, dndv)), 0.0, 0.16);
+    let alpha_aa = base_rough * base_rough;
+    let roughness = clamp(sqrt(sqrt(min(alpha_aa * alpha_aa + 2.0 * n_var, 1.0))), base_rough, 1.0);
     let metallic = clamp(material.factors.x * mr_sample.b, 0.0, 1.0);
     let environment_radiance = sample_environment_lighting(
         input.world_position,
@@ -1468,10 +1477,13 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         0.0,
         1.0
     );
-    let spec_fresnel_base = base_f0 * brdf.x + vec3<f32>(brdf.y);
+    // Fdez-Agüera multi-scattering GGX energy compensation for rough metals/dielectrics.
+    let dfg_ess = max(brdf.x + brdf.y, 0.25);
+    let multi_scatter_comp = vec3<f32>(1.0) + base_f0 * (1.0 / dfg_ess - 1.0);
+    let spec_fresnel_base = (base_f0 * brdf.x + vec3<f32>(brdf.y)) * multi_scatter_comp;
     let spec_fresnel = select(
         spec_fresnel_base,
-        mat5_thin_film_fresnel(brdf_ndotv, base_f0, metallic, thin_film_nm) * (brdf.x + brdf.y),
+        mat5_thin_film_fresnel(brdf_ndotv, base_f0, metallic, thin_film_nm) * (brdf.x + brdf.y) * multi_scatter_comp,
         thin_film_nm > 1.0
     );
     var sky_spec = prefiltered_spec * spec_fresnel

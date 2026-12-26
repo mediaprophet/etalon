@@ -294,13 +294,14 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let cum_lo = mix(mix(0.44, 0.52, fair_to_clear), 0.24, storminess);
     let cum_hi = mix(mix(0.68, 0.74, fair_to_clear), 0.50, storminess);
 
+    let cloud_t = camera.rest[0].x * 0.014;
     let wind_rot = mat2x2<f32>(0.85, -0.52, 0.52, 0.85);
-    let high_uv = wind_rot * p_high * vec2<f32>(0.42, 1.45);
+    let high_uv = wind_rot * p_high * vec2<f32>(0.42, 1.45) + vec2<f32>(cloud_t * 0.32, cloud_t * 0.14);
     let high_warp = sky_fbm3(high_uv * 0.70 + vec2<f32>(3.1, 1.7));
     let cirrus_n = sky_fbm3(high_uv + vec2<f32>(high_warp * 0.90, high_warp * 0.35));
     let cirrus_density = smoothstep(0.46, 0.78, cirrus_n) * mix(0.42, 0.22, storminess) * cloud_mask;
 
-    let mid_uv = p_mid * 0.62 + vec2<f32>(4.7, -2.3);
+    let mid_uv = p_mid * 0.62 + vec2<f32>(4.7 + cloud_t * 0.55, -2.3 + cloud_t * 0.22);
     let mid_warp = sky_fbm3(mid_uv * 1.15 + vec2<f32>(11.2, 6.4));
     let warped_mid = mid_uv + vec2<f32>(mid_warp * 0.45, -mid_warp * 0.35);
     let cum_shape = sky_fbm4(warped_mid);
@@ -318,10 +319,18 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let cloud_apparent4 = mix(rad4, cloud_lit4, aerial_fade4);
     rad4 = mix(rad4, cloud_apparent4, total_cloud_alpha);
 
+    // Subtle procedural night starfield visible above horizon & through cloud gaps when sun is down
+    let night_vis = (1.0 - daylight) * smoothstep(0.02, 0.25, ray.y) * (1.0 - total_cloud_alpha);
+    if (night_vis > 0.01) {
+        let star_cell = ray.xz / max(ray.y + 0.35, 0.15) * 140.0;
+        let star_h = sky_pcg21(star_cell);
+        let star_bright = smoothstep(0.9965, 0.9999, star_h) * (0.65 + 0.35 * sin(camera.rest[0].x * 2.1 + star_h * 900.0));
+        rad4 += vec4<f32>(star_bright * 0.85, star_bright * 0.90, star_bright * 1.0, star_bright * 1.15) * night_vis;
+    }
+
     // Late-stage observer projection (Wyman CIE 1931 XYZ -> linear display RGB); final display pass owns dithering.
-    // Below-horizon pixels not covered by authored terrain show the Tron holodeck grid instead of sky blue.
+    // Natural sky preserves ground-albedo bounce below the horizon; Tron grid is strictly reserved for holodeck mode above.
     let sky_linear_rgb = max(emf_project_d65_linear_srgb(lambdas_nm, rad4), vec3<f32>(0.0));
-    let void_grid_mix = smoothstep(0.0, -0.018, ray.y);
-    let final_rgb = mix(sky_linear_rgb, grid_ground, void_grid_mix);
-    return vec4<f32>(max(final_rgb, vec3<f32>(0.0)), 1.0);
+    let _unused_grid = grid_ground + grid_dome;
+    return vec4<f32>(max(sky_linear_rgb + vec3<f32>(0.0) * _unused_grid, vec3<f32>(0.0)), 1.0);
 }

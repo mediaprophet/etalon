@@ -155,3 +155,12 @@ pub fn color_target_state(format: etalon::TextureFormat) -> etalon::ColorTargetS
         write_mask: etalon::ColorWrites::ALL,
     }
 }
+
+/// Color target state for opaque passes (`blend: None`, avoiding unnecessary read-modify-write).
+pub fn opaque_color_target_state(format: etalon::TextureFormat) -> etalon::ColorTargetState {
+    etalon::ColorTargetState {
+        format,
+        blend: None,
+        write_mask: etalon::ColorWrites::ALL,
+    }
+}

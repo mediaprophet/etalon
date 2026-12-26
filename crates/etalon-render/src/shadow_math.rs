@@ -83,7 +83,8 @@ pub fn csm_cascade_blend_factor(
     (CSM_4_CASCADE_COUNT - 1, CSM_4_CASCADE_COUNT - 1, 0.0)
 }
 
-/// Computes 4 texel-snapped orthographic sun view-projection matrices for 4-cascade CSM.
+/// Computes 4 texel-snapped orthographic sun view-projection matrices for 4-cascade CSM using a
+/// default `45°` vertical FOV (see [`camera_csm_4_sun_view_projections_with_fov`] for live FOV).
 #[allow(clippy::too_many_arguments)]
 pub fn camera_csm_4_sun_view_projections(
     sun_direction: [f32; 3],
@@ -95,6 +96,40 @@ pub fn camera_csm_4_sun_view_projections(
     near: f32,
     far: f32,
     lambda: f32,
+    resolution: u32,
+) -> (
+    [[[f32; 4]; 4]; CSM_4_CASCADE_COUNT],
+    [f32; CSM_4_CASCADE_COUNT],
+) {
+    camera_csm_4_sun_view_projections_with_fov(
+        sun_direction,
+        eye,
+        forward,
+        scene_center,
+        scene_extent,
+        aspect,
+        near,
+        far,
+        lambda,
+        45.0_f32.to_radians(),
+        resolution,
+    )
+}
+
+/// Computes 4 texel-snapped orthographic sun view-projection matrices for 4-cascade CSM using the
+/// active camera vertical field of view (`fov_y_rad`).
+#[allow(clippy::too_many_arguments)]
+pub fn camera_csm_4_sun_view_projections_with_fov(
+    sun_direction: [f32; 3],
+    eye: [f32; 3],
+    forward: [f32; 3],
+    scene_center: [f32; 3],
+    scene_extent: [f32; 3],
+    aspect: f32,
+    near: f32,
+    far: f32,
+    lambda: f32,
+    fov_y_rad: f32,
     resolution: u32,
 ) -> (
     [[[f32; 4]; 4]; CSM_4_CASCADE_COUNT],
@@ -123,7 +158,7 @@ pub fn camera_csm_4_sun_view_projections(
             (slice_near - overlap).max(n)
         };
         let eff_far = slice_far + overlap;
-        matrices[i] = camera_slice_sun_view_projection(
+        matrices[i] = camera_slice_sun_view_projection_with_fov(
             sun_direction,
             eye,
             forward,
@@ -132,144 +167,12 @@ pub fn camera_csm_4_sun_view_projections(
             eff_far,
             scene_center,
             scene_extent,
+            fov_y_rad,
             resolution,
         );
         slice_near = slice_far;
     }
     (matrices, splits)
-}
-
-/// Tile slot in a local spot/point light shadow atlas.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct SpotPointShadowAtlasSlot {
-    pub light_view_projection: [[f32; 4]; 4],
-    /// Normalized UV rect `(u_offset, v_offset, u_scale, v_scale)` within the shadow atlas.
-    pub atlas_uv_rect: [f32; 4],
-    /// `x` = light_index, `y` = face_index (0 for spot, 0..5 for point cubemap), `z` = bias, `w` = active (1.0/0.0).
-    pub light_and_bias_params: [f32; 4],
-}
-
-const _: [(); 96] = [(); std::mem::size_of::<SpotPointShadowAtlasSlot>()];
-
-/// Zero-heap tile allocator for a square spot/point light shadow atlas (e.g. `2048x2048` split into `grid_dim x grid_dim` tiles).
-#[derive(Clone, Copy, Debug)]
-pub struct ShadowAtlasAllocator<const MAX_SLOTS: usize = 16> {
-    pub atlas_resolution: u32,
-    pub grid_dim: u32,
-    pub allocated_count: usize,
-    pub slots: [SpotPointShadowAtlasSlot; MAX_SLOTS],
-}
-
-impl<const MAX_SLOTS: usize> ShadowAtlasAllocator<MAX_SLOTS> {
-    #[inline]
-    pub fn new(atlas_resolution: u32, grid_dim: u32) -> Self {
-        Self {
-            atlas_resolution: atlas_resolution.max(256),
-            grid_dim: grid_dim.max(1),
-            allocated_count: 0,
-            slots: [bytemuck::Zeroable::zeroed(); MAX_SLOTS],
-        }
-    }
-
-    #[inline]
-    pub fn reset(&mut self) {
-        self.allocated_count = 0;
-    }
-
-    /// Allocates the next tile in the `grid_dim x grid_dim` shadow atlas for a local light caster.
-    #[inline]
-    pub fn allocate_slot(
-        &mut self,
-        light_view_projection: [[f32; 4]; 4],
-        light_index: u32,
-        face_index: u32,
-        receiver_bias: f32,
-    ) -> Option<SpotPointShadowAtlasSlot> {
-        let max_tiles = (self.grid_dim as usize)
-            .saturating_mul(self.grid_dim as usize)
-            .min(MAX_SLOTS);
-        if self.allocated_count >= max_tiles {
-            return None;
-        }
-        let idx = self.allocated_count;
-        self.allocated_count += 1;
-        let gx = (idx as u32) % self.grid_dim;
-        let gy = (idx as u32) / self.grid_dim;
-        let scale = 1.0 / (self.grid_dim as f32);
-        let slot = SpotPointShadowAtlasSlot {
-            light_view_projection,
-            atlas_uv_rect: [gx as f32 * scale, gy as f32 * scale, scale, scale],
-            light_and_bias_params: [light_index as f32, face_index as f32, receiver_bias, 1.0],
-        };
-        self.slots[idx] = slot;
-        Some(slot)
-    }
-}
-
-/// Builds a right-handed `[0, 1]` depth perspective view-projection matrix for a spotlight shadow tile.
-#[inline]
-pub fn spot_light_view_projection(
-    position: [f32; 3],
-    direction: [f32; 3],
-    outer_cone_cos: f32,
-    radius: f32,
-) -> [[f32; 4]; 4] {
-    let dir = normalize_or(direction, [0.0, -1.0, 0.0]);
-    let up = if dir[1].abs() > 0.96 {
-        [0.0, 0.0, 1.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let target = add(position, dir);
-    let view = crate::spatial_math::camera::look_at_rh(position, target, up);
-    let half_angle = outer_cone_cos.clamp(0.05, 0.998).acos();
-    let tan_half_fov = (half_angle * 1.04).clamp(0.08, 1.48).tan();
-    let far = if radius.is_finite() {
-        radius.max(0.5)
-    } else {
-        12.0
-    };
-    let near = (far * 0.02).clamp(0.05, 0.25);
-    let proj = crate::spatial_math::camera::perspective_rh_zo(tan_half_fov, 1.0, near, far);
-    crate::spatial_math::camera::mat4_mul_col(proj, view)
-}
-
-/// Builds a right-handed `[0, 1]` depth `90°` perspective view-projection matrix for one of the 6
-/// omnidirectional point-light cubemap faces (`0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z`).
-#[inline]
-pub fn point_light_face_view_projection(
-    position: [f32; 3],
-    face_index: u32,
-    radius: f32,
-) -> [[f32; 4]; 4] {
-    const FACE_DIRS: [[f32; 3]; 6] = [
-        [1.0, 0.0, 0.0],
-        [-1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, -1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, -1.0],
-    ];
-    const FACE_UPS: [[f32; 3]; 6] = [
-        [0.0, 1.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, -1.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 1.0, 0.0],
-    ];
-    let idx = (face_index as usize).min(5);
-    let target = add(position, FACE_DIRS[idx]);
-    let view = crate::spatial_math::camera::look_at_rh(position, target, FACE_UPS[idx]);
-    let far = if radius.is_finite() {
-        radius.max(0.5)
-    } else {
-        12.0
-    };
-    let near = (far * 0.02).clamp(0.05, 0.25);
-    let proj = crate::spatial_math::camera::perspective_rh_zo(1.0, 1.0, near, far);
-    crate::spatial_math::camera::mat4_mul_col(proj, view)
 }
 
 /// Fit near/far camera ranges into stable sun maps. The enclosing sphere is rotation invariant;
@@ -332,6 +235,33 @@ fn camera_slice_sun_view_projection(
     scene_extent: [f32; 3],
     resolution: u32,
 ) -> [[f32; 4]; 4] {
+    camera_slice_sun_view_projection_with_fov(
+        sun_direction,
+        eye,
+        camera_forward,
+        aspect,
+        near,
+        far,
+        scene_center,
+        scene_extent,
+        45.0_f32.to_radians(),
+        resolution,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn camera_slice_sun_view_projection_with_fov(
+    sun_direction: [f32; 3],
+    eye: [f32; 3],
+    camera_forward: [f32; 3],
+    aspect: f32,
+    near: f32,
+    far: f32,
+    scene_center: [f32; 3],
+    scene_extent: [f32; 3],
+    fov_y_rad: f32,
+    resolution: u32,
+) -> [[f32; 4]; 4] {
     let direction = normalize_or(sun_direction, [0.45, 0.8, 0.55]);
     let light_up_hint = if direction[1].abs() > 0.94 {
         [1.0, 0.0, 0.0]
@@ -348,14 +278,19 @@ fn camera_slice_sun_view_projection(
     };
     let camera_right = normalize_or(cross(camera_forward, camera_up_hint), [1.0, 0.0, 0.0]);
     let camera_up = cross(camera_right, camera_forward);
-    let tan_half_fov = (45.0_f32.to_radians() * 0.5).tan();
-    let mut min_x = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
+    let fov = if fov_y_rad.is_finite() {
+        fov_y_rad.clamp(0.15, 2.6)
+    } else {
+        45.0_f32.to_radians()
+    };
+    let tan_half_fov = (fov * 0.5).tan();
     let mut min_depth = f32::INFINITY;
     let mut max_depth = f32::NEG_INFINITY;
 
+    // Rotation-invariant bounding sphere around the 8 frustum-slice corners prevents
+    // shadow-edge swimming whenever the camera yaws or pitches.
+    let mut sphere_center = [0.0_f32; 3];
+    let mut slice_corners = [[0.0_f32; 3]; 8];
     for corner in 0..8 {
         let distance = if corner & 4 == 0 { near } else { far };
         let horizontal = if corner & 1 == 0 { -1.0 } else { 1.0 };
@@ -368,18 +303,25 @@ fn camera_slice_sun_view_projection(
                 scale(camera_up, vertical * half_height),
             ),
         );
-        min_x = min_x.min(dot(point, light_right));
-        max_x = max_x.max(dot(point, light_right));
-        min_y = min_y.min(dot(point, light_up));
-        max_y = max_y.max(dot(point, light_up));
+        slice_corners[corner] = point;
+        sphere_center = add(sphere_center, point);
         let depth = dot(point, direction);
         min_depth = min_depth.min(depth);
         max_depth = max_depth.max(depth);
     }
+    sphere_center = scale(sphere_center, 1.0 / 8.0);
+    let mut sphere_radius = 0.25_f32;
+    for point in &slice_corners {
+        let dx = point[0] - sphere_center[0];
+        let dy = point[1] - sphere_center[1];
+        let dz = point[2] - sphere_center[2];
+        sphere_radius = sphere_radius.max((dx * dx + dy * dy + dz * dz).sqrt());
+    }
+    // Round up slightly for texel-snap headroom.
+    let half_extent = ((sphere_radius * 1.04) * 16.0).ceil() / 16.0;
 
-    // Receiver XY bounds define the map footprint. Directional casters outside the camera slice
-    // still cast into it when their light-space XY projection overlaps this footprint. The full
-    // scene sphere is retained only for light-depth coverage, not used to inflate both cascades.
+    // Full scene sphere extends light-depth coverage so casters outside the camera slice
+    // still cast into it without inflating the cascade's XY texel footprint.
     let scene_radius = (scene_extent[0]
         .hypot(scene_extent[1])
         .hypot(scene_extent[2])
@@ -391,9 +333,8 @@ fn camera_slice_sun_view_projection(
     min_depth = min_depth.min(scene_depth - scene_radius);
     max_depth = max_depth.max(scene_depth + scene_radius);
 
-    let half_extent = ((max_x - min_x).max(max_y - min_y) * 0.5).max(0.25) * 1.05;
-    let center_x = (min_x + max_x) * 0.5;
-    let center_y = (min_y + max_y) * 0.5;
+    let center_x = dot(sphere_center, light_right);
+    let center_y = dot(sphere_center, light_up);
     let texel_world = 2.0 * half_extent / resolution.max(1) as f32;
     let snapped_x = (center_x / texel_world).round() * texel_world;
     let snapped_y = (center_y / texel_world).round() * texel_world;
@@ -476,63 +417,6 @@ fn transform_point(matrix: [[f32; 4]; 4], point: [f32; 4]) -> [f32; 4] {
     })
 }
 
-/// Build a right-handed, zero-to-one depth projection for a bounded scene sphere. The light-view
-/// centre is snapped to shadow texels, preventing sub-texel motion from making the entire shadow
-/// edge shimmer. All work is fixed-size and allocation-free.
-#[cfg(test)]
-pub fn stabilized_sun_view_projection(
-    sun_direction: [f32; 3],
-    bounds_center: [f32; 3],
-    bounds_extent: [f32; 3],
-    resolution: u32,
-) -> [[f32; 4]; 4] {
-    let direction = normalize_or(sun_direction, [0.45, 0.8, 0.55]);
-    let radius = (bounds_extent[0]
-        .hypot(bounds_extent[1])
-        .hypot(bounds_extent[2])
-        * 0.5)
-        .max(0.25)
-        * 1.05;
-    let extent = radius.max(0.25);
-    let up = if direction[1].abs() > 0.94 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let right = normalize_or(cross(direction, up), [1.0, 0.0, 0.0]);
-    let light_up = cross(right, direction);
-    let texel_world = 2.0 * extent / resolution.max(1) as f32;
-    let center_x = dot(bounds_center, right);
-    let center_y = dot(bounds_center, light_up);
-    let snapped_x = (center_x / texel_world).round() * texel_world;
-    let snapped_y = (center_y / texel_world).round() * texel_world;
-    let center = add(
-        bounds_center,
-        add(
-            scale(right, snapped_x - center_x),
-            scale(light_up, snapped_y - center_y),
-        ),
-    );
-    // Construct the world-to-shadow transform directly. Building a look-at matrix and
-    // multiplying it by the projection reintroduces sub-ULP centre motion after snapping.
-    let far = extent * 4.0 + 2.0;
-    let near = 0.1;
-    let eye_offset = extent * 2.0 + 1.0;
-    let mut matrix = [[0.0; 4]; 4];
-    for axis in 0..3 {
-        matrix[axis][0] = right[axis] / extent;
-        matrix[axis][1] = light_up[axis] / extent;
-        // Points farther along the light direction are nearer the light eye, so their
-        // zero-to-one depth must decrease (wgpu's depth test uses Less).
-        matrix[axis][2] = -direction[axis] / (far - near);
-    }
-    matrix[3][0] = -snapped_x / extent;
-    matrix[3][1] = -snapped_y / extent;
-    matrix[3][2] = (dot(direction, center) + eye_offset - near) / (far - near);
-    matrix[3][3] = 1.0;
-    matrix
-}
-
 fn normalize_or(value: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
     let length = dot(value, value).sqrt();
     if length.is_finite() && length > 1e-6 {
@@ -568,3 +452,12 @@ mod receiver;
 pub use receiver::{
     receiver_compare_depth, receiver_plane_gradient, ReceiverPlane, RECEIVER_DEPTH_EPSILON,
 };
+
+#[path = "shadow_math_local.rs"]
+mod shadow_math_local;
+pub use shadow_math_local::{
+    point_light_face_view_projection, spot_light_view_projection, ShadowAtlasAllocator,
+    SpotPointShadowAtlasSlot,
+};
+#[cfg(test)]
+pub use shadow_math_local::stabilized_sun_view_projection;
