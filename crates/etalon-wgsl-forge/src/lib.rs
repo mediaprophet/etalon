@@ -8,6 +8,7 @@ pub mod emit;
 pub mod ir;
 pub mod geometry_specs;
 pub mod ir_builtins;
+pub mod p64_operator_wgsl;
 pub mod routing;
 pub mod schedule;
 pub mod token_crest;
