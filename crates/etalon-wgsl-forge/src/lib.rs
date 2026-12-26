@@ -10,6 +10,7 @@ pub mod geometry_specs;
 pub mod ir_builtins;
 pub mod routing;
 pub mod schedule;
+pub mod token_crest;
 
 #[cfg(test)]
 mod tests;

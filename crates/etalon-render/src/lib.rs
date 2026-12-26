@@ -98,6 +98,7 @@ pub mod spatial_math;
 pub mod spectral;
 pub mod surface_frames;
 pub mod texture_codec;
+pub mod token_crest;
 pub mod ui_canvas;
 pub mod vegetation;
 pub mod water_surface;
