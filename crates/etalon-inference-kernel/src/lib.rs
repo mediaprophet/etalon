@@ -11,6 +11,7 @@ pub mod moe;
 )]
 #[cfg_attr(test, allow(clippy::needless_range_loop, clippy::unnecessary_cast))]
 pub mod operators;
+pub mod p64_multi_host;
 #[allow(clippy::manual_is_multiple_of)]
 pub mod paged_attention;
 pub mod qwen;

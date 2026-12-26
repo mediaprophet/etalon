@@ -120,6 +120,7 @@ pub mod studio_story;
 pub mod surface_frames;
 pub mod terrain;
 pub mod texture_codec;
+pub mod token_crest;
 pub mod ui_canvas;
 pub mod vegetation;
 pub mod verification_telemetry;
