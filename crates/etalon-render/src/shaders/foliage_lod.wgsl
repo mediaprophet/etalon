@@ -318,10 +318,14 @@ fn biome_grass_scatter_indirect(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ix = i32(cell_idx % cells_x) - i32(cells_x / 2u);
     let iz = i32(cell_idx / cells_x) - i32(cells_z / 2u);
     let cell_size = grass_scatter.slope_and_blade.y;
-    let base_x = f32(ix) * cell_size;
-    let base_z = f32(iz) * cell_size;
+    let center_x = 0.5 * (grass_scatter.bounds_and_cell.x + grass_scatter.bounds_and_cell.z);
+    let center_z = 0.5 * (grass_scatter.bounds_and_cell.y + grass_scatter.bounds_and_cell.w);
+    let base_x = center_x + (f32(ix) + 0.5) * cell_size;
+    let base_z = center_z + (f32(iz) + 0.5) * cell_size;
+    let ix_world = i32(floor(base_x / cell_size));
+    let iz_world = i32(floor(base_z / cell_size));
 
-    let clump_density = cell_hash_u32(ix, iz, 5u);
+    let clump_density = cell_hash_u32(ix_world, iz_world, 5u);
     if (clump_density < grass_scatter.density_and_width.x) {
         return;
     }
@@ -336,9 +340,9 @@ fn biome_grass_scatter_indirect(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let blades_in_cell = 8u + u32(clump_density * grass_scatter.density_and_width.y);
     for (var b: u32 = 0u; b < blades_in_cell; b = b + 1u) {
-        let rx = cell_hash_u32(ix, iz, 100u + b * 3u);
-        let rz = cell_hash_u32(ix, iz, 101u + b * 3u);
-        let rv = cell_hash_u32(ix, iz, 102u + b * 3u);
+        let rx = cell_hash_u32(ix_world, iz_world, 100u + b * 3u);
+        let rz = cell_hash_u32(ix_world, iz_world, 101u + b * 3u);
+        let rv = cell_hash_u32(ix_world, iz_world, 102u + b * 3u);
         let wx = base_x + (rx - 0.5) * cell_size * 1.15;
         let wz = base_z + (rz - 0.5) * cell_size * 1.15;
         if (wx < min_x || wx > max_x || wz < min_z || wz > max_z) {

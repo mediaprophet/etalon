@@ -345,23 +345,27 @@ pub fn cpu_scatter_grass_blades(
         (res[0], (res[2] + 1e-5) / n_len)
     };
 
+    let center_x = 0.5 * (min_x + max_x);
+    let center_z = 0.5 * (min_z + max_z);
     for cell_idx in 0..(cells_x * cells_z) {
         let ix = (cell_idx % cells_x) as i32 - (cells_x / 2) as i32;
         let iz = (cell_idx / cells_x) as i32 - (cells_z / 2) as i32;
-        let clump_density = deterministic_cell_hash(ix, iz, 5);
+        let base_x = center_x + (ix as f32 + 0.5) * cell_size;
+        let base_z = center_z + (iz as f32 + 0.5) * cell_size;
+        let ix_world = (base_x / cell_size).floor() as i32;
+        let iz_world = (base_z / cell_size).floor() as i32;
+        let clump_density = deterministic_cell_hash(ix_world, iz_world, 5);
         if clump_density < uniform.density_and_width[0] {
             continue;
         }
-        let base_x = ix as f32 * cell_size;
-        let base_z = iz as f32 * cell_size;
         let blades_in_cell = 8 + (clump_density * uniform.density_and_width[1]) as u32;
         for b in 0..blades_in_cell {
             if out.len() >= max_blades {
                 return out;
             }
-            let rx = deterministic_cell_hash(ix, iz, 100 + b * 3);
-            let rz = deterministic_cell_hash(ix, iz, 101 + b * 3);
-            let rv = deterministic_cell_hash(ix, iz, 102 + b * 3);
+            let rx = deterministic_cell_hash(ix_world, iz_world, 100 + b * 3);
+            let rz = deterministic_cell_hash(ix_world, iz_world, 101 + b * 3);
+            let rv = deterministic_cell_hash(ix_world, iz_world, 102 + b * 3);
             let wx = base_x + (rx - 0.5) * cell_size * 1.15;
             let wz = base_z + (rz - 0.5) * cell_size * 1.15;
             if wx < min_x + 0.30 || wx > max_x - 0.30 || wz < min_z + 0.30 || wz > max_z - 0.30 {
@@ -392,4 +396,28 @@ pub fn cpu_scatter_grass_blades(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_scatter_centers_on_nonzero_bounds() {
+        let min_xz = [-64.0_f32, -26.0_f32];
+        let max_xz = [32.0_f32, 70.0_f32];
+        let cfg = GrassScatterConfig {
+            cell_size_m: 4.0,
+            max_blades_per_cell: 4.0,
+            ..GrassScatterConfig::default()
+        };
+        let uniform = cfg.to_uniform(min_xz, max_xz, (4, 4), 10_000);
+        let samples = vec![[2.0_f32, 0.0, 1.0, 0.0]; 16];
+        let blades = cpu_scatter_grass_blades(&samples, &uniform);
+        assert!(!blades.is_empty(), "expected grass blades for non-zero bounds");
+        let mean_x = blades.iter().map(|b| b.root_height[0]).sum::<f32>() / blades.len() as f32;
+        let mean_z = blades.iter().map(|b| b.root_height[2]).sum::<f32>() / blades.len() as f32;
+        assert!((mean_x - (-16.0)).abs() < 8.0, "mean_x={mean_x}");
+        assert!((mean_z - 22.0).abs() < 8.0, "mean_z={mean_z}");
+    }
 }
