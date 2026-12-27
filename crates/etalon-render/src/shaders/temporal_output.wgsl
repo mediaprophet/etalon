@@ -1,7 +1,9 @@
 struct TemporalOutputParams {
     exposure: f32,
     surface_is_srgb: f32,
-    // 0.0 = legacy linear sRGB + PBR Neutral; >= 0.5 = linear CIE 1931 XYZ -> Rec.2020 -> AgX/ACES/PQ
+    // < 0.25 (default 0.0) = AgX Punchy (Tier-A default, zero -0.04 dark-foliage crush);
+    // [0.25, 0.5) = explicit opt-in legacy PBR Neutral v1;
+    // >= 0.5 = linear CIE 1931 XYZ -> Rec.2020 -> AgX (1.0) / ACES (2.0) / PQ (3.0)
     cie_xyz_space_mode: f32,
     dither_strength: f32,
     white_balance_gains: vec3<f32>,
@@ -27,12 +29,24 @@ fn temporal_output_fs(@builtin(position) position: vec4<f32>) -> @location(0) ve
         dimensions - vec2<i32>(1)
     );
     let scene_linear = textureLoad(resolved_scene, pixel, 0).rgb;
-    let legacy_out = qualia_sdr_output(
+    let agx_punchy_out = qualia_sdr_output_graded(
+        scene_linear,
+        output_params.exposure,
+        output_params.white_balance_gains,
+        output_params.surface_is_srgb,
+        1.0,
+        output_params.dither_strength,
+        position.xy
+    );
+    let opt_in_pbr_neutral_out = qualia_sdr_output(
         scene_linear,
         output_params.exposure,
         output_params.white_balance_gains,
         output_params.surface_is_srgb
     );
+    let use_opt_in_pbr_neutral =
+        output_params.cie_xyz_space_mode >= 0.25 && output_params.cie_xyz_space_mode < 0.5;
+    let sdr_out = select(agx_punchy_out, opt_in_pbr_neutral_out, use_opt_in_pbr_neutral);
     let xyz_out = qualia_cie_xyz_wide_gamut_output(
         scene_linear,
         output_params.exposure,
@@ -42,6 +56,6 @@ fn temporal_output_fs(@builtin(position) position: vec4<f32>) -> @location(0) ve
         output_params.dither_strength,
         position.xy
     );
-    let output = select(legacy_out, xyz_out, output_params.cie_xyz_space_mode >= 0.5);
+    let output = select(sdr_out, xyz_out, output_params.cie_xyz_space_mode >= 0.5);
     return vec4<f32>(output, 1.0);
 }

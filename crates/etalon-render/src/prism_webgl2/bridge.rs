@@ -896,7 +896,7 @@ fn fs_main() -> @location(0) vec4<f32> {
                 "@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"
             ));
         }
-        for i in 10..15 {
+        for i in 10..17 {
             wgsl.push_str(&format!(
                 "@group(0) @binding({i}) var<storage, read> s{i}: array<vec4<u32>>;\n"
             ));
@@ -917,8 +917,8 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
             result,
             Err(CompileError::Sanitize(
                 SanitizeError::TooManyCombinedTextureUnits {
-                    used: 15,
-                    limit: 14,
+                    used: 17,
+                    limit: 16,
                 }
             ))
         ));

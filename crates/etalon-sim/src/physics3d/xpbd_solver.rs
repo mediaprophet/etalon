@@ -16,6 +16,17 @@ use crate::physics3d::manifold::{
 };
 use crate::physics3d::shapes::ColliderShape3D;
 
+pub mod trimesh;
+mod trimesh_narrow;
+#[cfg(test)]
+mod trimesh_tests;
+
+pub use trimesh::{
+    build_static_trimesh_bvh_into, collide_obb_triangle_block, StaticTriMeshBvh,
+};
+#[cfg(feature = "std")]
+pub use trimesh::OwnedStaticTriMeshBvh;
+
 const MAX_TRACKED_MANIFOLDS: usize = 256;
 const MAX_WORLD_BODIES: usize = 256;
 
@@ -926,6 +937,37 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
     substeps: usize,
     config: &mut XpbdSolverConfig,
 ) -> (usize, usize) {
+    step_xpbd_world_with_trimesh(
+        bodies,
+        joints,
+        manifolds,
+        manifold_count,
+        bvh,
+        None,
+        gravity,
+        dt,
+        substeps,
+        config,
+    )
+}
+
+/// Configured 6-DOF XPBD step coupling dynamic bodies against an optional static world
+/// [`StaticTriMeshBvh`] (`QuadBvh64` + `TriangleBlockSoA4`) alongside `BroadphaseBvh`.
+///
+/// Returns `(island_count, color_count)`.
+#[allow(clippy::too_many_arguments)]
+pub fn step_xpbd_world_with_trimesh<const MAX_LEAVES: usize>(
+    bodies: &mut [RigidBody3D],
+    joints: &mut [MotorJoint3D],
+    manifolds: &mut [ContactManifold3D],
+    manifold_count: &mut usize,
+    bvh: &mut BroadphaseBvh<MAX_LEAVES>,
+    static_mesh: Option<&StaticTriMeshBvh<'_>>,
+    gravity: [f32; 3],
+    dt: f32,
+    substeps: usize,
+    config: &mut XpbdSolverConfig,
+) -> (usize, usize) {
     let n_bodies = bodies.len().min(MAX_LEAVES).min(MAX_WORLD_BODIES);
     if n_bodies == 0 || !dt.is_finite() || dt <= 0.0 {
         return (0, 0);
@@ -1772,6 +1814,11 @@ pub fn step_xpbd_world_configured<const MAX_LEAVES: usize>(
             j_idx += 1;
         }
 
+        // 2d. Resolve dynamic bodies against static world QuadBvh64 triangle mesh.
+        if let Some(mesh) = static_mesh {
+            trimesh::resolve_dynamic_bodies_vs_trimesh(bodies, n_bodies, mesh);
+        }
+
         // Refresh BVH fat-AABB entries in place after contact & joint corrections.
         let mut ui = 0usize;
         while ui < n_bodies {
@@ -1834,6 +1881,38 @@ pub fn step_xpbd_world64<const MAX_LEAVES: usize>(
     substeps: usize,
     config: &mut XpbdSolverConfig,
 ) -> (usize, usize) {
+    step_xpbd_world64_with_trimesh(
+        world_poses,
+        bodies,
+        joints,
+        manifolds,
+        manifold_count,
+        bvh,
+        None,
+        gravity,
+        dt,
+        substeps,
+        config,
+    )
+}
+
+/// Steps [`WorldMotor64`] poses against an optional island-origin-local [`StaticTriMeshBvh`].
+///
+/// Returns `(island_count, color_count)`.
+#[allow(clippy::too_many_arguments)]
+pub fn step_xpbd_world64_with_trimesh<const MAX_LEAVES: usize>(
+    world_poses: &mut [WorldMotor64],
+    bodies: &mut [RigidBody3D],
+    joints: &mut [MotorJoint3D],
+    manifolds: &mut [ContactManifold3D],
+    manifold_count: &mut usize,
+    bvh: &mut BroadphaseBvh<MAX_LEAVES>,
+    static_mesh: Option<&StaticTriMeshBvh<'_>>,
+    gravity: [f32; 3],
+    dt: f32,
+    substeps: usize,
+    config: &mut XpbdSolverConfig,
+) -> (usize, usize) {
     let n = bodies.len().min(world_poses.len()).min(MAX_LEAVES);
     if n == 0 {
         return (0, 0);
@@ -1866,12 +1945,13 @@ pub fn step_xpbd_world64<const MAX_LEAVES: usize>(
         i += 1;
     }
 
-    let counts = step_xpbd_world_configured(
+    let counts = step_xpbd_world_with_trimesh(
         &mut bodies[..n],
         joints,
         manifolds,
         manifold_count,
         bvh,
+        static_mesh,
         gravity,
         dt,
         substeps,

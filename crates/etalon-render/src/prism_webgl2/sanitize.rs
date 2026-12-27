@@ -22,8 +22,9 @@ use prism::{AddressSpace, ImageClass, Module, ScalarKind, ShaderStage, StorageAc
 /// Maximum uniform block size for WebGL2 (16 KB — conservative mobile limit).
 pub const MAX_UNIFORM_BLOCK_SIZE: usize = 16 * 1024;
 
-/// Maximum combined WebGL2 texture units (sampled textures + emulated read-only storage `usampler2D`).
-pub const MAX_WEBGL2_COMBINED_TEXTURE_UNITS: usize = 14;
+/// Maximum combined WebGL2 texture units (sampled textures + emulated read-only storage `usampler2D`),
+/// matching WebGL2 minimum `MAX_TEXTURE_IMAGE_UNITS` and `etalon-hal::gles::MAX_TEXTURE_SLOTS` (16).
+pub const MAX_WEBGL2_COMBINED_TEXTURE_UNITS: usize = 16;
 
 /// Target profile controlling shader sanitization rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -432,66 +433,46 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     fn combined_texture_units_within_limit_passes() {
         let mut src = String::new();
         for i in 0..10 {
-            src.push_str(&format!(
-                "@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"
-            ));
+            src.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
         }
-        for i in 10..14 {
+        for i in 10..16 {
             src.push_str(&format!(
                 "@group(0) @binding({i}) var<storage, read> s{i}: array<vec4<u32>>;\n"
             ));
         }
         src.push_str(
-            r#"
-@group(1) @binding(0) var samp: sampler;
-@fragment
-fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
-    let c = textureSample(t0, samp, uv);
-    let _v = s10[0u];
-    return c;
-}
-"#,
+            "@group(1) @binding(0) var samp: sampler;\n\
+             @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {\n\
+             let c = textureSample(t0, samp, uv); let _v = s10[0u]; return c; }\n",
         );
         let module = parse_wgsl(&src);
         let result = sanitize(&module, "fs_main", ShaderStage::Fragment);
-        assert!(
-            result.is_ok(),
-            "14 combined texture units should pass: {:?}",
-            result
-        );
-        assert_eq!(result.unwrap().combined_texture_units, 14);
+        assert!(result.is_ok(), "16 combined texture units should pass: {:?}", result);
+        assert_eq!(result.unwrap().combined_texture_units, 16);
     }
 
     #[test]
     fn combined_texture_units_exceeding_limit_rejected() {
         let mut src = String::new();
         for i in 0..10 {
-            src.push_str(&format!(
-                "@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"
-            ));
+            src.push_str(&format!("@group(0) @binding({i}) var t{i}: texture_2d<f32>;\n"));
         }
-        for i in 10..15 {
+        for i in 10..17 {
             src.push_str(&format!(
                 "@group(0) @binding({i}) var<storage, read> s{i}: array<vec4<u32>>;\n"
             ));
         }
         src.push_str(
-            r#"
-@group(1) @binding(0) var samp: sampler;
-@fragment
-fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
-    let c = textureSample(t0, samp, uv);
-    let _v = s10[0u];
-    return c;
-}
-"#,
+            "@group(1) @binding(0) var samp: sampler;\n\
+             @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {\n\
+             let c = textureSample(t0, samp, uv); let _v = s10[0u]; return c; }\n",
         );
         let module = parse_wgsl(&src);
         let result = sanitize(&module, "fs_main", ShaderStage::Fragment);
         assert_eq!(
             result.unwrap_err(),
             SanitizeError::TooManyCombinedTextureUnits {
-                used: 15,
+                used: 17,
                 limit: MAX_WEBGL2_COMBINED_TEXTURE_UNITS,
             }
         );

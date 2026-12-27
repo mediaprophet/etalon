@@ -867,12 +867,29 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.18, 0.24, 0.28, 1.0);
     }
 
-    // Cook-Torrance GGX direct sun + split-sum cubemap IBL + clustered local lights.
+    // Cook-Torrance GGX direct sun with Planck solar chromaticity + split-sum cubemap IBL + clustered local lights.
+    let t_elev = clamp(key.y, -1.0, 1.0);
+    let t_day = smoothstep(0.0, 0.55, t_elev);
+    let t_temp = mix(2350.0, 5778.0, pow(t_day, 0.65));
+    let t_twi = smoothstep(-0.10, 0.02, t_elev);
+    let t_wl = vec3<f32>(0.645, 0.545, 0.455);
+    let t_hc = 14387.77;
+    let t_x_day = clamp(vec3<f32>(t_hc) / (t_wl * t_temp), vec3<f32>(0.05), vec3<f32>(40.0));
+    let t_x_twi = clamp(vec3<f32>(t_hc) / (t_wl * 9800.0), vec3<f32>(0.05), vec3<f32>(40.0));
+    let t_x_ref = clamp(vec3<f32>(t_hc) / (t_wl * 5778.0), vec3<f32>(0.05), vec3<f32>(40.0));
+    let t_b_ref = vec3<f32>(1.0) / max(exp(t_x_ref) - vec3<f32>(1.0), vec3<f32>(1.0e-6));
+    let t_rel_day = (vec3<f32>(1.0) / max(exp(t_x_day) - vec3<f32>(1.0), vec3<f32>(1.0e-6))) / max(t_b_ref, vec3<f32>(1.0e-6));
+    let t_rel_twi = (vec3<f32>(1.0) / max(exp(t_x_twi) - vec3<f32>(1.0), vec3<f32>(1.0e-6))) / max(t_b_ref, vec3<f32>(1.0e-6));
+    let t_rgb_day = t_rel_day / max(dot(t_rel_day, vec3<f32>(0.2126, 0.7152, 0.0722)), 1.0e-4);
+    let t_rgb_twi = t_rel_twi / max(dot(t_rel_twi, vec3<f32>(0.2126, 0.7152, 0.0722)), 1.0e-4);
+    let sun_rgb = mix(t_rgb_twi, t_rgb_day, t_twi) * (max(sun_int, 0.0) * 2.0);
+
     let f0 = mix(vec3<f32>(0.04), base, metallic);
     let direct_sun = eval_ggx_brdf_radiance(n, view_dir, key, base, metallic, roughness, f0, ndotv)
-        * (sun_int * sun_visibility);
+        * (sun_rgb * sun_visibility);
 
-    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
+    let rough_atten = (1.0 - roughness) * (1.0 - roughness);
+    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0) * rough_atten;
     let k_d_ibl = max(vec3<f32>(1.0) - fresnel_env, vec3<f32>(0.0)) * (1.0 - metallic);
     let irradiance_n = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, n, 0.0).rgb;
     let irradiance_bent = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, gtao.bent_normal, 0.0).rgb;
@@ -899,7 +916,8 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
         0.0,
         1.0
     );
-    let spec_fresnel = f0 * brdf.x + vec3<f32>(brdf.y);
+    let grazing_atten = mix(rough_atten, 1.0, metallic);
+    let spec_fresnel = f0 * brdf.x + vec3<f32>(brdf.y * grazing_atten);
     let sky_spec = prefiltered_spec * spec_fresnel * (ibl_spec_gain * spec_occlusion);
 
     if (aov_mode == 6u) {

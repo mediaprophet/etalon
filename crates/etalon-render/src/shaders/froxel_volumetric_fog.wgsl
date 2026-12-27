@@ -98,8 +98,20 @@ fn sample_wind_buoyancy_plume(world_pos: vec3<f32>) -> f32 {
     if (!plume_flag || fog.ambient_sky_plume.w <= 0.0) {
         return 0.0;
     }
-    let advected_pos = world_pos - fog.wind_vel_time.xyz * (fog.wind_vel_time.w * 0.15);
     let inv_scale = max(fog.wind_origin_inv.w, 1.0e-5);
+    let base_uvw = (world_pos - fog.wind_origin_inv.xyz) * inv_scale;
+    let base_clamped = clamp(base_uvw, vec3<f32>(0.0), vec3<f32>(1.0));
+    let local_sample = textureSampleLevel(wind_plume_grid, wind_sampler, base_clamped, 0.0);
+    // wind_plume_grid.rgb encodes local unit wind direction in [0, 1] -> [-1, 1]; combine with macro speed.
+    let macro_speed = length(fog.wind_vel_time.xyz);
+    let local_dir = local_sample.rgb * 2.0 - vec3<f32>(1.0);
+    let local_dir_len = length(local_dir);
+    let local_wind = select(
+        fog.wind_vel_time.xyz,
+        (local_dir / max(local_dir_len, 1.0e-4)) * macro_speed,
+        local_dir_len > 0.05 && macro_speed > 1.0e-4,
+    );
+    let advected_pos = world_pos - local_wind * (fog.wind_vel_time.w * 0.15);
     let uvw = (advected_pos - fog.wind_origin_inv.xyz) * inv_scale;
     let inside = all(uvw >= vec3<f32>(0.0)) && all(uvw <= vec3<f32>(1.0));
     let clamped = clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0));

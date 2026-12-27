@@ -300,12 +300,12 @@ impl<'a> Ktx2Document<'a> {
         Ktx2Supercompression::from_id(self.supercompression_scheme)
     }
 
-    /// Return a typed transcode requirement for Basis or known GPU block formats.
+    /// Return a typed transcode requirement for Basis (ETC1S/UASTC) or known GPU block formats.
     ///
     /// The parser deliberately does not infer a target GPU format. HMC/device policy must choose
     /// that target and keep the encoded resource available while refinement is pending.
     pub const fn transcode_source(&self) -> Option<Ktx2TranscodeSource> {
-        if self.supercompression_scheme == 1 {
+        if self.supercompression_scheme == 1 || self.vk_format == 0 {
             return Some(Ktx2TranscodeSource::BasisLz);
         }
         if is_known_block_format(self.vk_format) {
@@ -323,6 +323,25 @@ impl<'a> Ktx2Document<'a> {
         } else {
             Ktx2ColorSpace::Unknown
         }
+    }
+
+    /// Resolve color space from `vk_format`, falling back to the KTX2 Data Format Descriptor
+    /// transfer function (`1` = Linear, `2` = sRGB) for `vk_format == 0` Basis Universal textures.
+    pub fn dfd_color_space(&self) -> Ktx2ColorSpace {
+        let base = self.color_space();
+        if base != Ktx2ColorSpace::Unknown {
+            return base;
+        }
+        let dfd = self.data_format_descriptor();
+        if dfd.len() >= 16 {
+            let dfd_bits = u32_at(dfd, 12);
+            match (dfd_bits >> 16) & 0xFF {
+                1 => return Ktx2ColorSpace::Linear,
+                2 => return Ktx2ColorSpace::Srgb,
+                _ => {}
+            }
+        }
+        Ktx2ColorSpace::Unknown
     }
 
     /// Borrow the Data Format Descriptor bytes. The descriptor's internal contents are opaque.

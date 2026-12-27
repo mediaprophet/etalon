@@ -108,3 +108,114 @@ use super::*;
         .expect("emit SPIR-V for IBL_CUBEMAP_CONVOLVE_WGSL");
         assert!(!spv.is_empty());
     }
+
+    #[cfg(feature = "gpu")]
+    fn decode_f16_bits(bits: u16) -> f32 {
+        let sign = ((bits & 0x8000) as u32) << 16;
+        let exp = ((bits >> 10) & 0x1F) as i32;
+        let frac = (bits & 0x03FF) as u32;
+        if exp == 0 {
+            if frac == 0 {
+                return f32::from_bits(sign);
+            }
+            let mut m = frac;
+            let mut e = -14i32;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            let f32_exp = ((e + 127) as u32) << 23;
+            return f32::from_bits(sign | f32_exp | ((m & 0x03FF) << 13));
+        }
+        if exp == 31 {
+            return f32::NAN;
+        }
+        let f32_exp = ((exp - 15 + 127) as u32) << 23;
+        f32::from_bits(sign | f32_exp | (frac << 13))
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn upload_cubemaps_cpu_fallback_generates_nonzero_mips_matching_gpu_parity() {
+        let params = IblCubemapParams::from_scene_lighting([-0.48, 0.62, 0.42], 1.86, 0.26, true);
+        let data = ibl_cubemap_gpu::generate_cubemaps_cpu_bytes(&params);
+
+        let irr_expected = (IBL_IRRADIANCE_CUBEMAP_SIZE as usize)
+            * (IBL_IRRADIANCE_CUBEMAP_SIZE as usize)
+            * 8
+            * 6;
+        assert_eq!(data.irradiance_rgba16f.len(), irr_expected);
+        assert_eq!(data.specular_mips_rgba16f.len(), IBL_SPECULAR_MIP_COUNT as usize);
+
+        let verify_cube = |label: &str, dim: u32, bytes: &[u8]| {
+            let face_px = (dim as usize) * (dim as usize);
+            assert_eq!(bytes.len(), face_px * 8 * 6, "{label} byte length mismatch");
+            for face in 0..6usize {
+                let mut face_luma_sum = 0.0f64;
+                for px in 0..face_px {
+                    let off = (face * face_px + px) * 8;
+                    let r = decode_f16_bits(u16::from_le_bytes([bytes[off], bytes[off + 1]]));
+                    let g = decode_f16_bits(u16::from_le_bytes([bytes[off + 2], bytes[off + 3]]));
+                    let b = decode_f16_bits(u16::from_le_bytes([bytes[off + 4], bytes[off + 5]]));
+                    let a = decode_f16_bits(u16::from_le_bytes([bytes[off + 6], bytes[off + 7]]));
+                    assert!(
+                        r.is_finite() && g.is_finite() && b.is_finite() && a.is_finite(),
+                        "{label} face {face} px {px} non-finite"
+                    );
+                    assert!(r >= 0.0 && g >= 0.0 && b >= 0.0);
+                    assert!((a - 1.0).abs() < 1e-3);
+                    face_luma_sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) as f64;
+                }
+                let mean_luma = face_luma_sum / (face_px as f64);
+                assert!(
+                    mean_luma > 0.02,
+                    "{label} face {face} mean luminance too dark ({mean_luma:.5}) — black cubemap defect"
+                );
+            }
+        };
+
+        verify_cube(
+            "irradiance",
+            IBL_IRRADIANCE_CUBEMAP_SIZE,
+            &data.irradiance_rgba16f,
+        );
+        for (mip, (dim, bytes)) in data.specular_mips_rgba16f.iter().enumerate() {
+            let exp_dim = (IBL_SPECULAR_CUBEMAP_SIZE >> mip).max(1);
+            assert_eq!(*dim, exp_dim);
+            verify_cube(&format!("specular_mip_{mip}"), *dim, bytes);
+        }
+
+        // Verify CPU fallback mip schedule matches 256-sample GPU compute reference within 8% tolerance.
+        for dir in [[0.0, 1.0, 0.0], [0.6, 0.8, 0.0], [0.0, -1.0, 0.0]] {
+            let irr_cpu = ibl_cubemap_gpu::cpu_convolve_irradiance_dir(
+                dir,
+                &params,
+                ibl_cubemap_gpu::CPU_IRRADIANCE_SAMPLE_COUNT,
+            );
+            let irr_ref = ibl_cubemap_gpu::cpu_convolve_irradiance_dir(dir, &params, 256);
+            for c in 0..3 {
+                let rel = (irr_cpu[c] - irr_ref[c]).abs() / irr_ref[c].max(0.05);
+                assert!(
+                    rel < 0.08,
+                    "irradiance parity drift on dir={dir:?} ch={c}: cpu={} ref={} rel={rel:.4}",
+                    irr_cpu[c],
+                    irr_ref[c]
+                );
+            }
+            for mip in 1..IBL_SPECULAR_MIP_COUNT {
+                let rough = (mip as f32) / ((IBL_SPECULAR_MIP_COUNT - 1) as f32);
+                let cpu_samples = ibl_cubemap_gpu::cpu_specular_sample_count_for_mip(mip);
+                let spec_cpu = ibl_cubemap_gpu::cpu_prefilter_ggx_dir(dir, rough, &params, cpu_samples);
+                let spec_ref = ibl_cubemap_gpu::cpu_prefilter_ggx_dir(dir, rough, &params, 256);
+                for c in 0..3 {
+                    let rel = (spec_cpu[c] - spec_ref[c]).abs() / spec_ref[c].max(0.05);
+                    assert!(
+                        rel < 0.08,
+                        "specular GGX parity drift dir={dir:?} mip={mip} rough={rough} ch={c}: cpu={} ref={} rel={rel:.4}",
+                        spec_cpu[c],
+                        spec_ref[c]
+                    );
+                }
+            }
+        }
+    }

@@ -307,26 +307,12 @@ impl IblCubemapGenerator {
             }
         }
         queue.write_texture(
-            etalon::TexelCopyTextureInfo {
-                texture: &self.brdf_lut_texture,
-                mip_level: 0,
-                origin: etalon::Origin3d::ZERO,
-                aspect: etalon::TextureAspect::All,
-            },
+            etalon::TexelCopyTextureInfo { texture: &self.brdf_lut_texture, mip_level: 0, origin: etalon::Origin3d::ZERO, aspect: etalon::TextureAspect::All },
             &bytes,
-            etalon::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(IBL_BRDF_LUT_SIZE * 8),
-                rows_per_image: Some(IBL_BRDF_LUT_SIZE),
-            },
-            etalon::Extent3d {
-                width: IBL_BRDF_LUT_SIZE,
-                height: IBL_BRDF_LUT_SIZE,
-                depth_or_array_layers: 1,
-            },
+            etalon::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(IBL_BRDF_LUT_SIZE * 8), rows_per_image: Some(IBL_BRDF_LUT_SIZE) },
+            etalon::Extent3d { width: IBL_BRDF_LUT_SIZE, height: IBL_BRDF_LUT_SIZE, depth_or_array_layers: 1 },
         );
-        self.brdf_lut_populated
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.brdf_lut_populated.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Encodes all 6 cubemap convolution passes (diffuse irradiance + 5-mip GGX specular) and returns
@@ -420,67 +406,90 @@ impl IblCubemapGenerator {
         0
     }
 
-    fn upload_cubemaps_cpu_fallback(&self, queue: &etalon::Queue, params: &IblCubemapParams) {
-        let upload_cube_mip =
-            |tex: &etalon::Texture, mip: u32, dim: u32, eval_fn: &dyn Fn([f32; 3]) -> [f32; 3]| {
-                let d = dim as usize;
-                let face_bytes = d * d * 8;
-                let mut data = vec![0u8; face_bytes * 6];
-                for face in 0..6u32 {
-                    for y in 0..d {
-                        let v = (((y as f32) + 0.5) / (d as f32)) * 2.0 - 1.0;
-                        for x in 0..d {
-                            let u = (((x as f32) + 0.5) / (d as f32)) * 2.0 - 1.0;
-                            let dir = cubemap_face_uv_to_direction(face, [u, v]);
-                            let rgb = eval_fn(dir);
-                            let off = (face as usize) * face_bytes + (y * d + x) * 8;
-                            encode_rgba16f_pixel(
-                                [rgb[0], rgb[1], rgb[2], 1.0],
-                                &mut data[off..off + 8],
-                            );
-                        }
-                    }
-                }
-                queue.write_texture(
-                    etalon::TexelCopyTextureInfo {
-                        texture: tex,
-                        mip_level: mip,
-                        origin: etalon::Origin3d::ZERO,
-                        aspect: etalon::TextureAspect::All,
-                    },
-                    &data,
-                    etalon::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(dim * 8),
-                        rows_per_image: Some(dim),
-                    },
-                    etalon::Extent3d {
-                        width: dim,
-                        height: dim,
-                        depth_or_array_layers: 6,
-                    },
-                );
-            };
+    /// Computes and uploads diffuse irradiance (`32x32x6`), environment (`128x128x6`), and
+    /// 5-mip GGX prefiltered specular (`128..8` x 6) RGBA16F cubemaps on CPU for adapters
+    /// without compute shaders (e.g. WebGL2 / emulated storage backends).
+    pub fn upload_cubemaps_cpu_fallback(&self, queue: &etalon::Queue, params: &IblCubemapParams) {
+        if !self
+            .brdf_lut_populated
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.populate_brdf_lut(queue);
+        }
+        let cpu_data = generate_cubemaps_cpu_bytes(params);
+        let write_cube = |tex: &etalon::Texture, mip: u32, dim: u32, bytes: &[u8]| {
+            queue.write_texture(
+                etalon::TexelCopyTextureInfo { texture: tex, mip_level: mip, origin: etalon::Origin3d::ZERO, aspect: etalon::TextureAspect::All },
+                bytes,
+                etalon::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(dim * 8), rows_per_image: Some(dim) },
+                etalon::Extent3d { width: dim, height: dim, depth_or_array_layers: 6 },
+            );
+        };
+        write_cube(&self.irradiance_cubemap, 0, IBL_IRRADIANCE_CUBEMAP_SIZE, &cpu_data.irradiance_rgba16f);
+        if let Some((dim0, bytes0)) = cpu_data.specular_mips_rgba16f.first() {
+            write_cube(&self.env_cubemap, 0, *dim0, bytes0);
+        }
+        for (mip, (dim, bytes)) in cpu_data.specular_mips_rgba16f.iter().enumerate() {
+            write_cube(&self.specular_cubemap, mip as u32, *dim, bytes);
+        }
+    }
+}
 
-        upload_cube_mip(
-            &self.irradiance_cubemap,
-            0,
-            IBL_IRRADIANCE_CUBEMAP_SIZE,
-            &|n| cpu_convolve_irradiance_dir(n, params, 24),
-        );
-        for mip in 0..IBL_SPECULAR_MIP_COUNT {
-            let dim = (IBL_SPECULAR_CUBEMAP_SIZE >> mip).max(1);
-            if mip == 0 {
-                upload_cube_mip(&self.specular_cubemap, 0, dim, &|n| {
-                    eval_procedural_sky_radiance_zero_heap(n, params)
-                });
-            } else {
-                let roughness = (mip as f32) / ((IBL_SPECULAR_MIP_COUNT - 1) as f32);
-                upload_cube_mip(&self.specular_cubemap, mip, dim, &|n| {
-                    cpu_prefilter_ggx_dir(n, roughness, params, 24)
-                });
+#[cfg(feature = "gpu")]
+pub(super) struct CpuIblCubemapData {
+    pub irradiance_rgba16f: Vec<u8>,
+    pub specular_mips_rgba16f: Vec<(u32, Vec<u8>)>,
+}
+
+#[cfg(feature = "gpu")]
+fn bake_cube_mip_rgba16f(dim: u32, eval_fn: &dyn Fn([f32; 3]) -> [f32; 3]) -> Vec<u8> {
+    let d = dim as usize;
+    let face_bytes = d * d * 8;
+    let mut data = vec![0u8; face_bytes * 6];
+    for face in 0..6u32 {
+        for y in 0..d {
+            let v = (((y as f32) + 0.5) / (d as f32)) * 2.0 - 1.0;
+            for x in 0..d {
+                let u = (((x as f32) + 0.5) / (d as f32)) * 2.0 - 1.0;
+                let rgb = eval_fn(cubemap_face_uv_to_direction(face, [u, v]));
+                let off = (face as usize) * face_bytes + (y * d + x) * 8;
+                encode_rgba16f_pixel([rgb[0], rgb[1], rgb[2], 1.0], &mut data[off..off + 8]);
             }
         }
     }
+    data
+}
+
+#[cfg(feature = "gpu")]
+pub(super) const CPU_IRRADIANCE_SAMPLE_COUNT: u32 = 128;
+
+#[cfg(feature = "gpu")]
+pub(super) const fn cpu_specular_sample_count_for_mip(mip: u32) -> u32 {
+    match mip {
+        0 => 1,
+        1 => 64,
+        2 => 128,
+        _ => 256,
+    }
+}
+
+#[cfg(feature = "gpu")]
+pub(super) fn generate_cubemaps_cpu_bytes(params: &IblCubemapParams) -> CpuIblCubemapData {
+    let irradiance_rgba16f = bake_cube_mip_rgba16f(IBL_IRRADIANCE_CUBEMAP_SIZE, &|n| {
+        cpu_convolve_irradiance_dir(n, params, CPU_IRRADIANCE_SAMPLE_COUNT)
+    });
+    let mut specular_mips_rgba16f = Vec::with_capacity(IBL_SPECULAR_MIP_COUNT as usize);
+    for mip in 0..IBL_SPECULAR_MIP_COUNT {
+        let dim = (IBL_SPECULAR_CUBEMAP_SIZE >> mip).max(1);
+        let bytes = if mip == 0 {
+            bake_cube_mip_rgba16f(dim, &|n| eval_procedural_sky_radiance_zero_heap(n, params))
+        } else {
+            let roughness = (mip as f32) / ((IBL_SPECULAR_MIP_COUNT - 1) as f32);
+            let samples = cpu_specular_sample_count_for_mip(mip);
+            bake_cube_mip_rgba16f(dim, &|n| cpu_prefilter_ggx_dir(n, roughness, params, samples))
+        };
+        specular_mips_rgba16f.push((dim, bytes));
+    }
+    CpuIblCubemapData { irradiance_rgba16f, specular_mips_rgba16f }
 }
 

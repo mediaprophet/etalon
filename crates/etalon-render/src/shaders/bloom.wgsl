@@ -54,10 +54,13 @@ fn extract_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let full = vec2<f32>(textureDimensions(tex_a));
     // Render target is half-res — scale UV to sample full HDR scene.
     let uv = pos.xy / (full * 0.5);
-    let c = textureSample(tex_a, samp, uv);
-    let bright = max(c.rgb - vec3<f32>(uniforms.bloom.threshold), vec3<f32>(0.0));
-    let w = luminance(bright);
-    let bloom = bright * smoothstep(uniforms.bloom.threshold, uniforms.bloom.threshold + 0.25, w);
+    let c = max(textureSample(tex_a, samp, uv).rgb, vec3<f32>(0.0));
+    let pre_luma = luminance(c);
+    let threshold = max(uniforms.bloom.threshold, 0.0);
+    let knee = max(threshold * 0.25, 0.125);
+    let weight = smoothstep(threshold, threshold + knee, pre_luma);
+    let excess = max(pre_luma - threshold, 0.0) / max(pre_luma, 1.0e-5);
+    let bloom = c * excess * weight;
     return vec4<f32>(bloom * uniforms.bloom.intensity, 1.0);
 }
 

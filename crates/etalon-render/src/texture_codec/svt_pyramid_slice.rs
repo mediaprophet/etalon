@@ -1,9 +1,64 @@
-//! Single-tile and neighbor-gutter KTX2 SVT pyramid slicing (UDIM-aware, single-parse).
-//!
-//! Copyright (c) 2026 Timothy Charles Holborn — CC BY-NC-ND 4.0.
+// Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 
+//! Single-tile and neighbor-gutter KTX2 SVT pyramid slicing (UDIM-aware, RGBA8 & compressed 4x4 blocks).
+
+use super::super::ktx2::Ktx2Document;
+use super::super::transcode::{decode_compressed_image_to_rgba8, CompressedBlockFormat};
 use super::{parse_svt_ktx2_doc, SvtPyramidError};
 
+fn extract_level_payload<'a>(
+    doc: &Ktx2Document<'a>,
+    mip: u8,
+) -> Result<std::borrow::Cow<'a, [u8]>, SvtPyramidError> {
+    let level = doc
+        .level(usize::from(mip))
+        .ok_or(SvtPyramidError::MipOutOfRange)?;
+    match doc.supercompression_scheme {
+        0 => Ok(std::borrow::Cow::Borrowed(level.bytes)),
+        #[cfg(not(target_arch = "wasm32"))]
+        2 => {
+            let expected =
+                usize::try_from(level.uncompressed_byte_length).map_err(|_| SvtPyramidError::UnsupportedFormat)?;
+            let mut decoded = vec![0u8; expected];
+            zstd::bulk::decompress_to_buffer(level.bytes, &mut decoded)
+                .map_err(|_| SvtPyramidError::InvalidBasePayloadLength)?;
+            Ok(std::borrow::Cow::Owned(decoded))
+        }
+        _ => Err(SvtPyramidError::UnsupportedFormat),
+    }
+}
+
+fn decode_level_to_rgba8<'a>(
+    doc: &Ktx2Document<'a>,
+    block_format: Option<CompressedBlockFormat>,
+    mip: u8,
+    mw: u32,
+    mh: u32,
+) -> Result<std::borrow::Cow<'a, [u8]>, SvtPyramidError> {
+    let payload = extract_level_payload(doc, mip)?;
+    let expected_rgba = (mw as usize) * (mh as usize) * 4;
+    match block_format {
+        None => {
+            if payload.len() != expected_rgba {
+                return Err(SvtPyramidError::InvalidBasePayloadLength);
+            }
+            Ok(payload)
+        }
+        Some(fmt) => {
+            let expected_blocks =
+                (mw.div_ceil(4) as usize) * (mh.div_ceil(4) as usize) * fmt.bytes_per_block();
+            if payload.len() != expected_blocks {
+                return Err(SvtPyramidError::InvalidBasePayloadLength);
+            }
+            let mut rgba = vec![0u8; expected_rgba];
+            decode_compressed_image_to_rgba8(&payload, mw, mh, fmt, &mut rgba)
+                .map_err(|_| SvtPyramidError::InvalidBasePayloadLength)?;
+            Ok(std::borrow::Cow::Owned(rgba))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn copy_clamped_tile_with_gutter(
     level_bytes: &[u8],
     mw: u32,
@@ -56,8 +111,8 @@ fn udim_cell_span(total_dim: u32, cell_index: u32, cell_count: u32) -> (u32, u32
 }
 
 /// Slice a single UDIM-local `(tile_x, tile_y)` tile at mip `mip` with `gutter` border pixels
-/// populated strictly from neighboring texels within that same UDIM sheet cell (zero cross-UDIM
-/// bleed). Returns `TileOutOfRange` if `tile_x * tile_size >= sheet_w` or `tile_y * tile_size >= sheet_h`.
+/// populated strictly from neighboring texels within that same UDIM sheet cell. Supports both
+/// uncompressed RGBA8 and compressed KTX2 (BC7/ASTC/BC3/BC1/ETC2) pyramids via block decoding.
 pub fn slice_svt_ktx2_tile_with_gutter_rgba8(
     bytes: &[u8],
     udim_tile: u16,
@@ -67,7 +122,7 @@ pub fn slice_svt_ktx2_tile_with_gutter_rgba8(
     gutter: u32,
     out_rgba8: &mut [u8],
 ) -> Result<(u32, u32), SvtPyramidError> {
-    let (spec, doc) = parse_svt_ktx2_doc(bytes)?;
+    let (spec, block_format, doc) = parse_svt_ktx2_doc(bytes)?;
     if mip >= spec.mip_count {
         return Err(SvtPyramidError::MipOutOfRange);
     }
@@ -89,14 +144,9 @@ pub fn slice_svt_ktx2_tile_with_gutter_rgba8(
     }
     let base_x = udim_x0 + local_x_off;
     let base_y = udim_y0 + local_y_off;
-    let level = doc
-        .level(usize::from(mip))
-        .ok_or(SvtPyramidError::MipOutOfRange)?;
-    if level.bytes.len() != (mw as usize) * (mh as usize) * 4 {
-        return Err(SvtPyramidError::InvalidBasePayloadLength);
-    }
+    let rgba_level = decode_level_to_rgba8(&doc, block_format, mip, mw, mh)?;
     copy_clamped_tile_with_gutter(
-        level.bytes,
+        &rgba_level,
         mw,
         spec.tile_size,
         base_x,
@@ -110,9 +160,8 @@ pub fn slice_svt_ktx2_tile_with_gutter_rgba8(
     )
 }
 
-/// Slice a global sheet-space `(tile_x, tile_y)` tile at mip `mip` with `gutter` border pixels.
-/// When a tile lies inside a single UDIM sheet cell (`sheet_w >= tile_size`), clamps gutters
-/// strictly within that UDIM cell so multi-UDIM sheets never bleed across cell boundaries.
+/// Slice a global sheet-space `(tile_x, tile_y)` tile at mip `mip` with `gutter` border pixels
+/// into RGBA8 (supporting RGBA8 and compressed KTX2 BC7/ASTC/BC3/BC1/ETC2 pyramids).
 pub fn slice_svt_ktx2_global_tile_with_gutter_rgba8(
     bytes: &[u8],
     mip: u8,
@@ -121,7 +170,7 @@ pub fn slice_svt_ktx2_global_tile_with_gutter_rgba8(
     gutter: u32,
     out_rgba8: &mut [u8],
 ) -> Result<(u32, u32), SvtPyramidError> {
-    let (spec, doc) = parse_svt_ktx2_doc(bytes)?;
+    let (spec, block_format, doc) = parse_svt_ktx2_doc(bytes)?;
     if mip >= spec.mip_count {
         return Err(SvtPyramidError::MipOutOfRange);
     }
@@ -131,12 +180,7 @@ pub fn slice_svt_ktx2_global_tile_with_gutter_rgba8(
     if base_x >= mw || base_y >= mh {
         return Err(SvtPyramidError::TileOutOfRange);
     }
-    let level = doc
-        .level(usize::from(mip))
-        .ok_or(SvtPyramidError::MipOutOfRange)?;
-    if level.bytes.len() != (mw as usize) * (mh as usize) * 4 {
-        return Err(SvtPyramidError::InvalidBasePayloadLength);
-    }
+    let rgba_level = decode_level_to_rgba8(&doc, block_format, mip, mw, mh)?;
     let udim_cols = u32::from(spec.udim_cols);
     let udim_rows = u32::from(spec.udim_rows);
     let (min_x, max_x) = if udim_cols > 1 && mw / udim_cols >= spec.tile_size {
@@ -154,7 +198,7 @@ pub fn slice_svt_ktx2_global_tile_with_gutter_rgba8(
         (0, mh - 1)
     };
     copy_clamped_tile_with_gutter(
-        level.bytes,
+        &rgba_level,
         mw,
         spec.tile_size,
         base_x,
@@ -166,6 +210,87 @@ pub fn slice_svt_ktx2_global_tile_with_gutter_rgba8(
         gutter,
         out_rgba8,
     )
+}
+
+/// Slice a raw 4x4 block-compressed global sheet-space `(tile_x, tile_y)` tile at mip `mip` with
+/// 4px-aligned `gutter_px` border padding directly into `out_blocks` (zero lossy re-compression).
+/// Returns `(block_format, valid_w_px, valid_h_px, written_bytes)`.
+pub fn slice_svt_ktx2_global_tile_with_gutter_blocks(
+    bytes: &[u8],
+    mip: u8,
+    tile_x: u32,
+    tile_y: u32,
+    gutter_px: u32,
+    out_blocks: &mut [u8],
+) -> Result<(CompressedBlockFormat, u32, u32, usize), SvtPyramidError> {
+    let (spec, block_format, doc) = parse_svt_ktx2_doc(bytes)?;
+    let fmt = block_format.ok_or(SvtPyramidError::UnsupportedFormat)?;
+    if mip >= spec.mip_count {
+        return Err(SvtPyramidError::MipOutOfRange);
+    }
+    if gutter_px % 4 != 0 || spec.tile_size % 4 != 0 {
+        return Err(SvtPyramidError::InvalidTileSize);
+    }
+    let (mw, mh) = spec.mip_dimensions(mip);
+    let base_x = tile_x.saturating_mul(spec.tile_size);
+    let base_y = tile_y.saturating_mul(spec.tile_size);
+    if base_x >= mw || base_y >= mh {
+        return Err(SvtPyramidError::TileOutOfRange);
+    }
+
+    let bpb = fmt.bytes_per_block();
+    let mip_bx = mw.div_ceil(4);
+    let mip_by = mh.div_ceil(4);
+    let payload = extract_level_payload(&doc, mip)?;
+    let expected = (mip_bx as usize) * (mip_by as usize) * bpb;
+    if payload.len() != expected {
+        return Err(SvtPyramidError::InvalidBasePayloadLength);
+    }
+
+    let tile_blocks = spec.tile_size / 4;
+    let gutter_blocks = gutter_px / 4;
+    let stride_blocks = tile_blocks.saturating_add(gutter_blocks.saturating_mul(2)) as usize;
+    let written = stride_blocks * stride_blocks * bpb;
+    if out_blocks.len() < written {
+        return Err(SvtPyramidError::OutputBufferTooSmall);
+    }
+
+    let udim_cols = u32::from(spec.udim_cols);
+    let udim_rows = u32::from(spec.udim_rows);
+    let (min_bx, max_bx) = if udim_cols > 1 && mw / udim_cols >= spec.tile_size {
+        let cell = ((base_x * udim_cols) / mw).min(udim_cols - 1);
+        let (x0, sw) = udim_cell_span(mw, cell, udim_cols);
+        (x0 / 4, ((x0 + sw).div_ceil(4)).saturating_sub(1))
+    } else {
+        (0, mip_bx.saturating_sub(1))
+    };
+    let (min_by, max_by) = if udim_rows > 1 && mh / udim_rows >= spec.tile_size {
+        let cell = ((base_y * udim_rows) / mh).min(udim_rows - 1);
+        let (y0, sh) = udim_cell_span(mh, cell, udim_rows);
+        (y0 / 4, ((y0 + sh).div_ceil(4)).saturating_sub(1))
+    } else {
+        (0, mip_by.saturating_sub(1))
+    };
+
+    let base_bx = (base_x / 4) as i64;
+    let base_by = (base_y / 4) as i64;
+    let gb = gutter_blocks as i64;
+    let (min_bx_i, max_bx_i) = (min_bx as i64, max_bx as i64);
+    let (min_by_i, max_by_i) = (min_by as i64, max_by as i64);
+
+    for row in 0..stride_blocks {
+        let src_by = (base_by + (row as i64) - gb).clamp(min_by_i, max_by_i) as usize;
+        for col in 0..stride_blocks {
+            let src_bx = (base_bx + (col as i64) - gb).clamp(min_bx_i, max_bx_i) as usize;
+            let src_off = (src_by * (mip_bx as usize) + src_bx) * bpb;
+            let dst_off = (row * stride_blocks + col) * bpb;
+            out_blocks[dst_off..dst_off + bpb].copy_from_slice(&payload[src_off..src_off + bpb]);
+        }
+    }
+
+    let valid_w = (mw - base_x).min(spec.tile_size);
+    let valid_h = (mh - base_y).min(spec.tile_size);
+    Ok((fmt, valid_w, valid_h, written))
 }
 
 /// Slice a single global sheet-space `(tile_x, tile_y)` tile at mip `mip` with zero gutter padding.

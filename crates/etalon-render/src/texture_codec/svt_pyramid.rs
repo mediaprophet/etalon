@@ -1,10 +1,11 @@
-//! Tiled Sparse Virtual Texture (SVT) KTX2 pyramid specification, builder, and single-tile slicer.
-//!
-//! Copyright (c) 2026 Timothy Charles Holborn — CC BY-NC-ND 4.0.
+// Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 
-use super::cpu_mips::{downsample_rgba8_level_into, CpuTextureMipSemantic};
-use super::ktx2::{Ktx2ColorSpace, Ktx2Document, Ktx2Error, KTX2_IDENTIFIER};
+//! Tiled Sparse Virtual Texture (SVT) KTX2 pyramid specification, builder, and single-tile slicer.
+//! Supports uncompressed RGBA8 as well as compressed 4x4 block formats (BC7, ASTC 4x4, BC3, BC1, ETC2).
+
+use super::ktx2::{Ktx2ColorSpace, Ktx2Document, Ktx2Error};
 use super::ktx2_rgba8::{VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM};
+use super::transcode::CompressedBlockFormat;
 
 pub const SVT_MAX_VIRTUAL_DIM: u32 = 16_384;
 pub const SVT_KVD_TILE_SIZE: &str = "qualia.svt.tile_size";
@@ -12,6 +13,17 @@ pub const SVT_KVD_VIRTUAL_WIDTH: &str = "qualia.svt.virtual_width";
 pub const SVT_KVD_VIRTUAL_HEIGHT: &str = "qualia.svt.virtual_height";
 pub const SVT_KVD_UDIM_COLS: &str = "qualia.svt.udim_cols";
 pub const SVT_KVD_UDIM_ROWS: &str = "qualia.svt.udim_rows";
+
+pub const VK_FORMAT_BC1_RGBA_UNORM_BLOCK: u32 = 133;
+pub const VK_FORMAT_BC1_RGBA_SRGB_BLOCK: u32 = 134;
+pub const VK_FORMAT_BC3_UNORM_BLOCK: u32 = 137;
+pub const VK_FORMAT_BC3_SRGB_BLOCK: u32 = 138;
+pub const VK_FORMAT_BC7_UNORM_BLOCK: u32 = 145;
+pub const VK_FORMAT_BC7_SRGB_BLOCK: u32 = 146;
+pub const VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: u32 = 155;
+pub const VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK: u32 = 156;
+pub const VK_FORMAT_ASTC_4X4_UNORM_BLOCK: u32 = 157;
+pub const VK_FORMAT_ASTC_4X4_SRGB_BLOCK: u32 = 158;
 
 /// Deterministic address of a single virtual texture tile across UDIM sheets and mip levels.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -44,8 +56,6 @@ impl SvtTargetFormat {
 }
 
 /// Select the preferred GPU upload target format based on adapter BC/ASTC capabilities.
-/// Uncompressed RGBA8 KTX2 pyramids slice directly on CPU without linking BasisU; callers with
-/// external UASTC transcoders use this policy to choose the target compressed or RGBA8 format.
 pub const fn plan_uastc_transcode_target(
     supports_bc: bool,
     supports_astc: bool,
@@ -172,8 +182,6 @@ impl SvtPyramidSpec {
     }
 
     /// Power-of-two padded GPU indirection texture base dimensions `(width, height, mip_levels)`.
-    /// Padding to `next_power_of_two()` guarantees `(ind_w >> m).max(1) >= tiles_at_mip(m).0`
-    /// across all mip levels for arbitrary NPOT virtual textures (e.g. `384x128` with `tile=128`).
     pub fn indirection_base_dimensions(&self) -> (u32, u32, u8) {
         let (base_tx, base_ty) = self.tiles_at_mip(0);
         let ind_w = base_tx.max(1).next_power_of_two();
@@ -210,210 +218,118 @@ impl SvtPyramidSpec {
     }
 }
 
-fn build_rgba8_dfd(srgb: bool) -> [u8; 92] {
-    let mut dfd = [0u8; 92];
-    dfd[0..4].copy_from_slice(&92u32.to_le_bytes());
-    dfd[8..12].copy_from_slice(&(2u32 | (88u32 << 16)).to_le_bytes());
-    let transfer = if srgb { 2u32 } else { 1u32 };
-    dfd[12..16].copy_from_slice(&(1u32 | (1u32 << 8) | (transfer << 16)).to_le_bytes());
-    dfd[20..24].copy_from_slice(&4u32.to_le_bytes());
-    for (i, ch) in [0u32, 1, 2, 15].iter().enumerate() {
-        let off = 28 + i * 16;
-        let sample_word = ((i as u32) * 8) | (7u32 << 16) | (*ch << 24);
-        dfd[off..off + 4].copy_from_slice(&sample_word.to_le_bytes());
-        dfd[off + 12..off + 16].copy_from_slice(&255u32.to_le_bytes());
-    }
-    dfd
-}
-
-fn encode_kvd(spec: &SvtPyramidSpec) -> Vec<u8> {
-    let pairs = [
-        (SVT_KVD_TILE_SIZE, spec.tile_size.to_string()),
-        (SVT_KVD_UDIM_COLS, spec.udim_cols.to_string()),
-        (SVT_KVD_UDIM_ROWS, spec.udim_rows.to_string()),
-        (SVT_KVD_VIRTUAL_HEIGHT, spec.virtual_height.to_string()),
-        (SVT_KVD_VIRTUAL_WIDTH, spec.virtual_width.to_string()),
-    ];
-    let mut out = Vec::new();
-    for (k, v) in pairs {
-        let payload_len = k.len() + 1 + v.len() + 1;
-        out.extend_from_slice(&(payload_len as u32).to_le_bytes());
-        out.extend_from_slice(k.as_bytes());
-        out.push(0);
-        out.extend_from_slice(v.as_bytes());
-        out.push(0);
-        while out.len() % 4 != 0 {
-            out.push(0);
+/// Maps a KTX2 `vkFormat` to `(Ktx2ColorSpace, Option<CompressedBlockFormat>)` for SVT pyramids.
+pub const fn svt_vk_format_info(
+    vk_format: u32,
+) -> Result<(Ktx2ColorSpace, Option<CompressedBlockFormat>), SvtPyramidError> {
+    match vk_format {
+        VK_FORMAT_R8G8B8A8_SRGB => Ok((Ktx2ColorSpace::Srgb, None)),
+        VK_FORMAT_R8G8B8A8_UNORM => Ok((Ktx2ColorSpace::Linear, None)),
+        131 | 133 => Ok((Ktx2ColorSpace::Linear, Some(CompressedBlockFormat::Bc1Rgba))),
+        132 | 134 => Ok((Ktx2ColorSpace::Srgb, Some(CompressedBlockFormat::Bc1Rgba))),
+        VK_FORMAT_BC3_UNORM_BLOCK => {
+            Ok((Ktx2ColorSpace::Linear, Some(CompressedBlockFormat::Bc3Rgba)))
         }
-    }
-    out
-}
-
-/// Build a canonical KTX2 container carrying `qualia.svt.*` key-value metadata and explicit RGBA8 mip slices.
-pub fn build_svt_ktx2_from_mips(
-    spec: &SvtPyramidSpec,
-    mip_levels: &[&[u8]],
-) -> Result<Vec<u8>, SvtPyramidError> {
-    spec.validate()?;
-    if mip_levels.len() != usize::from(spec.mip_count) {
-        return Err(SvtPyramidError::InvalidMipCount);
-    }
-    for (mip, bytes) in mip_levels.iter().enumerate() {
-        let (w, h) = spec.mip_dimensions(mip as u8);
-        let expected = (w as usize)
-            .checked_mul(h as usize)
-            .and_then(|p| p.checked_mul(4))
-            .ok_or(SvtPyramidError::InvalidVirtualDimensions)?;
-        if bytes.len() != expected {
-            return Err(SvtPyramidError::InvalidBasePayloadLength);
+        VK_FORMAT_BC3_SRGB_BLOCK => {
+            Ok((Ktx2ColorSpace::Srgb, Some(CompressedBlockFormat::Bc3Rgba)))
         }
+        VK_FORMAT_BC7_UNORM_BLOCK => {
+            Ok((Ktx2ColorSpace::Linear, Some(CompressedBlockFormat::Bc7Rgba)))
+        }
+        VK_FORMAT_BC7_SRGB_BLOCK => {
+            Ok((Ktx2ColorSpace::Srgb, Some(CompressedBlockFormat::Bc7Rgba)))
+        }
+        147 | 151 | VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK => {
+            Ok((Ktx2ColorSpace::Linear, Some(CompressedBlockFormat::Etc2Rgba)))
+        }
+        148 | 152 | VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK => {
+            Ok((Ktx2ColorSpace::Srgb, Some(CompressedBlockFormat::Etc2Rgba)))
+        }
+        VK_FORMAT_ASTC_4X4_UNORM_BLOCK => {
+            Ok((Ktx2ColorSpace::Linear, Some(CompressedBlockFormat::Astc4x4)))
+        }
+        VK_FORMAT_ASTC_4X4_SRGB_BLOCK => {
+            Ok((Ktx2ColorSpace::Srgb, Some(CompressedBlockFormat::Astc4x4)))
+        }
+        _ => Err(SvtPyramidError::UnsupportedFormat),
     }
-
-    let srgb = spec.color_space == Ktx2ColorSpace::Srgb;
-    let vk_format = if srgb {
-        VK_FORMAT_R8G8B8A8_SRGB
-    } else {
-        VK_FORMAT_R8G8B8A8_UNORM
-    };
-    let dfd = build_rgba8_dfd(srgb);
-    let kvd = encode_kvd(spec);
-
-    let level_count = mip_levels.len();
-    let header_len = 80usize;
-    let level_index_len = level_count * 24;
-    let dfd_offset = header_len + level_index_len;
-    let kvd_offset = dfd_offset + dfd.len();
-    let data_start = (kvd_offset + kvd.len() + 3) & !3;
-
-    // KTX2 stores levels coarsest-to-finest in the file body while indexing 0..level_count finest-to-coarsest.
-    let mut offsets = vec![0u64; level_count];
-    let mut cursor = data_start;
-    for mip in (0..level_count).rev() {
-        cursor = (cursor + 3) & !3;
-        offsets[mip] = cursor as u64;
-        cursor += mip_levels[mip].len();
-    }
-
-    let mut out = vec![0u8; cursor];
-    out[0..12].copy_from_slice(&KTX2_IDENTIFIER);
-    out[12..16].copy_from_slice(&vk_format.to_le_bytes());
-    out[16..20].copy_from_slice(&1u32.to_le_bytes()); // typeSize
-    out[20..24].copy_from_slice(&spec.virtual_width.to_le_bytes());
-    out[24..28].copy_from_slice(&spec.virtual_height.to_le_bytes());
-    out[28..32].copy_from_slice(&0u32.to_le_bytes()); // pixelDepth
-    out[32..36].copy_from_slice(&0u32.to_le_bytes()); // layerCount
-    out[36..40].copy_from_slice(&1u32.to_le_bytes()); // faceCount
-    out[40..44].copy_from_slice(&(level_count as u32).to_le_bytes());
-    out[44..48].copy_from_slice(&0u32.to_le_bytes()); // supercompressionScheme = None
-    out[48..52].copy_from_slice(&(dfd_offset as u32).to_le_bytes());
-    out[52..56].copy_from_slice(&(dfd.len() as u32).to_le_bytes());
-    out[56..60].copy_from_slice(&(kvd_offset as u32).to_le_bytes());
-    out[60..64].copy_from_slice(&(kvd.len() as u32).to_le_bytes());
-    // sgdByteOffset / sgdByteLength remain 0.
-
-    for mip in 0..level_count {
-        let entry = header_len + mip * 24;
-        let len = mip_levels[mip].len() as u64;
-        out[entry..entry + 8].copy_from_slice(&offsets[mip].to_le_bytes());
-        out[entry + 8..entry + 16].copy_from_slice(&len.to_le_bytes());
-        out[entry + 16..entry + 24].copy_from_slice(&len.to_le_bytes());
-    }
-    out[dfd_offset..dfd_offset + dfd.len()].copy_from_slice(&dfd);
-    out[kvd_offset..kvd_offset + kvd.len()].copy_from_slice(&kvd);
-    for mip in (0..level_count).rev() {
-        let start = offsets[mip] as usize;
-        out[start..start + mip_levels[mip].len()].copy_from_slice(mip_levels[mip]);
-    }
-    Ok(out)
 }
 
-/// Build a full-mip tiled SVT KTX2 pyramid directly from a base-level RGBA8 image.
-pub fn build_svt_ktx2_from_rgba8(
-    spec: &SvtPyramidSpec,
-    base_rgba8: &[u8],
-) -> Result<Vec<u8>, SvtPyramidError> {
-    spec.validate()?;
-    let expected = (spec.virtual_width as usize)
-        .checked_mul(spec.virtual_height as usize)
-        .and_then(|p| p.checked_mul(4))
-        .ok_or(SvtPyramidError::InvalidVirtualDimensions)?;
-    if base_rgba8.len() != expected {
-        return Err(SvtPyramidError::InvalidBasePayloadLength);
+/// Returns the canonical Vulkan `vkFormat` for a compressed 4x4 block format and color space.
+pub const fn svt_vk_format_for_compressed(
+    block_format: CompressedBlockFormat,
+    color_space: Ktx2ColorSpace,
+) -> u32 {
+    let srgb = matches!(color_space, Ktx2ColorSpace::Srgb);
+    match (block_format, srgb) {
+        (CompressedBlockFormat::Bc1Rgba, true) => VK_FORMAT_BC1_RGBA_SRGB_BLOCK,
+        (CompressedBlockFormat::Bc1Rgba, false) => VK_FORMAT_BC1_RGBA_UNORM_BLOCK,
+        (CompressedBlockFormat::Bc3Rgba, true) => VK_FORMAT_BC3_SRGB_BLOCK,
+        (CompressedBlockFormat::Bc3Rgba, false) => VK_FORMAT_BC3_UNORM_BLOCK,
+        (CompressedBlockFormat::Bc7Rgba, true) => VK_FORMAT_BC7_SRGB_BLOCK,
+        (CompressedBlockFormat::Bc7Rgba, false) => VK_FORMAT_BC7_UNORM_BLOCK,
+        (CompressedBlockFormat::Etc2Rgba, true) => VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK,
+        (CompressedBlockFormat::Etc2Rgba, false) => VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,
+        (CompressedBlockFormat::Astc4x4, true) => VK_FORMAT_ASTC_4X4_SRGB_BLOCK,
+        (CompressedBlockFormat::Astc4x4, false) => VK_FORMAT_ASTC_4X4_UNORM_BLOCK,
     }
-
-    let semantic = match spec.color_space {
-        Ktx2ColorSpace::Srgb => CpuTextureMipSemantic::Color,
-        Ktx2ColorSpace::Linear | Ktx2ColorSpace::Unknown => CpuTextureMipSemantic::LinearData,
-    };
-    let mut owned_mips: Vec<Vec<u8>> = Vec::with_capacity(usize::from(spec.mip_count));
-    owned_mips.push(base_rgba8.to_vec());
-    for mip in 1..spec.mip_count {
-        let (pw, ph) = spec.mip_dimensions(mip - 1);
-        let (cw, ch) = spec.mip_dimensions(mip);
-        let mut next = vec![0u8; (cw as usize) * (ch as usize) * 4];
-        downsample_rgba8_level_into(&owned_mips[(mip - 1) as usize], pw, ph, semantic, &mut next)
-            .map_err(|_| SvtPyramidError::DownsampleFailed)?;
-        owned_mips.push(next);
-    }
-    let refs: Vec<&[u8]> = owned_mips.iter().map(Vec::as_slice).collect();
-    build_svt_ktx2_from_mips(spec, &refs)
 }
 
-/// Parse KTX2 key-value metadata to extract and validate an `SvtPyramidSpec`.
-fn parse_svt_ktx2_doc(bytes: &[u8]) -> Result<(SvtPyramidSpec, Ktx2Document<'_>), SvtPyramidError> {
+#[path = "svt_pyramid_encode.rs"]
+mod encode;
+pub use encode::{
+    build_svt_ktx2_compressed_from_mips, build_svt_ktx2_from_mips, build_svt_ktx2_from_rgba8,
+};
+
+/// Parse KTX2 key-value metadata to extract and validate `(SvtPyramidSpec, Option<CompressedBlockFormat>, Ktx2Document)`.
+pub(super) fn parse_svt_ktx2_doc(
+    bytes: &[u8],
+) -> Result<(SvtPyramidSpec, Option<CompressedBlockFormat>, Ktx2Document<'_>), SvtPyramidError> {
     let doc = Ktx2Document::parse(bytes)?;
-    if doc.supercompression_scheme != 0
-        || doc.pixel_depth != 0
-        || doc.layer_count_field != 0
-        || doc.face_count != 1
-    {
+    if doc.pixel_depth != 0 || doc.layer_count_field != 0 || doc.face_count != 1 {
         return Err(SvtPyramidError::UnsupportedFormat);
     }
-    let color_space = match doc.vk_format {
-        VK_FORMAT_R8G8B8A8_SRGB => Ktx2ColorSpace::Srgb,
-        VK_FORMAT_R8G8B8A8_UNORM => Ktx2ColorSpace::Linear,
+    match doc.supercompression_scheme {
+        0 => {}
+        #[cfg(not(target_arch = "wasm32"))]
+        2 => {
+            // Require genuine Zstd frame magic on level 0 so malformed headers fail closed.
+            let Some(l0) = doc.level(0) else {
+                return Err(SvtPyramidError::UnsupportedFormat);
+            };
+            if l0.bytes.len() < 4 || l0.bytes[0..4] != [0x28, 0xB5, 0x2F, 0xFD] {
+                return Err(SvtPyramidError::UnsupportedFormat);
+            }
+        }
         _ => return Err(SvtPyramidError::UnsupportedFormat),
-    };
+    }
+    let (color_space, block_format) = svt_vk_format_info(doc.vk_format)?;
     let kvd = doc.key_value_data();
     let (mut tile_size, mut virtual_width, mut virtual_height) = (None, None, None);
     let (mut udim_cols, mut udim_rows) = (None, None);
     let mut cursor = 0usize;
     while cursor < kvd.len() {
-        let len_end = cursor
-            .checked_add(4)
-            .ok_or(SvtPyramidError::MalformedMetadata)?;
+        let len_end = cursor.checked_add(4).ok_or(SvtPyramidError::MalformedMetadata)?;
         if len_end > kvd.len() {
             return Err(SvtPyramidError::MalformedMetadata);
         }
         let kv_len = u32::from_le_bytes(kvd[cursor..len_end].try_into().unwrap()) as usize;
         cursor = len_end;
-        let kv_end = cursor
-            .checked_add(kv_len)
-            .ok_or(SvtPyramidError::MalformedMetadata)?;
+        let kv_end = cursor.checked_add(kv_len).ok_or(SvtPyramidError::MalformedMetadata)?;
         if kv_len == 0 || kv_end > kvd.len() {
             return Err(SvtPyramidError::MalformedMetadata);
         }
         let kv = &kvd[cursor..kv_end];
-        let nul = kv
-            .iter()
-            .position(|&b| b == 0)
-            .ok_or(SvtPyramidError::MalformedMetadata)?;
-        let key =
-            core::str::from_utf8(&kv[..nul]).map_err(|_| SvtPyramidError::MalformedMetadata)?;
+        let nul = kv.iter().position(|&b| b == 0).ok_or(SvtPyramidError::MalformedMetadata)?;
+        let key = core::str::from_utf8(&kv[..nul]).map_err(|_| SvtPyramidError::MalformedMetadata)?;
         let val_raw = &kv[nul + 1..];
         let val = core::str::from_utf8(val_raw.strip_suffix(&[0]).unwrap_or(val_raw))
             .map_err(|_| SvtPyramidError::MalformedMetadata)?;
-        fn set_once<T: core::str::FromStr>(
-            slot: &mut Option<T>,
-            val: &str,
-        ) -> Result<(), SvtPyramidError> {
+        fn set_once<T: core::str::FromStr>(slot: &mut Option<T>, val: &str) -> Result<(), SvtPyramidError> {
             if slot.is_some() {
                 return Err(SvtPyramidError::MalformedMetadata);
             }
-            *slot = Some(
-                val.parse()
-                    .map_err(|_| SvtPyramidError::MalformedMetadata)?,
-            );
+            *slot = Some(val.parse().map_err(|_| SvtPyramidError::MalformedMetadata)?);
             Ok(())
         }
         match key {
@@ -424,10 +340,7 @@ fn parse_svt_ktx2_doc(bytes: &[u8]) -> Result<(SvtPyramidSpec, Ktx2Document<'_>)
             SVT_KVD_UDIM_ROWS => set_once(&mut udim_rows, val)?,
             _ => {}
         }
-        cursor = kv_end
-            .checked_add(3)
-            .map(|v| v & !3)
-            .ok_or(SvtPyramidError::MalformedMetadata)?;
+        cursor = kv_end.checked_add(3).map(|v| v & !3).ok_or(SvtPyramidError::MalformedMetadata)?;
     }
 
     let spec = SvtPyramidSpec {
@@ -443,18 +356,25 @@ fn parse_svt_ktx2_doc(bytes: &[u8]) -> Result<(SvtPyramidSpec, Ktx2Document<'_>)
         return Err(SvtPyramidError::InvalidVirtualDimensions);
     }
     spec.validate()?;
-    Ok((spec, doc))
+    Ok((spec, block_format, doc))
 }
 
 pub fn parse_svt_ktx2_spec(bytes: &[u8]) -> Result<SvtPyramidSpec, SvtPyramidError> {
-    parse_svt_ktx2_doc(bytes).map(|(spec, _)| spec)
+    parse_svt_ktx2_doc(bytes).map(|(spec, _, _)| spec)
+}
+
+/// Returns `Ok(Some(block_format))` for compressed BC7/ASTC/BC3/BC1/ETC2 SVT pyramids, or `Ok(None)` for RGBA8.
+pub fn inspect_svt_ktx2_block_format(
+    bytes: &[u8],
+) -> Result<Option<CompressedBlockFormat>, SvtPyramidError> {
+    parse_svt_ktx2_doc(bytes).map(|(_, block_format, _)| block_format)
 }
 
 #[path = "svt_pyramid_slice.rs"]
 mod slice;
 pub use slice::{
-    slice_svt_ktx2_global_tile_with_gutter_rgba8, slice_svt_ktx2_tile_rgba8,
-    slice_svt_ktx2_tile_with_gutter_rgba8,
+    slice_svt_ktx2_global_tile_with_gutter_blocks, slice_svt_ktx2_global_tile_with_gutter_rgba8,
+    slice_svt_ktx2_tile_rgba8, slice_svt_ktx2_tile_with_gutter_rgba8,
 };
 
 #[cfg(test)]

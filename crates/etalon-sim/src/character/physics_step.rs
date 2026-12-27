@@ -11,11 +11,42 @@
 //! - Moving platform velocity & local PGA [`Motor`] frame carry (translation + platform yaw).
 
 use super::config::{lerp_accel, CharacterController};
+use crate::physics3d::xpbd_solver::StaticTriMeshBvh;
 use crate::physics3d::{cast_capsule, BroadphaseBvh, ColliderShape3D, ShapeCastHit3D};
 use etalon_render::spatial_math::pga::Motor;
 
 const MAX_CLIP_PLANES: usize = 4;
 const CAPSULE_SKIN: f32 = 0.0015;
+/// High-bit tag identifying contacts originating from a static `QuadBvh64` triangle mesh.
+pub const TRIMESH_COLLIDER_TAG: u32 = 0x8000_0000;
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn cast_capsule_world<const MAX_LEAVES: usize>(
+    bvh: &BroadphaseBvh<MAX_LEAVES>,
+    shapes: &[ColliderShape3D],
+    motors: &[Motor],
+    static_mesh: Option<&StaticTriMeshBvh<'_>>,
+    center: [f32; 3],
+    radius: f32,
+    half_cyl: f32,
+    dir: [f32; 3],
+    max_dist: f32,
+) -> Option<ShapeCastHit3D> {
+    let mut best = cast_capsule(
+        bvh, shapes, motors, center, radius, half_cyl, dir, max_dist, None,
+    );
+    if let Some(mesh) = static_mesh {
+        let limit = best.map(|h| h.toi).unwrap_or(max_dist);
+        if let Some(mut tri_hit) = mesh.cast_capsule(center, radius, half_cyl, dir, limit) {
+            tri_hit.collider_id |= TRIMESH_COLLIDER_TAG;
+            if best.map(|b| tri_hit.toi < b.toi).unwrap_or(true) {
+                best = Some(tri_hit);
+            }
+        }
+    }
+    best
+}
 
 #[inline]
 fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -151,6 +182,7 @@ fn try_step_up_stair<const MAX_LEAVES: usize>(
     bvh: &BroadphaseBvh<MAX_LEAVES>,
     shapes: &[ColliderShape3D],
     motors: &[Motor],
+    static_mesh: Option<&StaticTriMeshBvh<'_>>,
     start_center: [f32; 3],
     radius: f32,
     half_cyl: f32,
@@ -165,16 +197,16 @@ fn try_step_up_stair<const MAX_LEAVES: usize>(
     }
 
     // 1. Probe vertical headroom (allow stepping under ceilings up to headroom available).
-    let up_avail = if let Some(ceil_hit) = cast_capsule(
+    let up_avail = if let Some(ceil_hit) = cast_capsule_world(
         bvh,
         shapes,
         motors,
+        static_mesh,
         start_center,
         radius,
         half_cyl,
         [0.0, 1.0, 0.0],
         step_up,
-        None,
     ) {
         (ceil_hit.toi - CAPSULE_SKIN).max(0.0)
     } else {
@@ -190,16 +222,16 @@ fn try_step_up_stair<const MAX_LEAVES: usize>(
     // 2. Sweep forward at the raised altitude far enough to clear the stair lip onto the flat tread.
     let min_lip_clear = min_progress + radius * 0.85;
     let probe_dist = horiz_dist.max(min_lip_clear);
-    let fwd_advance = if let Some(fwd_hit) = cast_capsule(
+    let fwd_advance = if let Some(fwd_hit) = cast_capsule_world(
         bvh,
         shapes,
         motors,
+        static_mesh,
         raised_center,
         radius,
         half_cyl,
         h_dir,
         probe_dist,
-        None,
     ) {
         let adv = (fwd_hit.toi - CAPSULE_SKIN).max(0.0);
         if adv <= min_progress + radius * 0.35 {
@@ -217,16 +249,16 @@ fn try_step_up_stair<const MAX_LEAVES: usize>(
     ];
 
     // 3. Cast downward to land cleanly on the elevated step surface.
-    let down_hit = cast_capsule(
+    let down_hit = cast_capsule_world(
         bvh,
         shapes,
         motors,
+        static_mesh,
         fwd_center,
         radius,
         half_cyl,
         [0.0, -1.0, 0.0],
         up_avail + 0.05,
-        None,
     )?;
 
     let landed_slope = down_hit.normal[1].clamp(-1.0, 1.0).acos();
@@ -271,6 +303,39 @@ impl CharacterController {
         motors: &[Motor],
         body_velocities: Option<&[[f32; 3]]>,
     ) {
+        self.step_character_3d_with_trimesh(
+            wish_dir,
+            sprint,
+            jump,
+            crouch,
+            dt,
+            bvh,
+            shapes,
+            motors,
+            body_velocities,
+            None,
+        );
+    }
+
+    /// Advances the character controller against both dynamic [`BroadphaseBvh`] primitives and an
+    /// optional static world [`StaticTriMeshBvh`] (`QuadBvh64` + `TriangleBlockSoA4`).
+    ///
+    /// Handles multi-layer bridges, overhangs, walls, ramps, and stairs strictly in 3D without
+    /// snapping upward to any 2D max-Y heightfield.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_character_3d_with_trimesh<const MAX_LEAVES: usize>(
+        &mut self,
+        wish_dir: [f32; 2],
+        sprint: bool,
+        jump: bool,
+        crouch: bool,
+        dt: f32,
+        bvh: &BroadphaseBvh<MAX_LEAVES>,
+        shapes: &[ColliderShape3D],
+        motors: &[Motor],
+        body_velocities: Option<&[[f32; 3]]>,
+        static_mesh: Option<&StaticTriMeshBvh<'_>>,
+    ) {
         self.state.is_crouching = crouch;
         let active_height = if crouch {
             self.config.crouch_height
@@ -294,7 +359,7 @@ impl CharacterController {
         // 1. Moving platform carry (prefer local PGA Motor delta frame when platform moved;
         //    preserve `platform_velocity` carry when platform motors remain static).
         let mut platform_carry = [0.0f32; 3];
-        if was_grounded {
+        if was_grounded && (self.state.grounded_collider_id & TRIMESH_COLLIDER_TAG) == 0 {
             let cid = self.state.grounded_collider_id as usize;
             let mut applied_motor_carry = false;
             if self.state.has_platform_motor && cid < motors.len() {
@@ -422,8 +487,8 @@ impl CharacterController {
                     step_vec[2] / step_len,
                 ];
 
-                if let Some(hit) = cast_capsule(
-                    bvh, shapes, motors, cap_center, radius, half_cyl, s_dir, step_len, None,
+                if let Some(hit) = cast_capsule_world(
+                    bvh, shapes, motors, static_mesh, cap_center, radius, half_cyl, s_dir, step_len,
                 ) {
                     let hit_slope = hit.normal[1].clamp(-1.0, 1.0).acos();
                     if iter == 0 && hit_slope > self.config.max_slope_angle && step_up > 1e-4 {
@@ -432,6 +497,7 @@ impl CharacterController {
                             bvh,
                             shapes,
                             motors,
+                            static_mesh,
                             cap_center,
                             radius,
                             half_cyl,
@@ -459,8 +525,7 @@ impl CharacterController {
                         hit.normal
                     } else {
                         // Steep wall: project horizontal velocity tangent while grounded.
-                        let wn = normalize3_or([hit.normal[0], 0.0, hit.normal[2]], hit.normal);
-                        wn
+                        normalize3_or([hit.normal[0], 0.0, hit.normal[2]], hit.normal)
                     };
                     push_unique_plane(&mut planes, &mut plane_count, clip_n);
                     cur_vel = clip_velocity_multiplane(vel_horiz_orig, &planes, plane_count);
@@ -477,16 +542,16 @@ impl CharacterController {
             let stick_probe = self.config.stick_to_floor_m.max(0.06);
             let down_dist = (-self.state.velocity[1] * dt).max(stick_probe);
             let mut active_ground_hit = stepped_ground_hit;
-            if let Some(ground_hit) = cast_capsule(
+            if let Some(ground_hit) = cast_capsule_world(
                 bvh,
                 shapes,
                 motors,
+                static_mesh,
                 cap_center,
                 radius,
                 half_cyl,
                 [0.0, -1.0, 0.0],
                 down_dist,
-                None,
             ) {
                 let slope_angle = ground_hit.normal[1].clamp(-1.0, 1.0).acos();
                 if slope_angle <= self.config.max_slope_angle {
@@ -545,8 +610,8 @@ impl CharacterController {
                     step_vec[2] / step_len,
                 ];
 
-                if let Some(hit) = cast_capsule(
-                    bvh, shapes, motors, cap_center, radius, half_cyl, s_dir, step_len, None,
+                if let Some(hit) = cast_capsule_world(
+                    bvh, shapes, motors, static_mesh, cap_center, radius, half_cyl, s_dir, step_len,
                 ) {
                     let safe_toi = (hit.toi - CAPSULE_SKIN).max(0.0);
                     cap_center[0] += s_dir[0] * safe_toi;
@@ -606,6 +671,12 @@ impl CharacterController {
         body_velocities: Option<&[[f32; 3]]>,
     ) {
         self.state.grounded_collider_id = collider_id;
+        if (collider_id & TRIMESH_COLLIDER_TAG) != 0 {
+            self.state.platform_motor = Motor::identity();
+            self.state.has_platform_motor = false;
+            self.state.platform_velocity = [0.0; 3];
+            return;
+        }
         let cid = collider_id as usize;
         if cid < motors.len() {
             self.state.platform_motor = motors[cid];
@@ -650,5 +721,34 @@ pub fn step_character_3d<const MAX_LEAVES: usize>(
         shapes,
         motors,
         body_velocities,
+    );
+}
+
+/// Convenience wrapper for [`CharacterController::step_character_3d_with_trimesh`].
+#[allow(clippy::too_many_arguments)]
+pub fn step_character_3d_with_trimesh<const MAX_LEAVES: usize>(
+    controller: &mut CharacterController,
+    wish_dir: [f32; 2],
+    sprint: bool,
+    jump: bool,
+    crouch: bool,
+    dt: f32,
+    bvh: &BroadphaseBvh<MAX_LEAVES>,
+    shapes: &[ColliderShape3D],
+    motors: &[Motor],
+    body_velocities: Option<&[[f32; 3]]>,
+    static_mesh: Option<&StaticTriMeshBvh<'_>>,
+) {
+    controller.step_character_3d_with_trimesh(
+        wish_dir,
+        sprint,
+        jump,
+        crouch,
+        dt,
+        bvh,
+        shapes,
+        motors,
+        body_velocities,
+        static_mesh,
     );
 }

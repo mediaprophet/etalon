@@ -13,6 +13,8 @@
 //   (CDOM tannins, tripton clay, chlorophyll, bioluminescence), Wyman CIE 1931 XYZ
 //   integration, and multi-band EMF observer lenses (Photopic, RF/Microwave, Thermal IR, UV).
 
+override u_encode_srgb: u32 = 0u;
+
 struct Camera {
     view_projection: mat4x4<f32>,
     yaw: f32,
@@ -1432,5 +1434,14 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         0.0,
         0.94,
     );
-    return vec4<f32>(surface_rgb, final_alpha);
+    let water_lin = max(surface_rgb, vec3<f32>(0.0));
+    let water_sdr = water_lin / (vec3<f32>(1.0) + max(water_lin - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.65);
+    let water_c = clamp(water_sdr, vec3<f32>(0.0), vec3<f32>(1.0));
+    let water_srgb = select(
+        fma(pow(water_c, vec3<f32>(1.0 / 2.4)), vec3<f32>(1.055), vec3<f32>(-0.055)),
+        water_c * 12.92,
+        water_c <= vec3<f32>(0.0031308)
+    );
+    let out_rgb = select(water_lin, water_srgb, u_encode_srgb != 0u);
+    return vec4<f32>(out_rgb, final_alpha);
 }

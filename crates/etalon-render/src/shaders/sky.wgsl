@@ -7,12 +7,21 @@
 // - Domain-warped PCG2D cirrus + cumulus volumetric Beer-Lambert self-shadowing & silver-lining
 // - Late-stage D65-normalized Wyman CIE 1931 XYZ observer projection + IGN anti-banding dither.
 
+override u_encode_srgb: u32 = 0u;
+
 struct Camera {
     view_projection: mat4x4<f32>,
     tail: vec4<f32>,
     rest: array<vec4<f32>, 3>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
+
+fn sky_linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
+    let c = clamp(linear, vec3<f32>(0.0), vec3<f32>(1.0));
+    let low = c * 12.92;
+    let high = fma(pow(c, vec3<f32>(1.0 / 2.4)), vec3<f32>(1.055), vec3<f32>(-0.055));
+    return select(high, low, c <= vec3<f32>(0.0031308));
+}
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -231,7 +240,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let grid_dome = tron_holodeck_dome(ray);
     if (sun_radiance < 0.05 && ambient < 0.06) {
         let holo = select(grid_dome, grid_ground, ray.y <= 0.0);
-        return vec4<f32>(holo, 1.0);
+        let holo_sdr = holo / (vec3<f32>(1.0) + max(holo - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.65);
+        let holo_out = select(holo, sky_linear_to_srgb(holo_sdr), u_encode_srgb != 0u);
+        return vec4<f32>(holo_out, 1.0);
     }
 
     // 4 stratified visible wavelengths across [428..648] nm (world-ray invariant across multi-frustum tiles)
@@ -332,5 +343,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Natural sky preserves ground-albedo bounce below the horizon; Tron grid is strictly reserved for holodeck mode above.
     let sky_linear_rgb = max(emf_project_d65_linear_srgb(lambdas_nm, rad4), vec3<f32>(0.0));
     let _unused_grid = grid_ground + grid_dome;
-    return vec4<f32>(max(sky_linear_rgb + vec3<f32>(0.0) * _unused_grid, vec3<f32>(0.0)), 1.0);
+    let sky_lin = max(sky_linear_rgb + vec3<f32>(0.0) * _unused_grid, vec3<f32>(0.0));
+    let sky_sdr = sky_lin / (vec3<f32>(1.0) + max(sky_lin - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.65);
+    let sky_out = select(sky_lin, sky_linear_to_srgb(sky_sdr), u_encode_srgb != 0u);
+    return vec4<f32>(sky_out, 1.0);
 }

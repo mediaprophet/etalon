@@ -7,6 +7,14 @@
 
 use super::{valid_motor, Motor};
 
+pub use super::gpu_skin_palette::{
+    bone_palette_texel_coords, pack_motors_f64_rgba32f_texels, pack_motors_rgba32f_texels,
+    LargeSkinPaletteDescriptor, SkinPaletteBackendKind, BONE_PALETTE_TEX_HEIGHT,
+    BONE_PALETTE_TEX_WIDTH, MAX_GPU_SKIN_PALETTE_JOINTS, MIN_REQUIRED_SKIN_PALETTE_JOINTS,
+};
+#[cfg(feature = "gpu")]
+pub use super::gpu_skin_palette::bone_palette_bind_group_layout_entry;
+
 /// Maximum joints supported in the WebGL2-safe `SkinningPaletteUniform` UBO (`4,176 B <= 16 KiB`).
 pub const MAX_GPU_SKIN_UNIFORM_JOINTS: usize = 128;
 
@@ -152,60 +160,20 @@ impl GpuSkinMorphVertex {
 
     #[cfg(feature = "gpu")]
     pub const ATTRS_FULL: [etalon::VertexAttribute; 6] = [
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Uint16x4,
-            offset: 0,
-            shader_location: 5,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x4,
-            offset: 8,
-            shader_location: 6,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x3,
-            offset: 24,
-            shader_location: 7,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x3,
-            offset: 36,
-            shader_location: 8,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x3,
-            offset: 48,
-            shader_location: 9,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x3,
-            offset: 60,
-            shader_location: 10,
-        },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Uint16x4, offset: 0, shader_location: 5 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x4, offset: 8, shader_location: 6 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x3, offset: 24, shader_location: 7 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x3, offset: 36, shader_location: 8 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x3, offset: 48, shader_location: 9 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x3, offset: 60, shader_location: 10 },
     ];
 
     #[cfg(feature = "gpu")]
     pub const ATTRS_POSITION_ONLY: [etalon::VertexAttribute; 4] = [
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Uint16x4,
-            offset: 0,
-            shader_location: 5,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x4,
-            offset: 8,
-            shader_location: 6,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x3,
-            offset: 24,
-            shader_location: 7,
-        },
-        etalon::VertexAttribute {
-            format: etalon::VertexFormat::Float32x3,
-            offset: 48,
-            shader_location: 9,
-        },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Uint16x4, offset: 0, shader_location: 5 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x4, offset: 8, shader_location: 6 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x3, offset: 24, shader_location: 7 },
+        etalon::VertexAttribute { format: etalon::VertexFormat::Float32x3, offset: 48, shader_location: 9 },
     ];
 
     #[cfg(feature = "gpu")]

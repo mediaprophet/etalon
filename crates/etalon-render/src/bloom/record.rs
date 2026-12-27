@@ -1,4 +1,5 @@
 use super::*;
+
 pub fn run_bloom_passes<R>(
     encoder: &mut etalon::CommandEncoder,
     bloom: &BloomChain<R>,
@@ -7,6 +8,50 @@ pub fn run_bloom_passes<R>(
     surface_view: &etalon::TextureView,
     clear_color: [f64; 4],
 ) {
+    run_bloom_passes_from_view_with_curve(
+        encoder,
+        bloom,
+        queue,
+        device,
+        &bloom.hdr_view,
+        surface_view,
+        clear_color,
+        bloom.tonemap_curve,
+    );
+}
+
+pub fn run_bloom_passes_from_view<R>(
+    encoder: &mut etalon::CommandEncoder,
+    bloom: &BloomChain<R>,
+    queue: &etalon::Queue,
+    device: &etalon::Device,
+    source_hdr_view: &etalon::TextureView,
+    surface_view: &etalon::TextureView,
+    clear_color: [f64; 4],
+) {
+    run_bloom_passes_from_view_with_curve(
+        encoder,
+        bloom,
+        queue,
+        device,
+        source_hdr_view,
+        surface_view,
+        clear_color,
+        bloom.tonemap_curve,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_bloom_passes_from_view_with_curve<R>(
+    encoder: &mut etalon::CommandEncoder,
+    bloom: &BloomChain<R>,
+    queue: &etalon::Queue,
+    device: &etalon::Device,
+    source_hdr_view: &etalon::TextureView,
+    surface_view: &etalon::TextureView,
+    clear_color: [f64; 4],
+    tonemap_curve: crate::output_adaptation::OutputTonemapCurve,
+) {
     let (blur_w, blur_h) = bloom.blur_extent();
     let _ = bloom.texture_handles();
     debug_assert_eq!(blur_w, bloom.blur_a.width());
@@ -14,21 +59,21 @@ pub fn run_bloom_passes<R>(
 
     write_bloom_uniform(
         queue,
-        &bloom.uniform_buf,
+        &bloom.extract_uniform_buf,
         1.0,
         bloom.exposure_scale,
         bloom.surface_is_srgb,
         bloom.white_balance_gains,
-        bloom.tonemap_curve,
+        tonemap_curve,
         bloom.dither_strength,
     );
     let extract_bind = make_bloom_bind_group(
         device,
         &bloom.bind_layout,
         &bloom.sampler,
-        &bloom.hdr_view,
+        source_hdr_view,
         &bloom.dummy_view,
-        &bloom.uniform_buf,
+        &bloom.extract_uniform_buf,
     );
     {
         let mut pass = encoder.begin_render_pass(&etalon::RenderPassDescriptor {
@@ -54,15 +99,16 @@ pub fn run_bloom_passes<R>(
 
     let mut read = &bloom.blur_a_view;
     let mut write = &bloom.blur_b_view;
-    for &offset in &KAWASE_OFFSETS {
+    for (stage_idx, &offset) in KAWASE_OFFSETS.iter().enumerate() {
+        let stage_buf = &bloom.kawase_uniform_bufs[stage_idx];
         write_bloom_uniform(
             queue,
-            &bloom.uniform_buf,
+            stage_buf,
             offset,
             bloom.exposure_scale,
             bloom.surface_is_srgb,
             bloom.white_balance_gains,
-            bloom.tonemap_curve,
+            tonemap_curve,
             bloom.dither_strength,
         );
         let kawase_bind = make_bloom_bind_group(
@@ -71,7 +117,7 @@ pub fn run_bloom_passes<R>(
             &bloom.sampler,
             read,
             &bloom.dummy_view,
-            &bloom.uniform_buf,
+            stage_buf,
         );
         {
             let mut pass = encoder.begin_render_pass(&etalon::RenderPassDescriptor {
@@ -98,24 +144,25 @@ pub fn run_bloom_passes<R>(
     }
     let bloom_result = read;
 
+    let composite_buf = bloom.composite_uniform_buf();
     write_bloom_uniform_with_strength(
         queue,
-        &bloom.uniform_buf,
+        composite_buf,
         1.0,
         bloom.exposure_scale,
         bloom.bloom_strength,
         bloom.surface_is_srgb,
         bloom.white_balance_gains,
-        bloom.tonemap_curve,
+        tonemap_curve,
         bloom.dither_strength,
     );
     let composite_bind = make_bloom_bind_group(
         device,
         &bloom.bind_layout,
         &bloom.sampler,
-        &bloom.hdr_view,
+        source_hdr_view,
         bloom_result,
-        &bloom.uniform_buf,
+        composite_buf,
     );
     {
         let mut pass = encoder.begin_render_pass(&etalon::RenderPassDescriptor {
@@ -144,3 +191,4 @@ pub fn run_bloom_passes<R>(
         pass.draw(0..3, 0..1);
     }
 }
+

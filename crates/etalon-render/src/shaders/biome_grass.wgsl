@@ -116,10 +116,25 @@ struct BiomeWindUniform {
 @group(0) @binding(14) var<uniform> scene_lights: SceneLightsUniform;
 @group(0) @binding(15) var<uniform> cluster_masks: ClusterLightMasksUniform;
 @group(0) @binding(16) var<uniform> local_shadow_uniform: LocalShadowAtlasUniform;
+// 3D correlated wind velocity + pressure grid (16x8x16 = 2048 cells, xyz = u(x,t) m/s, w = delta_P Pa).
+@group(0) @binding(18) var<storage, read> wind_grid_buf: array<vec4<f32>>;
 
 @group(1) @binding(0) var<uniform> wind: BiomeWindUniform;
 
 const PI_GRASS: f32 = 3.14159265;
+
+fn sample_wind_grid_grass(world_pos: vec3<f32>) -> vec3<f32> {
+    if (arrayLength(&wind_grid_buf) < 2048u) {
+        return atmosphere.wind_vel_gust.xyz;
+    }
+    let dims = max(atmosphere.wind_dims_rh.xyz, vec3<f32>(1.0));
+    let uvw = clamp((world_pos - atmosphere.wind_origin_temp.xyz) / dims, vec3<f32>(0.0), vec3<f32>(0.999));
+    let gx = min(u32(uvw.x * 16.0), 15u);
+    let gy = min(u32(uvw.y * 8.0), 7u);
+    let gz = min(u32(uvw.z * 16.0), 15u);
+    let idx = (gz * 8u + gy) * 16u + gx;
+    return wind_grid_buf[idx].xyz;
+}
 
 struct VertexOut {
     @builtin(position) clip_position: vec4<f32>,
@@ -232,8 +247,8 @@ fn vertex_main(
     let half_w = dir_width.z * width_taper;
     let lean = dir_width.w;
 
-    // WP-SOTA-16 shared CorrelatedWindField advected curl/gust (`dot(world_pos.xz, u_hat) - |u| * t`).
-    let atmo_wind = atmosphere.wind_vel_gust.xyz;
+    // WP-SOTA-16 shared CorrelatedWindField 3D wind_grid_buf advection + traveling curl/gust.
+    let atmo_wind = sample_wind_grid_grass(root);
     let atmo_speed = length(atmo_wind);
     let use_atmo_wind = atmo_speed > 1.0e-4;
     let base_wind = select(wind.wind_dir_speed.xyz * max(wind.wind_dir_speed.w, 0.25), atmo_wind, use_atmo_wind);

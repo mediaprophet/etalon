@@ -28,6 +28,8 @@ etalon-wgsl-forge = { path = "../etalon-wgsl-forge", default-features = false, f
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true }
 thiserror = "2.0.21"
+basisu = { version = "0.1", default-features = false, features = ["std", "zstd"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 etalon-wasm = { path = "../etalon-wasm", features = ["gpu-readback"], optional = true }
 

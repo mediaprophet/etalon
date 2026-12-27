@@ -901,7 +901,7 @@ pub struct TriangleBlockContact {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TriVoronoiFeature {
+pub(crate) enum TriVoronoiFeature {
     Face,
     Edge(u8),
     Vertex(u8),
@@ -1091,6 +1091,166 @@ pub fn triangle_aabb_in_block(block: &TriangleBlockSoA4, lane: usize) -> Aabb3D 
     let max_y = block.v0y[lane].max(block.v1y[lane]).max(block.v2y[lane]);
     let max_z = block.v0z[lane].max(block.v1z[lane]).max(block.v2z[lane]);
     Aabb3D::new([min_x, min_y, min_z], [max_x, max_y, max_z])
+}
+
+/// Computes `Aabb3D` enclosing all active triangles in a [`TriangleBlockSoA4`].
+#[inline]
+pub fn triangle_block_aabb(block: &TriangleBlockSoA4) -> Aabb3D {
+    let n = (block.count as usize).min(4);
+    let mut out = Aabb3D::EMPTY;
+    let mut lane = 0usize;
+    while lane < n {
+        out = out.union(&triangle_aabb_in_block(block, lane));
+        lane += 1;
+    }
+    out
+}
+
+/// Zero-heap 4-wide SIMD AABB overlap visitor invoking `on_prim` for every overlapping leaf primitive.
+pub fn visit_quad_bvh64_aabb<F: FnMut(u32)>(
+    nodes: &[QuadBvh64Node],
+    prim_indices: &[u32],
+    query: &Aabb3D,
+    mut on_prim: F,
+) {
+    if nodes.is_empty() || prim_indices.is_empty() {
+        return;
+    }
+    let qmin_x = SimdF32x4::splat(query.min[0]);
+    let qmin_y = SimdF32x4::splat(query.min[1]);
+    let qmin_z = SimdF32x4::splat(query.min[2]);
+    let qmax_x = SimdF32x4::splat(query.max[0]);
+    let qmax_y = SimdF32x4::splat(query.max[1]);
+    let qmax_z = SimdF32x4::splat(query.max[2]);
+
+    let mut stack = [0u32; 128];
+    let mut sp = 1usize;
+    stack[0] = 0;
+
+    while sp > 0 {
+        sp -= 1;
+        let node_idx = stack[sp] as usize;
+        if node_idx >= nodes.len() {
+            continue;
+        }
+        let node = &nodes[node_idx];
+        let (min_x, min_y, min_z, max_x, max_y, max_z) = node.decode_child_bounds_simd();
+        let ox = max_x.min(qmax_x).sub(min_x.max(qmin_x)).to_array();
+        let oy = max_y.min(qmax_y).sub(min_y.max(qmin_y)).to_array();
+        let oz = max_z.min(qmax_z).sub(min_z.max(qmin_z)).to_array();
+
+        let mut lane = 0usize;
+        while lane < 4 {
+            let tag = node.child_or_prim[lane];
+            if tag != QUAD_BVH64_EMPTY && ox[lane] >= 0.0 && oy[lane] >= 0.0 && oz[lane] >= 0.0 {
+                if let Some((first, count)) = unpack_quad_bvh64_leaf(tag) {
+                    let end = (first + count).min(prim_indices.len());
+                    let mut pi = first;
+                    while pi < end {
+                        on_prim(prim_indices[pi]);
+                        pi += 1;
+                    }
+                } else if sp < stack.len() {
+                    stack[sp] = tag;
+                    sp += 1;
+                }
+            }
+            lane += 1;
+        }
+    }
+}
+
+/// Front-to-back 4-wide SIMD raycast across [`QuadBvh64Node`]s indexing [`TriangleBlockSoA4`] packets.
+pub fn raycast_quad_bvh64_blocks(
+    nodes: &[QuadBvh64Node],
+    prim_indices: &[u32],
+    blocks: &[TriangleBlockSoA4],
+    origin: [f32; 3],
+    dir: [f32; 3],
+    max_toi: f32,
+) -> Option<(u32, f32, [f32; 3])> {
+    if nodes.is_empty()
+        || prim_indices.is_empty()
+        || blocks.is_empty()
+        || !max_toi.is_finite()
+        || max_toi < 0.0
+    {
+        return None;
+    }
+    let mut stack = [(0u32, 0.0f32); 128];
+    let mut sp = 1usize;
+    let mut best_toi = max_toi;
+    let mut best_hit: Option<(u32, f32, [f32; 3])> = None;
+
+    while sp > 0 {
+        sp -= 1;
+        let (node_u32, node_enter) = stack[sp];
+        let node_idx = node_u32 as usize;
+        if node_enter > best_toi || node_idx >= nodes.len() {
+            continue;
+        }
+        let node = &nodes[node_idx];
+        let (hits, t_enter) = simd_ray_aabb_4(node, origin, dir, best_toi);
+
+        let mut order: [(usize, f32); 4] = [(0, 0.0); 4];
+        let mut order_len = 0usize;
+        let mut lane = 0usize;
+        while lane < 4 {
+            if hits[lane] {
+                order[order_len] = (lane, t_enter[lane]);
+                order_len += 1;
+            }
+            lane += 1;
+        }
+        let mut i = 1usize;
+        while i < order_len {
+            let key = order[i];
+            let mut j = i;
+            while j > 0 && order[j - 1].1 > key.1 {
+                order[j] = order[j - 1];
+                j -= 1;
+            }
+            order[j] = key;
+            i += 1;
+        }
+
+        let mut oi = 0usize;
+        while oi < order_len {
+            let (ln, te) = order[oi];
+            if te <= best_toi {
+                if let Some((first, count)) = unpack_quad_bvh64_leaf(node.child_or_prim[ln]) {
+                    let end = (first + count).min(prim_indices.len());
+                    let mut pi = first;
+                    while pi < end {
+                        let bi = prim_indices[pi] as usize;
+                        if let Some(blk) = blocks.get(bi) {
+                            if let Some((tid, t, n)) =
+                                raycast_triangle_block_soa4(blk, origin, dir, best_toi)
+                            {
+                                best_toi = t;
+                                best_hit = Some((tid, t, n));
+                            }
+                        }
+                        pi += 1;
+                    }
+                }
+            }
+            oi += 1;
+        }
+
+        let mut idx_rev = order_len;
+        while idx_rev > 0 {
+            idx_rev -= 1;
+            let (ln, te) = order[idx_rev];
+            let tag = node.child_or_prim[ln];
+            if te <= best_toi && unpack_quad_bvh64_leaf(tag).is_none() && sp < stack.len() {
+                stack[sp] = (tag, te);
+                sp += 1;
+            }
+        }
+    }
+
+    best_hit
 }
 
 /// 4-wide SIMD Möller-Trumbore ray intersection across all active triangles in a [`TriangleBlockSoA4`].
@@ -1314,11 +1474,9 @@ pub fn collide_segment_capsule_triangle_block(
                     None
                 }
             } else {
-                let da = dot3(sub3(seg_a, a), face_n);
-                let db = dot3(sub3(seg_b, a), face_n);
-                let min_plane_dist = da.min(db);
-                let pen = radius - min_plane_dist;
-                if pen > 0.0 && min_plane_dist > -radius {
+                let plane_dist = dot3(diff, face_n);
+                let pen = radius - plane_dist;
+                if pen > 0.0 && plane_dist > -radius {
                     Some(TriangleBlockContact {
                         tri_id: block.tri_ids[lane],
                         normal: face_n,
@@ -1346,7 +1504,7 @@ pub fn collide_segment_capsule_triangle_block(
     best
 }
 
-fn closest_segment_to_triangle(
+pub(crate) fn closest_segment_to_triangle(
     seg_a: [f32; 3],
     seg_b: [f32; 3],
     a: [f32; 3],
@@ -1408,7 +1566,7 @@ fn closest_segment_to_triangle(
 }
 
 #[inline]
-fn closest_point_on_triangle_with_feature(
+pub(crate) fn closest_point_on_triangle_with_feature(
     p: [f32; 3],
     a: [f32; 3],
     b: [f32; 3],

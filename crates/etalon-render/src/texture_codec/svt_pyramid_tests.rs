@@ -127,3 +127,81 @@ fn uastc_transcode_planner_respects_hardware_capabilities() {
         SvtTargetFormat::Rgba8Srgb
     );
 }
+
+#[test]
+fn svt_ktx2_compressed_bc7_and_astc_pyramids_roundtrip_blocks_and_rgba8_tiles() {
+    use super::super::transcode::CompressedBlockFormat;
+
+    // 128x128 virtual texture, 64px tiles (32x32 blocks at mip 0, 16x16 blocks per tile).
+    let spec = SvtPyramidSpec::new(128, 128, 64, 1, 1, Ktx2ColorSpace::Srgb).unwrap();
+
+    // Valid BC7 mode-6 constant-color block (bit 6 set = 0x40, solid purple-ish RGBA endpoints).
+    let mut bc7_block_a = [0u8; 16];
+    bc7_block_a[0] = 0x40; // mode 6
+    bc7_block_a[1] = 0xAA;
+    bc7_block_a[2] = 0x55;
+    bc7_block_a[3] = 0xCC;
+
+    // Valid ASTC 4x4 void-extent solid block (0xFC, 0xFD, 0xFF, 0xFF, ... + RGBA16 color).
+    let mut astc_block_a = [0u8; 16];
+    astc_block_a[0..8].copy_from_slice(&[0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+    astc_block_a[8..10].copy_from_slice(&0x8000u16.to_le_bytes()); // R ~ 128
+    astc_block_a[10..12].copy_from_slice(&0x4000u16.to_le_bytes()); // G ~ 64
+    astc_block_a[12..14].copy_from_slice(&0xC000u16.to_le_bytes()); // B ~ 192
+    astc_block_a[14..16].copy_from_slice(&0xFFFFu16.to_le_bytes()); // A = 255
+
+    for (fmt, seed_block) in [
+        (CompressedBlockFormat::Bc7Rgba, bc7_block_a),
+        (CompressedBlockFormat::Astc4x4, astc_block_a),
+    ] {
+        let mut owned_mips = Vec::new();
+        for mip in 0..spec.mip_count {
+            let (mw, mh) = spec.mip_dimensions(mip);
+            let bx = mw.div_ceil(4) as usize;
+            let by = mh.div_ceil(4) as usize;
+            let mut buf = vec![0u8; bx * by * 16];
+            for idx in 0..(bx * by) {
+                let mut blk = seed_block;
+                if matches!(fmt, CompressedBlockFormat::Bc7Rgba) {
+                    blk[15] = (idx & 0xFF) as u8;
+                }
+                buf[idx * 16..(idx + 1) * 16].copy_from_slice(&blk);
+            }
+            owned_mips.push(buf);
+        }
+        let refs: Vec<&[u8]> = owned_mips.iter().map(Vec::as_slice).collect();
+        let ktx2 = build_svt_ktx2_compressed_from_mips(&spec, fmt, &refs).unwrap();
+
+        assert_eq!(parse_svt_ktx2_spec(&ktx2).unwrap(), spec);
+        assert_eq!(inspect_svt_ktx2_block_format(&ktx2).unwrap(), Some(fmt));
+
+        // 1. Raw 4x4 block tile slicing with 4px (1-block) gutter -> (64 + 8)/4 = 18x18 blocks = 5184 bytes.
+        let mut out_blocks = vec![0u8; 18 * 18 * 16];
+        let (out_fmt, vw, vh, written) =
+            slice_svt_ktx2_global_tile_with_gutter_blocks(&ktx2, 0, 1, 1, 4, &mut out_blocks)
+                .unwrap();
+        assert_eq!(out_fmt, fmt);
+        assert_eq!((vw, vh), (64, 64));
+        assert_eq!(written, 18 * 18 * 16);
+
+        // Reject unaligned gutter_px % 4 != 0 fail-closed.
+        assert_eq!(
+            slice_svt_ktx2_global_tile_with_gutter_blocks(&ktx2, 0, 0, 0, 3, &mut out_blocks),
+            Err(SvtPyramidError::InvalidTileSize)
+        );
+
+        // 2. Decoded RGBA8 tile slicing from compressed BC7/ASTC pyramid.
+        let mut out_rgba = vec![0u8; 72 * 72 * 4];
+        let (rvw, rvh) =
+            slice_svt_ktx2_global_tile_with_gutter_rgba8(&ktx2, 0, 1, 1, 4, &mut out_rgba).unwrap();
+        assert_eq!((rvw, rvh), (64, 64));
+        if matches!(fmt, CompressedBlockFormat::Astc4x4) {
+            // Void-extent block should decode cleanly to near (128, 64, 192, 255).
+            let orig = (4 * 72 + 4) * 4;
+            assert!((out_rgba[orig] as i32 - 128).abs() <= 2);
+            assert!((out_rgba[orig + 1] as i32 - 64).abs() <= 2);
+            assert!((out_rgba[orig + 2] as i32 - 192).abs() <= 2);
+            assert_eq!(out_rgba[orig + 3], 255);
+        }
+    }
+}

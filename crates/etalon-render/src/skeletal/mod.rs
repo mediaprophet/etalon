@@ -23,8 +23,10 @@ pub mod clip_state_machine;
 pub mod cosserat_rod;
 pub mod dca_multibody;
 pub mod exoskeletal_cuticle;
+pub mod exoskeletal_cuticle_gpu;
 pub mod gpu_morph;
 pub mod gpu_skin;
+pub mod gpu_skin_palette;
 pub mod gpu_skin_uniform;
 pub mod ik_motor;
 pub mod mobility_risk_eval;
@@ -72,14 +74,20 @@ pub use clip_state_machine::{
     SimRootMotionExtractor, SimSignalQueue, TransitionMode,
 };
 pub use cosserat_rod::{
-    compute_darboux_vector, hydrostatic_cavity_axial_force, step_cosserat_rod_zero_heap,
-    CosseratElement, CosseratElementGpu, CosseratEnvironment, CosseratNode, COSSERAT_ROD_WGSL,
+    compute_darboux_vector, hydrostatic_cavity_axial_force,
+    step_cosserat_rod_gpu_ping_pong_zero_heap, step_cosserat_rod_zero_heap, CosseratElement,
+    CosseratElementGpu, CosseratEnvironment, CosseratNode, CosseratParamsGpu, COSSERAT_ROD_WGSL,
     MAX_COSSERAT_NODES,
 };
 pub use dca_multibody::{
     resolve_loop_closures_zero_heap, solve_aba_zero_heap, solve_dca_parallel_chain_zero_heap,
     BodyDensitometryInertia, DcaAssemblyNodeGpu, DcaBodyGpu, DcaBodyNode, LoopClosureConstraint,
     SpatialMat6, SpatialVec6, DCA_MULTIBODY_WGSL, MAX_DCA_BODIES, MAX_DCA_LOOPS,
+};
+#[cfg(feature = "gpu")]
+pub use exoskeletal_cuticle_gpu::ExoskeletalCuticlePipelineGpu;
+pub use exoskeletal_cuticle_gpu::{
+    build_exo_hinge_gpu, validate_exoskeletal_cuticle_wgsl, ExoParamsGpu,
 };
 pub use exoskeletal_cuticle::{
     step_exoskeletal_cuticle_zero_heap, ApodemeActuator, BicondylarHinge, CuticleSclerite,
@@ -96,6 +104,13 @@ pub use gpu_skin::{
     evaluate_skinning_motor_palette_zero_heap, gpu_shader_skin_vertex_reference,
     hemisphere_align_motor, skin_vertices_gpu_reference_into, GpuJointMotorPair, GpuSkinnedVertex,
     MAX_GPU_RIG_JOINTS, MAX_GPU_SKELETON_INSTANCES,
+};
+#[cfg(feature = "gpu")]
+pub use gpu_skin_palette::bone_palette_bind_group_layout_entry;
+pub use gpu_skin_palette::{
+    bone_palette_texel_coords, pack_motors_f64_rgba32f_texels, pack_motors_rgba32f_texels,
+    LargeSkinPaletteDescriptor, SkinPaletteBackendKind, BONE_PALETTE_TEX_HEIGHT,
+    BONE_PALETTE_TEX_WIDTH, MAX_GPU_SKIN_PALETTE_JOINTS, MIN_REQUIRED_SKIN_PALETTE_JOINTS,
 };
 #[cfg(feature = "gpu")]
 pub use gpu_skin_uniform::SkinMorphParityGpu;
@@ -181,9 +196,10 @@ pub fn valid_motor(m: &Motor) -> bool {
         && real.iter().zip(dual).map(|(r, d)| r * d).sum::<f64>().abs() < 1e-5
 }
 
-/// Validates topological parent ordering and motor invariants for `joints`.
-pub fn validate_joints(joints: &[Joint]) -> Result<(), SkeletalError> {
-    if joints.len() > MAX_JOINTS {
+/// Validates topological parent ordering and motor invariants for `joints` against an explicit
+/// `max_joints` limit (supporting `>= 2,048` scene joints on `SKL2` GPU palettes).
+pub fn validate_joints_with_limit(joints: &[Joint], max_joints: usize) -> Result<(), SkeletalError> {
+    if joints.len() > max_joints {
         return Err(SkeletalError::BudgetExceeded);
     }
     if joints.is_empty()
@@ -196,6 +212,11 @@ pub fn validate_joints(joints: &[Joint]) -> Result<(), SkeletalError> {
         return Err(SkeletalError::InvalidInput);
     }
     Ok(())
+}
+
+/// Validates topological parent ordering and motor invariants for `joints` within `MAX_JOINTS`.
+pub fn validate_joints(joints: &[Joint]) -> Result<(), SkeletalError> {
+    validate_joints_with_limit(joints, MAX_JOINTS)
 }
 
 #[cfg(test)]

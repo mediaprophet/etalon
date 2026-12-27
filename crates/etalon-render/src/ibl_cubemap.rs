@@ -237,18 +237,25 @@ impl IblCubemapParams {
         } else {
             (amb_i * 1.10 + sun_i * 0.18).clamp(0.04, 1.45)
         };
-        let zenith_rgb = [
-            (0.06 + 0.82 * day_smooth + 0.18 * sunset_t).clamp(0.04, 1.25),
-            (0.09 + 0.87 * day_smooth - 0.12 * sunset_t).clamp(0.06, 1.15),
-            (0.18 + 0.86 * day_smooth - 0.38 * sunset_t).clamp(0.10, 1.12),
-        ];
-        let ground_rgb = [
-            0.05 + 0.23 * day_smooth + 0.06 * sunset_t,
-            0.05 + 0.18 * day_smooth,
-            0.06 + 0.12 * day_smooth,
-        ];
+        let (zenith_rgb, ground_rgb, turbidity) = if sky_enabled {
+            (
+                [
+                    (0.06 + 0.82 * day_smooth + 0.18 * sunset_t).clamp(0.04, 1.25),
+                    (0.09 + 0.87 * day_smooth - 0.12 * sunset_t).clamp(0.06, 1.15),
+                    (0.18 + 0.86 * day_smooth - 0.38 * sunset_t).clamp(0.10, 1.12),
+                ],
+                [
+                    0.05 + 0.23 * day_smooth + 0.06 * sunset_t,
+                    0.05 + 0.18 * day_smooth,
+                    0.06 + 0.12 * day_smooth,
+                ],
+                2.2 + 1.8 * sunset_t,
+            )
+        } else {
+            ([0.88, 0.96, 1.04], [0.28, 0.23, 0.18], 2.2)
+        };
         Self {
-            sun_dir_and_turbidity: [dir[0], dir[1], dir[2], 2.2 + 1.8 * sunset_t],
+            sun_dir_and_turbidity: [dir[0], dir[1], dir[2], turbidity],
             ground_albedo_and_intensity: [ground_rgb[0], ground_rgb[1], ground_rgb[2], intensity],
             zenith_and_mie_g: [zenith_rgb[0], zenith_rgb[1], zenith_rgb[2], 0.76],
             roughness_and_dims: [0.0, IBL_SPECULAR_CUBEMAP_SIZE as f32, 256.0, 0.0],

@@ -9,7 +9,8 @@ const BLOOM_THRESHOLD: f32 = 1.0;
 const BLOOM_INTENSITY: f32 = 1.15;
 pub const BLOOM_STRENGTH: f32 = 0.85;
 const BLOOM_EXPOSURE: f32 = 1.05;
-const KAWASE_OFFSETS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
+pub const KAWASE_OFFSETS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
+pub const BLOOM_STAGE_UNIFORM_COUNT: usize = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -30,6 +31,26 @@ pub const fn bloom_tonemap_selector(curve: crate::output_adaptation::OutputTonem
         crate::output_adaptation::OutputTonemapCurve::Agx => 1.0,
         crate::output_adaptation::OutputTonemapCurve::AcesFilmic => 2.0,
         crate::output_adaptation::OutputTonemapCurve::Bypass => 0.0,
+    }
+}
+
+/// Resolves the tonemap curve bloom should use when compositing from `TemporalResolveGpu::resolved_view()`.
+///
+/// Returns `Some(curve)` when bloom's SDR output matches the active temporal look profile (`< 0.25`
+/// AgX Punchy default or `[0.25, 0.5)` explicit opt-in PBR Neutral v1), and `None` when
+/// `temporal_output.wgsl` has an active wide-gamut CIE 1931 XYZ / Rec.2020 / PQ look profile
+/// (`>= 0.5`) so bloom never silently overwrites wide-gamut output.
+#[must_use]
+pub const fn resolve_temporal_bloom_tonemap(
+    cie_xyz_space_mode: f32,
+    default_curve: crate::output_adaptation::OutputTonemapCurve,
+) -> Option<crate::output_adaptation::OutputTonemapCurve> {
+    if cie_xyz_space_mode >= 0.5 {
+        None
+    } else if cie_xyz_space_mode >= 0.25 {
+        Some(crate::output_adaptation::OutputTonemapCurve::PbrNeutral)
+    } else {
+        Some(default_curve)
     }
 }
 
@@ -65,6 +86,10 @@ pub struct BloomUniformBlock {
 }
 
 /// HDR scene target + half-res Kawase ping-pong (allocated only in `OperationalMode::Full`).
+///
+/// Owns 6 dedicated per-stage uniform buffers (`extract_uniform_buf`, `kawase_uniform_bufs[0..4]`,
+/// and `uniform_buf` for composite) so recording all 6 passes into one `CommandEncoder` never
+/// overwrites earlier passes' Kawase blur offsets before GPU submission.
 pub struct BloomChain<R> {
     pub hdr_texture: etalon::Texture,
     pub hdr_view: etalon::TextureView,
@@ -74,7 +99,12 @@ pub struct BloomChain<R> {
     pub blur_b_view: etalon::TextureView,
     pub dummy_view: etalon::TextureView,
     pub sampler: etalon::Sampler,
+    /// Composite-stage uniform buffer (retained under `uniform_buf` for API compatibility).
     pub uniform_buf: etalon::Buffer,
+    /// Dedicated extract-stage uniform buffer.
+    pub extract_uniform_buf: etalon::Buffer,
+    /// Dedicated per-iteration Kawase blur uniform buffers for offsets `[1.0, 2.0, 4.0, 8.0]`.
+    pub kawase_uniform_bufs: [etalon::Buffer; 4],
     pub bind_layout: etalon::BindGroupLayout,
     pub extract_pipeline: etalon::RenderPipeline,
     pub kawase_pipeline: etalon::RenderPipeline,
@@ -104,6 +134,23 @@ impl<R> BloomChain<R> {
     /// Keep texture handles alive for resize validation / VRAM accounting.
     pub fn texture_handles(&self) -> (&etalon::Texture, &etalon::Texture, &etalon::Texture) {
         (&self.hdr_texture, &self.blur_a, &self.blur_b)
+    }
+
+    /// Dedicated composite-stage uniform buffer.
+    pub fn composite_uniform_buf(&self) -> &etalon::Buffer {
+        &self.uniform_buf
+    }
+
+    /// Returns all 6 dedicated per-stage uniform buffers (`[extract, kawase0..3, composite]`).
+    pub fn stage_uniform_buffers(&self) -> [&etalon::Buffer; BLOOM_STAGE_UNIFORM_COUNT] {
+        [
+            &self.extract_uniform_buf,
+            &self.kawase_uniform_bufs[0],
+            &self.kawase_uniform_bufs[1],
+            &self.kawase_uniform_bufs[2],
+            &self.kawase_uniform_bufs[3],
+            &self.uniform_buf,
+        ]
     }
 
     /// Active tone-mapping curve label for live pass-trace telemetry.
@@ -152,7 +199,7 @@ pub fn hdr_color_target_state() -> etalon::ColorTargetState {
     }
 }
 
-/// Bloom VRAM bytes.
+/// Bloom VRAM bytes (HDR target + 2 half-res ping-pong targets + 1x1 dummy + 6 stage uniform buffers).
 pub fn bloom_vram_bytes(width: u32, height: u32) -> Option<u64> {
     let w = width.max(1) as u64;
     let h = height.max(1) as u64;
@@ -160,9 +207,11 @@ pub fn bloom_vram_bytes(width: u32, height: u32) -> Option<u64> {
     let half_w = (w / 2).max(1);
     let half_h = (h / 2).max(1);
     let half = half_w.checked_mul(half_h)?.checked_mul(8)?.checked_mul(2)?;
+    let stage_uniforms =
+        (BLOOM_STAGE_UNIFORM_COUNT as u64).checked_mul(std::mem::size_of::<BloomUniformBlock>() as u64)?;
     hdr.checked_add(half)?
         .checked_add(8)? // one 1x1 dummy target
-        .checked_add(std::mem::size_of::<BloomUniformBlock>() as u64)
+        .checked_add(stage_uniforms)
 }
 
 /// Creates a float target.
@@ -300,32 +349,42 @@ pub fn create_bloom_chain<R>(
         ..Default::default()
     });
 
-    let uniform_buf = device.create_buffer_init(&etalon::util::BufferInitDescriptor {
-        label: Some("portal-bloom-uniforms"),
-        contents: bytemuck::bytes_of(&BloomUniformBlock {
-            bloom: BloomParamsGpu {
-                threshold: BLOOM_THRESHOLD,
-                intensity: BLOOM_INTENSITY,
-                offset: 1.0,
-                _pad: 0.0,
-            },
-            composite: CompositeParamsGpu {
-                exposure: BLOOM_EXPOSURE,
-                bloom_strength: BLOOM_STRENGTH,
-                surface_is_srgb: if surface_format.has_srgb_suffix() {
-                    1.0
-                } else {
-                    0.0
+    let make_stage_uniform = |label: &'static str, offset: f32| {
+        device.create_buffer_init(&etalon::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::bytes_of(&BloomUniformBlock {
+                bloom: BloomParamsGpu {
+                    threshold: BLOOM_THRESHOLD,
+                    intensity: BLOOM_INTENSITY,
+                    offset,
+                    _pad: 0.0,
                 },
-                tonemap_curve: bloom_tonemap_selector(
-                    crate::output_adaptation::OutputTonemapCurve::Agx,
-                ),
-                white_balance_gains: [1.0; 3],
-                dither_strength: DEFAULT_BLOOM_DITHER_STRENGTH,
-            },
-        }),
-        usage: etalon::BufferUsages::UNIFORM | etalon::BufferUsages::COPY_DST,
-    });
+                composite: CompositeParamsGpu {
+                    exposure: BLOOM_EXPOSURE,
+                    bloom_strength: BLOOM_STRENGTH,
+                    surface_is_srgb: if surface_format.has_srgb_suffix() {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    tonemap_curve: bloom_tonemap_selector(
+                        crate::output_adaptation::OutputTonemapCurve::Agx,
+                    ),
+                    white_balance_gains: [1.0; 3],
+                    dither_strength: DEFAULT_BLOOM_DITHER_STRENGTH,
+                },
+            }),
+            usage: etalon::BufferUsages::UNIFORM | etalon::BufferUsages::COPY_DST,
+        })
+    };
+    let extract_uniform_buf = make_stage_uniform("portal-bloom-uniform-extract", 1.0);
+    let kawase_uniform_bufs = [
+        make_stage_uniform("portal-bloom-uniform-kawase-0", KAWASE_OFFSETS[0]),
+        make_stage_uniform("portal-bloom-uniform-kawase-1", KAWASE_OFFSETS[1]),
+        make_stage_uniform("portal-bloom-uniform-kawase-2", KAWASE_OFFSETS[2]),
+        make_stage_uniform("portal-bloom-uniform-kawase-3", KAWASE_OFFSETS[3]),
+    ];
+    let uniform_buf = make_stage_uniform("portal-bloom-uniform-composite", 1.0);
 
     let bind_layout = bloom_bind_layout(device);
     let bloom_shader = device.create_shader_module(etalon::ShaderModuleDescriptor {
@@ -429,6 +488,8 @@ pub fn create_bloom_chain<R>(
         dummy_view,
         sampler,
         uniform_buf,
+        extract_uniform_buf,
+        kawase_uniform_bufs,
         bind_layout,
         extract_pipeline,
         kawase_pipeline,
@@ -503,7 +564,9 @@ pub fn write_bloom_uniform_with_strength(
 }
 
 mod record;
-pub use record::run_bloom_passes;
+pub use record::{
+    run_bloom_passes, run_bloom_passes_from_view, run_bloom_passes_from_view_with_curve,
+};
 
 #[cfg(test)]
 mod tests;

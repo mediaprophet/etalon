@@ -7,6 +7,12 @@
 
 use super::{Motor, SkeletalError};
 
+#[cfg(feature = "gpu")]
+pub use super::exoskeletal_cuticle_gpu::ExoskeletalCuticlePipelineGpu;
+pub use super::exoskeletal_cuticle_gpu::{
+    build_exo_hinge_gpu, validate_exoskeletal_cuticle_wgsl, ExoParamsGpu,
+};
+
 pub const MAX_EXO_SCLERITES: usize = 128;
 pub const MAX_EXO_APODEMES: usize = 256;
 

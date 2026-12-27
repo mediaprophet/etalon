@@ -5,11 +5,12 @@
 //!   `DeterministicPrng`, and `MultiRateSimClock`
 //! - `ecs`: Zero-heap SOA `SimTable`, `Tick`, and `Added`/`Changed` reactive queries
 //! - `input`: 256-bit `ZeroHeapButtonInput` with single-frame edge transitions and `MultiTouchTracker`
-//! - `navigation`: 2D grid octile A* + boids crowd separation (`grid2d`) and 2.5D convex polygon
-//!   `ZeroHeapNavMesh` funnel string-pulling (`navmesh`)
-//! - `physics3d`: 64 Hz XPBD rigid-body solver, GJK/EPA + analytical SDF colliders, broadphase BVH,
-//!   PGA motor joints, CSG stress cleavage fracture, active/passive ragdoll, continuum bridges,
-//!   and 4D RK4 driven spring/thermal ODE responses
+//! - `navigation`: 2D grid octile A* + boids crowd separation (`grid2d`), 2.5D `ZeroHeapNavMesh`
+//!   with Simple Stupid Funnel string-pulling, and multi-layer 3D `NavMesh3D` / `NavMeshBuilder`
+//!   (`navmesh`)
+//! - `physics3d`: 64 Hz XPBD rigid-body solver, GJK/EPA + analytical SDF + `QuadBvh64` static
+//!   triangle-mesh colliders, broadphase BVH, PGA motor joints, CSG stress cleavage fracture,
+//!   active/passive ragdoll, continuum bridges, and 4D RK4 driven spring/thermal ODE responses
 //! - `character` & `kinematics`: 64 Hz kinematic capsule character controller (ground, water, 3D sweep)
 //!   and 4-wheel Ackermann suspension `RoverKinematics`
 //! - `environment`: Atmospheric boundary layer & aeroelasticity (`atmosphere`), heliophysical space
@@ -74,7 +75,10 @@ pub use atmosphere::{
     GAS_CONSTANT_DRY_AIR, GAS_CONSTANT_WATER_VAPOR, STANDARD_MSLP_HPA, VON_KARMAN_KAPPA,
 };
 pub use camera::{unproject_screen_to_ray, FlyCamera, OrbitCamera, Ray3D, SpringChaseCamera};
-pub use character::{step_character_3d, CharacterConfig, CharacterController, CharacterState};
+pub use character::{
+    step_character_3d, step_character_3d_with_trimesh, CharacterConfig, CharacterController,
+    CharacterState, TRIMESH_COLLIDER_TAG,
+};
 pub use continuum_3d::*;
 pub use coupling::{evaluate_heliophysical_fire_weather, HeliophysicalFireWeatherReport};
 pub use differential_codec::{
@@ -119,14 +123,28 @@ pub use leaf_biophysics::{
 pub use metamer_fspm::{
     Metamer, MetamerOrgan, MetamerPlantGraph, ThermalPhenology, MAX_METAMERS, NO_PARENT_METAMER,
 };
+#[cfg(feature = "std")]
+pub use navigation::OwnedNavMesh3D;
 pub use navigation::{
-    compute_boids_separation, project_grid_path_to_waypoints, NavPolygon, NavigationGrid,
-    PathResult, Point2D, ZeroHeapNavMesh, MAX_NAVMESH_NODES, MAX_PATH_LENGTH, MAX_PATH_WAYPOINTS,
-    NAV_GRID_MAX_CELLS, NAV_GRID_MAX_DIM,
+    compute_boids_separation, project_grid_path_to_waypoints, string_pull_funnel_2d,
+    string_pull_funnel_3d, NavEdgeKey, NavMesh3D, NavMeshBuildConfig, NavMeshBuilder, NavMeshError,
+    NavMeshQueryScratch, NavPolygon, NavPolygon3D, NavPortal, NavigationGrid, PathResult, Point2D,
+    Point3D, ZeroHeapNavMesh, DEFAULT_MAX_NAVMESH_SLOPE_DEG, DEFAULT_MAX_NAVMESH_SLOPE_RAD,
+    MAX_NAVMESH_NODES, MAX_PATH_LENGTH, MAX_PATH_WAYPOINTS, NAV_GRID_MAX_CELLS, NAV_GRID_MAX_DIM,
+    NO_NEIGHBOR_U32,
 };
 pub use optics::{
     BioGeoOpticalConstituents, DielectricVolumeIop, PURE_WATER_ABSORPTION_RGB,
     PURE_WATER_RAYLEIGH_RGB, WAVELENGTH_BLUE_NM, WAVELENGTH_GREEN_NM, WAVELENGTH_RED_NM,
+};
+#[cfg(feature = "std")]
+pub use physics3d::xpbd_solver::OwnedStaticTriMeshBvh;
+pub use physics3d::xpbd_solver::{
+    build_static_trimesh_bvh_into, collide_obb_triangle_block, step_xpbd_world64_with_trimesh,
+    step_xpbd_world_with_trimesh, StaticTriMeshBvh,
+};
+pub use physics3d::quad_bvh64::{
+    raycast_quad_bvh64_blocks, triangle_block_aabb, visit_quad_bvh64_aabb,
 };
 pub use physics3d::{
     build_islands_zero_heap, build_quad_bvh64_sah_into, cast_capsule, cast_capsule_triangle_blocks,

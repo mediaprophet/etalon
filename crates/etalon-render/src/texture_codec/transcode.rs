@@ -887,14 +887,28 @@ pub fn decode_eac_rg11_image_into(
     Ok(())
 }
 
+#[path = "basis_transcode.rs"]
+mod basis_transcode;
+pub use basis_transcode::{
+    basis_target_for_transcode, decompress_zstd_exact, decompress_zstd_into,
+    is_basis_universal_ktx2, transcode_basis_ktx2_level_into, transcode_basis_ktx2_level_to_target,
+};
+
 /// Transcode a KTX2 compressed texture container into caller-provided output buffers.
+///
+/// Supports Basis Universal (UASTC LDR uncompressed or Zstd-supercompressed, and ETC1S BasisLZ),
+/// plus GPU block formats (`BC1`, `BC3`, `BC7`, `ETC2`, `ASTC 4x4`) with optional Zstandard
+/// supercompression on both native and `wasm32-unknown-unknown` via pure-Rust `ruzstd`.
 pub fn transcode_ktx2_into(
     bytes: &[u8],
     target: TranscodeTargetFormat,
     output: &mut [u8],
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] scratch: &mut [u8],
+    scratch: &mut [u8],
 ) -> Result<TranscodedTextureInfo, TranscodeError> {
     let document = Ktx2Document::parse(bytes).map_err(|_| TranscodeError::InvalidContainer)?;
+    if is_basis_universal_ktx2(&document) {
+        return transcode_basis_ktx2_level_into(bytes, 0, target, output);
+    }
     let block_format = CompressedBlockFormat::from_vk_format(document.vk_format)
         .ok_or(TranscodeError::UnsupportedFormat(document.vk_format))?;
     let level = document.level(0).ok_or(TranscodeError::InvalidContainer)?;
@@ -904,14 +918,16 @@ pub fn transcode_ktx2_into(
     }
     let uncompressed_blocks = match document.supercompression() {
         Ktx2Supercompression::None => level.bytes,
-        #[cfg(not(target_arch = "wasm32"))]
         Ktx2Supercompression::Zstd => {
-            let decompressed_len = level.uncompressed_byte_length as usize;
+            let decompressed_len = usize::try_from(level.uncompressed_byte_length)
+                .map_err(|_| TranscodeError::DimensionOverflow)?;
+            if decompressed_len == 0 {
+                return Err(TranscodeError::DecompressionFailed);
+            }
             if scratch.len() < decompressed_len {
                 return Err(TranscodeError::ScratchBufferTooSmall);
             }
-            zstd::bulk::decompress_to_buffer(level.bytes, &mut scratch[..decompressed_len])
-                .map_err(|_| TranscodeError::DecompressionFailed)?;
+            decompress_zstd_into(level.bytes, &mut scratch[..decompressed_len])?;
             &scratch[..decompressed_len]
         }
         _ => return Err(TranscodeError::UnsupportedSupercompression),

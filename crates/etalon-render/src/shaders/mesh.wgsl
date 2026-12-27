@@ -46,6 +46,8 @@ struct SkinningPaletteUniform {
     motors: array<GpuSkinMotor, 128>,
 };
 @group(1) @binding(1) var<uniform> skinning: SkinningPaletteUniform;
+// Resizable >= 2,048-joint dual-quaternion skinning palette storage buffer (WebGPU/Native).
+@group(1) @binding(2) var<storage, read> skinning_motors: array<GpuSkinMotor>;
 struct MeshInstance {
     world_from_local: mat4x4<f32>,
     normal_from_local: mat3x3<f32>,
@@ -191,10 +193,46 @@ struct DdgiVolumeUniform {
 // DDGI+BRDF atlas (Band 0: octahedral irradiance, Band 1: Chebyshev visibility, Band 2: 128x128 GGX BRDF LUT),
 // preserving exact 14/14 WebGL2 texture units (13 textures + 1 emulated mesh_instances SSBO).
 @group(0) @binding(17) var<uniform> ddgi_volume: DdgiVolumeUniform;
+// 3D correlated wind velocity + pressure grid (16x8x16 = 2048 cells, xyz = u(x,t) m/s, w = delta_P Pa).
+@group(0) @binding(18) var<storage, read> wind_grid_buf: array<vec4<f32>>;
 
 fn mesh_pow5(x: f32) -> f32 {
     let x2 = x * x;
     return x2 * x2 * x;
+}
+
+fn planck_blackbody_rgb(temp_k: f32) -> vec3<f32> {
+    let t = clamp(temp_k, 1800.0, 14000.0);
+    let wl = vec3<f32>(0.645, 0.545, 0.455);
+    let hc_k = 14387.77;
+    let x = clamp(vec3<f32>(hc_k) / (wl * t), vec3<f32>(0.05), vec3<f32>(40.0));
+    let x_ref = clamp(vec3<f32>(hc_k) / (wl * 5778.0), vec3<f32>(0.05), vec3<f32>(40.0));
+    let b_t = vec3<f32>(1.0) / max(exp(x) - vec3<f32>(1.0), vec3<f32>(1.0e-6));
+    let b_ref = vec3<f32>(1.0) / max(exp(x_ref) - vec3<f32>(1.0), vec3<f32>(1.0e-6));
+    let rel = b_t / max(b_ref, vec3<f32>(1.0e-6));
+    let luma = max(dot(rel, vec3<f32>(0.2126, 0.7152, 0.0722)), 1.0e-4);
+    return rel / luma;
+}
+
+fn planck_solar_chromaticity(sun_elev: f32) -> vec3<f32> {
+    let elev = clamp(sun_elev, -1.0, 1.0);
+    let day_t = smoothstep(0.0, 0.55, elev);
+    let day_temp = mix(2350.0, 5778.0, pow(day_t, 0.65));
+    let twilight_t = smoothstep(-0.10, 0.02, elev);
+    return mix(planck_blackbody_rgb(9800.0), planck_blackbody_rgb(day_temp), twilight_t);
+}
+
+fn sample_wind_grid_advection(world_pos: vec3<f32>) -> vec3<f32> {
+    if (arrayLength(&wind_grid_buf) < 2048u) {
+        return atmosphere.wind_vel_gust.xyz;
+    }
+    let dims = max(atmosphere.wind_dims_rh.xyz, vec3<f32>(1.0));
+    let uvw = clamp((world_pos - atmosphere.wind_origin_temp.xyz) / dims, vec3<f32>(0.0), vec3<f32>(0.999));
+    let gx = min(u32(uvw.x * 16.0), 15u);
+    let gy = min(u32(uvw.y * 8.0), 7u);
+    let gz = min(u32(uvw.z * 16.0), 15u);
+    let idx = (gz * 8u + gy) * 16u + gx;
+    return wind_grid_buf[idx].xyz;
 }
 
 fn sample_brdf_lut(ndotv: f32, rough: f32) -> vec2<f32> {
@@ -597,13 +635,14 @@ fn sample_environment_lighting(
     metallic: f32,
     roughness: f32,
     ao: f32
-) -> vec3<f32> {
+) -> vec4<f32> {
     if (environment.metadata.y == 0u) {
-        return environment.direct_fallback.rgb;
+        return vec4<f32>(environment.direct_fallback.rgb, 0.0);
     }
     let n_dot_v = clamp(dot(normal, view_dir), 0.0, 1.0);
     let f0 = mix(vec3<f32>(0.04), base, metallic);
-    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - n_dot_v, 5.0);
+    let rough_atten = (1.0 - roughness) * (1.0 - roughness);
+    let fresnel = f0 + (vec3<f32>(1.0) - f0) * mesh_pow5(1.0 - n_dot_v) * rough_atten;
     let scaled_roughness = clamp(roughness, 0.0, 1.0) * 4.0;
     let lower = min(u32(floor(scaled_roughness)), 4u);
     let upper = min(lower + 1u, 4u);
@@ -629,9 +668,9 @@ fn sample_environment_lighting(
         total_weight += weight;
     }
     if (total_weight <= 1e-6) {
-        return environment.direct_fallback.rgb;
+        return vec4<f32>(environment.direct_fallback.rgb, 0.0);
     }
-    return (diffuse_accum + specular_accum) / total_weight;
+    return vec4<f32>((diffuse_accum + specular_accum) / total_weight, 1.0);
 }
 
 struct VertexOutput {
@@ -661,16 +700,24 @@ fn pga_dq_transform_point(m: GpuSkinMotor, p: vec3<f32>) -> vec3<f32> {
     return rot_p + vec3<f32>(tx, ty, tz);
 }
 
+fn fetch_skin_motor(joint_idx: u32) -> GpuSkinMotor {
+    let buf_len = arrayLength(&skinning_motors);
+    if (buf_len > 1u && joint_idx < buf_len) {
+        return skinning_motors[joint_idx];
+    }
+    return skinning.motors[min(joint_idx, 127u)];
+}
+
 fn blend_skin_motor(joints: vec4<u32>, weights: vec4<f32>) -> GpuSkinMotor {
     let max_j = max(skinning.counts_and_flags.y, 1u) - 1u;
     let j0 = min(joints.x, max_j);
     let j1 = min(joints.y, max_j);
     let j2 = min(joints.z, max_j);
     let j3 = min(joints.w, max_j);
-    let m0 = skinning.motors[j0];
-    let m1 = skinning.motors[j1];
-    let m2 = skinning.motors[j2];
-    let m3 = skinning.motors[j3];
+    let m0 = fetch_skin_motor(j0);
+    let m1 = fetch_skin_motor(j1);
+    let m2 = fetch_skin_motor(j2);
+    let m3 = fetch_skin_motor(j3);
 
     var ref_r = m0.r;
     if (weights.x <= 0.0) {
@@ -742,9 +789,11 @@ fn vertex_main(
         }
     }
     if ((material.flags.z & 1u) != 0u) {
-        // WP-SOTA-16 shared CorrelatedWindField advected curl/gust (`dot(world_pos.xz, u_hat) - |u| * t`).
+        // WP-SOTA-16 shared CorrelatedWindField 3D wind_grid_buf advection + traveling curl/gust.
         let height_weight = clamp(local_position.y * 0.8, 0.08, 1.0);
-        let base_wind = atmosphere.wind_vel_gust.xyz;
+        let approx_world = (model * instance.world_from_local * vec4<f32>(local_position, 1.0)).xyz;
+        let grid_wind = sample_wind_grid_advection(approx_world);
+        let base_wind = select(atmosphere.wind_vel_gust.xyz, grid_wind, dot(grid_wind, grid_wind) > 1.0e-6);
         let wind_speed = length(base_wind);
         let sim_t = select(camera._padding0.x, atmosphere.wind_time_press.x, atmosphere.wind_time_press.x > 0.0);
         let eff_wind = select(vec3<f32>(1.2, 0.0, 0.35), base_wind, wind_speed > 1.0e-4);
@@ -752,7 +801,6 @@ fn vertex_main(
         let xz_len = length(eff_wind.xz);
         let u_hat = select(vec2<f32>(1.0, 0.0), eff_wind.xz / max(xz_len, 1.0e-5), xz_len > 1.0e-5);
         let perp = vec2<f32>(-u_hat.y, u_hat.x);
-        let approx_world = (model * instance.world_from_local * vec4<f32>(local_position, 1.0)).xyz;
         let rel_p = approx_world - atmosphere.wind_origin_temp.xyz;
         let advected = dot(rel_p.xz, u_hat) - eff_speed * sim_t;
         let cross_c = dot(rel_p.xz, perp);
@@ -1250,8 +1298,11 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     let key = normalize(sun_dir);
 
-    let sun_int = camera._padding2.z;
-    let amb_int = camera._padding2.w;
+    let sun_int = max(camera._padding2.z, 0.0);
+    let amb_int = max(camera._padding2.w, 0.0);
+    // Physical solar illuminance calibration: direct Lambertian BRDF divides by PI while
+    // cubemap irradiance is pre-divided by PI, so 2.0x preserves >= 5:1 midday key-to-fill contrast.
+    let sun_rgb = planck_solar_chromaticity(key.y) * (sun_int * 2.0);
 
     let use_vertex_color = material.flags.y != 0u;
     let vertex_rgb = select(vec3<f32>(1.0), input.color.rgb, use_vertex_color);
@@ -1277,7 +1328,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         ).rgb,
         !svt_enabled && material.texture_flags_extra.x != 0u
     );
-    let is_foliage = (material.coverage.x == 1u) || ((material.flags.z & 1u) != 0u && double_sided);
+    // SHD-11: activate PROSPECT-D SSS, canopy AO, and cuticular wax sheen when OpacityMode::Mask
+    // (coverage.x == 1) OR wind/foliage flag bits (flags.z bit 0 = wind foliage, bit 2 = foliage optics) are set.
+    let is_foliage = (material.coverage.x == 1u) || ((material.flags.z & 5u) != 0u);
     let foliage_mask = select(0.0, 1.0, is_foliage);
     let base = material.base_color.rgb * vertex_rgb * base_sample.rgb;
     let sampled_alpha = material.base_color.a * vertex_alpha * base_sample.a;
@@ -1315,6 +1368,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     );
     let emissive = material.emissive.rgb * emissive_sample;
 
+    let has_orm_tex = material.texture_flags.z != 0u;
     let mr_sample = select(
         vec4<f32>(0.0, 1.0, 1.0, 1.0),
         sample_metallic_roughness_grad(
@@ -1322,21 +1376,33 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             material_uv_linear(uv0_dx, 2u),
             material_uv_linear(uv0_dy, 2u)
         ),
-        material.texture_flags.z != 0u
+        has_orm_tex
     );
-    let base_rough = clamp(
-        material.factors.y * mr_sample.g + micro_rough_delta,
-        0.045,
-        1.0
-    );
+    // SHD-12: when ORM texture is bound, sample mr_sample.g directly rather than squaring roughness * orm.g;
+    // record non-unit factor diagnostic for AOV mode 8.
+    let non_unit_rough_factor = has_orm_tex && abs(material.factors.y - 1.0) > 0.02;
+    let non_unit_albedo_factor = (material.texture_flags.x != 0u || svt_enabled)
+        && (abs(material.base_color.r - 1.0) > 0.02
+            || abs(material.base_color.g - 1.0) > 0.02
+            || abs(material.base_color.b - 1.0) > 0.02);
+    let authored_rough = select(material.factors.y, mr_sample.g, has_orm_tex);
+    let base_rough = clamp(authored_rough + micro_rough_delta, 0.045, 1.0);
     // Kaplanyan/Toksvig geometric specular anti-aliasing suppresses grazing shimmer.
     let dndu = dpdx(n);
     let dndv = dpdy(n);
     let n_var = clamp(0.18 * (dot(dndu, dndu) + dot(dndv, dndv)), 0.0, 0.16);
     let alpha_aa = base_rough * base_rough;
     let roughness = clamp(sqrt(sqrt(min(alpha_aa * alpha_aa + 2.0 * n_var, 1.0))), base_rough, 1.0);
-    let metallic = clamp(material.factors.x * mr_sample.b, 0.0, 1.0);
-    let environment_radiance = sample_environment_lighting(
+    let metallic = clamp(
+        select(
+            material.factors.x,
+            select(material.factors.x * mr_sample.b, mr_sample.b, abs(material.factors.x - 1.0) <= 0.02),
+            has_orm_tex
+        ),
+        0.0,
+        1.0
+    );
+    let env_sample = sample_environment_lighting(
         input.world_position,
         n,
         view_dir,
@@ -1367,6 +1433,19 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (aov_mode == 5u) {
         return vec4<f32>(vec3<f32>(clamp(sun_visibility, 0.0, 1.0)), alpha);
     }
+    if (aov_mode == 8u) {
+        // SHD-12 material factor diagnostic: magenta = both non-unit albedo & roughness,
+        // amber = non-unit roughness over bound ORM, red = non-unit albedo over bound texture, green = clean.
+        var diag_col = vec3<f32>(0.12, 0.78, 0.28);
+        if (non_unit_rough_factor && non_unit_albedo_factor) {
+            diag_col = vec3<f32>(0.95, 0.12, 0.85);
+        } else if (non_unit_rough_factor) {
+            diag_col = vec3<f32>(0.96, 0.62, 0.08);
+        } else if (non_unit_albedo_factor) {
+            diag_col = vec3<f32>(0.95, 0.18, 0.14);
+        }
+        return vec4<f32>(diag_col, alpha);
+    }
 
     if (material.flags.x == 1u) {
         var band = 0.20;
@@ -1382,12 +1461,17 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             sample_stylized_ramp(material_uv(vec2<f32>(ndotl, 0.5), 5u)).rgb,
             material.texture_flags_extra.y != 0u
         );
+        let stylized_amb = base * (amb_int * ambient_visibility) * ramp;
+        let stylized_indirect = select(
+            select(env_sample.rgb, stylized_amb, amb_int > 1e-4),
+            mix(stylized_amb, env_sample.rgb, 0.35),
+            env_sample.a > 0.5 && amb_int > 1e-4
+        );
         if (aov_mode == 6u) {
-            let stylized_indirect = environment_radiance + base * (amb_int * ambient_visibility) * ramp;
             return vec4<f32>(clamp(stylized_indirect, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
         }
-        let col = environment_radiance
-            + base * (amb_int * ambient_visibility + band * sun_int * sun_visibility) * ramp + emissive
+        let col = stylized_indirect
+            + base * planck_solar_chromaticity(key.y) * (band * sun_int * sun_visibility) * ramp + emissive
             + base * rim * 0.12;
         return vec4<f32>(apply_atmosphere(col, input.world_position, key), alpha);
     }
@@ -1419,10 +1503,11 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let sheen_rough = clamp(material.sheen_params.w, 0.05, 1.0);
     let aniso = clamp(material.anisotropy_params.x, -0.98, 0.98);
 
-    // Evaluate roughness-attenuated environment Fresnel (with Airy thin-film when active)
+    // SHD-01: Attenuate grazing Fresnel by (1.0 - roughness)^2 so matte bark/terrain never shows plastic rim sheen.
+    let rough_atten = (1.0 - roughness) * (1.0 - roughness);
     let fresnel_ndotv = mat5_thin_film_fresnel(ndotv, base_f0, metallic, thin_film_nm);
     let fresnel_env = mix(
-        base_f0 + (max(vec3<f32>(1.0 - roughness), base_f0) - base_f0) * mesh_pow5(1.0 - ndotv),
+        base_f0 + (max(vec3<f32>(1.0 - roughness), base_f0) - base_f0) * mesh_pow5(1.0 - ndotv) * rough_atten,
         fresnel_ndotv,
         smoothstep(0.0, 25.0, thin_film_nm) * (1.0 - 0.5 * roughness)
     );
@@ -1432,7 +1517,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let irradiance_bent = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, gtao.bent_normal, 0.0).rgb;
     let multi_bounce_ao = gtao_multi_bounce(ambient_visibility, base);
     let irradiance_effective = min(irradiance_bent * multi_bounce_ao, irradiance_n);
-    let ibl_diffuse_gain = max(amb_int, 0.0) * 1.15;
+    let ibl_diffuse_gain = amb_int * 1.15;
     let ddgi_res = sample_ddgi_irradiance(input.world_position, n, view_dir);
     let diffuse_irr_active = mix(
         irradiance_effective * ibl_diffuse_gain,
@@ -1471,16 +1556,17 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         roughness * max_reflection_lod
     ).rgb;
     let brdf = sample_brdf_lut(brdf_ndotv, roughness);
-    let ibl_spec_gain = clamp(max(amb_int, 0.0) * 2.5 + max(sun_int, 0.0) * 0.25, 0.0, 1.0);
+    let ibl_spec_gain = clamp(amb_int * 2.5 + sun_int * 0.25, 0.0, 1.0);
     let spec_occlusion = clamp(
         pow(max(ndotv + ambient_visibility, 1e-4), exp2(-16.0 * roughness - 1.0)) - 1.0 + ambient_visibility,
         0.0,
         1.0
     );
-    // Fdez-Agüera multi-scattering GGX energy compensation for rough metals/dielectrics.
+    // Fdez-Agüera multi-scattering GGX energy compensation with (1-roughness)^2 dielectric grazing attenuation.
     let dfg_ess = max(brdf.x + brdf.y, 0.25);
     let multi_scatter_comp = vec3<f32>(1.0) + base_f0 * (1.0 / dfg_ess - 1.0);
-    let spec_fresnel_base = (base_f0 * brdf.x + vec3<f32>(brdf.y)) * multi_scatter_comp;
+    let grazing_atten = mix(rough_atten, 1.0, metallic);
+    let spec_fresnel_base = (base_f0 * brdf.x + vec3<f32>(brdf.y * grazing_atten)) * multi_scatter_comp;
     let spec_fresnel = select(
         spec_fresnel_base,
         mat5_thin_film_fresnel(brdf_ndotv, base_f0, metallic, thin_film_nm) * (brdf.x + brdf.y) * multi_scatter_comp,
@@ -1567,8 +1653,19 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         transmission_ibl = transmission_ibl * coat_atten;
     }
 
+    // SHD-01: Unified indirect lighting (never sum local probes + cubemap IBL simultaneously).
+    // When amb_int == 0 (probe-only scenes), authored local probes illuminate directly without amb_int scaling.
+    let has_ibl_cube = max(irradiance_n.r, max(irradiance_n.g, irradiance_n.b)) > 1e-4 && amb_int > 1e-4;
+    let ibl_core = ambient + sky_spec;
+    let probe_blended = env_sample.rgb * (amb_int * 1.15);
+    let indirect_core = select(
+        select(env_sample.rgb, ibl_core, has_ibl_cube),
+        mix(ibl_core, probe_blended, 0.35),
+        env_sample.a > 0.5 && has_ibl_cube
+    );
+
     if (aov_mode == 6u) {
-        let indirect_radiance = environment_radiance + ambient + sky_spec + sheen_ibl + coat_ibl + transmission_ibl;
+        let indirect_radiance = indirect_core + sheen_ibl + coat_ibl + transmission_ibl;
         return vec4<f32>(clamp(indirect_radiance, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
     }
     if (aov_mode == 7u) {
@@ -1643,7 +1740,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             dot(foliar_rad4, vec4<f32>(0.06, 0.72, 0.20, 0.02)),
             dot(foliar_rad4, vec4<f32>(0.36, 0.10, 0.02, 0.00))
         );
-        foliage_scatter = base * foliar_tristimulus * (foliage_mask * 1.75 * sun_int * (0.30 + 0.70 * sun_visibility));
+        foliage_scatter = base * foliar_tristimulus * sun_rgb * (foliage_mask * 1.75 * (0.30 + 0.70 * sun_visibility));
     }
     let local_direct = evaluate_clustered_lights(
         input.clip_position,
@@ -1660,9 +1757,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         ndotv,
         spec_fresnel
     );
-    let col = environment_radiance
-        + ambient + sky_spec + sheen_ibl + coat_ibl + transmission_ibl
-        + sun_brdf * (sun_int * sun_visibility)
+    let col = indirect_core + sheen_ibl + coat_ibl + transmission_ibl
+        + sun_brdf * (sun_rgb * sun_visibility)
         + local_direct + foliage_scatter + emissive;
     return vec4<f32>(apply_atmosphere(col, input.world_position, key), alpha);
 }
