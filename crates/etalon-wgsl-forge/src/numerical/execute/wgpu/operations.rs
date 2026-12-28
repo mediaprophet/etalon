@@ -271,29 +271,39 @@ impl WgpuComputeContext {
         spirv: &[u8],
         entry_point: &str,
     ) -> Result<wgpu::ComputePipeline, ForgeError> {
-        self.ensure_live()?;
-        let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let spirv_words: &[u32] = bytemuck::cast_slice(spirv);
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("qualia-forge-spirv"),
-                source: wgpu::ShaderSource::SpirV(std::borrow::Cow::Borrowed(spirv_words)),
-            });
-        let pipeline = self
-            .device
-            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("qualia-forge-spirv-pipeline"),
-                layout: None,
-                module: &shader,
-                entry_point: Some(entry_point),
-                compilation_options: Default::default(),
-                cache: None,
-            });
-        if let Some(error) = pollster::block_on(error_scope.pop()) {
-            return Err(ForgeError::GpuValidation(error.to_string()));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (spirv, entry_point);
+            return Err(ForgeError::Emission(
+                "SPIR-V pipeline compilation is not available on wasm32 targets".to_string(),
+            ));
         }
-        Ok(pipeline)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.ensure_live()?;
+            let error_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let spirv_words: &[u32] = bytemuck::cast_slice(spirv);
+            let shader = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("qualia-forge-spirv"),
+                    source: wgpu::ShaderSource::SpirV(std::borrow::Cow::Borrowed(spirv_words)),
+                });
+            let pipeline = self
+                .device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("qualia-forge-spirv-pipeline"),
+                    layout: None,
+                    module: &shader,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+            if let Some(error) = pollster::block_on(error_scope.pop()) {
+                return Err(ForgeError::GpuValidation(error.to_string()));
+            }
+            Ok(pipeline)
+        }
     }
 
     /// [`compile_pipeline`](Self::compile_pipeline) with a process-lifetime cache keyed by

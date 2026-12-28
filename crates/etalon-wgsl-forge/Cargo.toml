@@ -23,7 +23,6 @@ runtime = [
     "dep:half",
     "dep:futures-channel",
     "dep:prism",
-    "prism/spv-out"
 ]
 gpu-runtime = ["runtime"]
 gpu-native-dx12 = ["runtime", "wgpu/dx12"]
@@ -44,12 +43,17 @@ thiserror = "2.0.21"
 wgpu = { package = "etalon", path = "../../etalon", optional = true, default-features = false, features = [
     "std",
     "wgsl",
-    "spirv"
 ] }
 etalon-resources = { path = "../etalon-resources", optional = true, features = ["device"] }
 pollster = { workspace = true, optional = true }
 half = { workspace = true, optional = true }
 futures-channel = { version = "0.3.32", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { package = "etalon", path = "../../etalon", optional = true, default-features = false, features = [
+    "spirv",
+] }
+prism = { workspace = true, optional = true, features = ["spv-out"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cudarc = { version = "0.19.8", optional = true, features = ["cuda-13030"] }
