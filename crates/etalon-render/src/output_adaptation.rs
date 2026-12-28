@@ -367,41 +367,65 @@ pub struct OutputAdaptationPrismReport {
 /// WebGL2 `glsl-out` ES 3.00 (`vs_output_adaptation` & `fs_output_adaptation`), and host POD layout.
 pub fn validate_output_adaptation_shader_prism(
 ) -> Result<OutputAdaptationPrismReport, OutputAdaptationValidationError> {
-    let multi_cfg = etalon_wgsl_forge::MultiBackendValidationConfig::default();
+    let mut multi_cfg = etalon_wgsl_forge::MultiBackendValidationConfig::default();
+    #[cfg(target_arch = "wasm32")]
+    {
+        multi_cfg.validate_spirv = false;
+    }
     let report =
         etalon_wgsl_forge::validate_linked_multi_backend(OUTPUT_ADAPTATION_WGSL, &multi_cfg)?;
 
-    let spirv_words =
-        report
+    #[cfg(not(target_arch = "wasm32"))]
+    let spirv_words: Vec<u32> = {
+        let words = report
             .spirv_words
             .as_ref()
             .ok_or(OutputAdaptationValidationError::MissingArtifact(
                 "spirv_words",
             ))?;
-    if spirv_words.first().copied() != Some(0x0723_0203) {
-        return Err(OutputAdaptationValidationError::DirectSpirv(
-            "SPIR-V binary missing magic 0x07230203".to_string(),
-        ));
-    }
+        if words.first().copied() != Some(0x0723_0203) {
+            return Err(OutputAdaptationValidationError::DirectSpirv(
+                "SPIR-V binary missing magic 0x07230203".to_string(),
+            ));
+        }
 
-    // Verify direct WGSL -> Prism IR -> SPIR-V without override lowering dependencies.
-    let parsed = prism::front::wgsl::parse_str(OUTPUT_ADAPTATION_WGSL).map_err(|e| {
-        OutputAdaptationValidationError::DirectSpirv(e.emit_to_string(OUTPUT_ADAPTATION_WGSL))
-    })?;
-    let info = prism::valid::Validator::new(
-        prism::valid::ValidationFlags::all(),
-        prism::valid::Capabilities::all(),
-    )
-    .validate(&parsed)
-    .map_err(|e| OutputAdaptationValidationError::DirectSpirv(format!("{e:?}")))?;
-    let direct_spv =
-        prism::back::spv::write_vec(&parsed, &info, &prism::back::spv::Options::default(), None)
-            .map_err(|e| OutputAdaptationValidationError::DirectSpirv(e.to_string()))?;
-    if direct_spv.first().copied() != Some(0x0723_0203) {
-        return Err(OutputAdaptationValidationError::DirectSpirv(
-            "direct SPIR-V missing magic 0x07230203".to_string(),
-        ));
-    }
+        // Verify direct WGSL -> Prism IR -> SPIR-V without override lowering dependencies.
+        let parsed = prism::front::wgsl::parse_str(OUTPUT_ADAPTATION_WGSL).map_err(|e| {
+            OutputAdaptationValidationError::DirectSpirv(e.emit_to_string(OUTPUT_ADAPTATION_WGSL))
+        })?;
+        let info = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
+        )
+        .validate(&parsed)
+        .map_err(|e| OutputAdaptationValidationError::DirectSpirv(format!("{e:?}")))?;
+        let direct_spv = prism::back::spv::write_vec(
+            &parsed,
+            &info,
+            &prism::back::spv::Options::default(),
+            None,
+        )
+        .map_err(|e| OutputAdaptationValidationError::DirectSpirv(e.to_string()))?;
+        if direct_spv.first().copied() != Some(0x0723_0203) {
+            return Err(OutputAdaptationValidationError::DirectSpirv(
+                "direct SPIR-V missing magic 0x07230203".to_string(),
+            ));
+        }
+        words.clone()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let spirv_words: Vec<u32> = {
+        let parsed = prism::front::wgsl::parse_str(OUTPUT_ADAPTATION_WGSL).map_err(|e| {
+            OutputAdaptationValidationError::DirectSpirv(e.emit_to_string(OUTPUT_ADAPTATION_WGSL))
+        })?;
+        let _info = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
+        )
+        .validate(&parsed)
+        .map_err(|e| OutputAdaptationValidationError::DirectSpirv(format!("{e:?}")))?;
+        Vec::new()
+    };
 
     // Verify WebGL2 sanitizer + GLSL ES 3.00 emission for vertex & fragment stages.
     let webgl2_vs = crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300(

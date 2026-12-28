@@ -76,16 +76,21 @@ pub fn validate_exoskeletal_cuticle_wgsl() -> Result<(), String> {
     )
     .validate(&module)
     .map_err(|e| format!("EXOSKELETAL_CUTICLE_WGSL validation failed: {e:?}"))?;
-    let spv = prism::back::spv::write_vec(
-        &module,
-        &info,
-        &prism::back::spv::Options::default(),
-        None,
-    )
-    .map_err(|e| format!("EXOSKELETAL_CUTICLE_WGSL SPIR-V emission failed: {e:?}"))?;
-    if spv.is_empty() {
-        return Err("EXOSKELETAL_CUTICLE_WGSL emitted empty SPIR-V".to_string());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let spv = prism::back::spv::write_vec(
+            &module,
+            &info,
+            &prism::back::spv::Options::default(),
+            None,
+        )
+        .map_err(|e| format!("EXOSKELETAL_CUTICLE_WGSL SPIR-V emission failed: {e:?}"))?;
+        if spv.is_empty() {
+            return Err("EXOSKELETAL_CUTICLE_WGSL emitted empty SPIR-V".to_string());
+        }
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = &info;
     Ok(())
 }
 

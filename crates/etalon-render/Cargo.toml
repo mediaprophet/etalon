@@ -19,7 +19,7 @@ etalon = { workspace = true, optional = true }
 etalon-types = { workspace = true, optional = true }
 bytemuck = { workspace = true, features = ["derive"] }
 log = { workspace = true }
-prism = { workspace = true, features = ["wgsl-in", "glsl-out", "spv-out"] }
+prism = { workspace = true, features = ["wgsl-in", "glsl-out"] }
 etalon-wgsl-forge = { path = "../etalon-wgsl-forge", default-features = false, features = [
     "std",
     "wgsl",
@@ -38,6 +38,7 @@ js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+prism = { workspace = true, features = ["spv-out"] }
 zstd = "0.13"
 flate2 = "1.1.9"
 
