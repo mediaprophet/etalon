@@ -1539,6 +1539,7 @@ pub fn validate_linked_multi_backend(
         )
     };
 
+    #[cfg(not(target_arch = "wasm32"))]
     let spirv_words = if config.validate_spirv {
         let spv_options = prism::back::spv::Options {
             lang_version: config.spirv_version,
@@ -1548,6 +1549,17 @@ pub fn validate_linked_multi_backend(
             .map_err(|err| WeslError::SpirvEmit(err.to_string()))?;
         Some(words)
     } else {
+        None
+    };
+    #[cfg(target_arch = "wasm32")]
+    let spirv_words: Option<Vec<u32>> = {
+        let _ = (&spv_module, &spv_info);
+        if config.validate_spirv {
+            return Err(WeslError::SpirvEmit(
+                "SPIR-V emission is not available on wasm32 targets (prism/spv-out disabled)"
+                    .to_string(),
+            ));
+        }
         None
     };
 

@@ -60,12 +60,18 @@ impl CharacterController {
             SubmersionState::Wading => {
                 let prev_x = self.state.position[0];
                 let prev_z = self.state.position[2];
-                self.step(wish_dir, sprint, jump, crouch, dt, ground_probe);
+                self.step(wish_dir, sprint, jump, crouch, dt, &ground_probe);
                 let drag = (1.0 - (raw_depth / 0.65) * 0.45).clamp(0.4, 1.0);
                 self.state.position[0] = prev_x + (self.state.position[0] - prev_x) * drag;
                 self.state.position[2] = prev_z + (self.state.position[2] - prev_z) * drag;
                 self.state.velocity[0] *= drag;
                 self.state.velocity[2] *= drag;
+                let (ground_y, ground_norm) =
+                    ground_probe(self.state.position[0], self.state.position[2]);
+                self.state.ground_normal = ground_norm;
+                if self.state.is_grounded || self.state.position[1] < ground_y {
+                    self.state.position[1] = ground_y;
+                }
             }
             SubmersionState::Swimming => {
                 self.step(wish_dir, false, false, false, dt, ground_probe);

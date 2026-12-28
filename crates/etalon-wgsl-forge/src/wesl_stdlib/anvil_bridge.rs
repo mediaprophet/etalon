@@ -288,12 +288,20 @@ pub fn specialize_wesl_for_anvil(
         )
     };
 
-    let spv_options = prism::back::spv::Options {
-        lang_version: (1, 0),
-        ..prism::back::spv::Options::default()
+    #[cfg(not(target_arch = "wasm32"))]
+    let spirv_words = {
+        let spv_options = prism::back::spv::Options {
+            lang_version: (1, 0),
+            ..prism::back::spv::Options::default()
+        };
+        prism::back::spv::write_vec(&spv_module, &spv_info, &spv_options, None)
+            .map_err(|err| WeslError::SpirvEmit(err.to_string()))?
     };
-    let spirv_words = prism::back::spv::write_vec(&spv_module, &spv_info, &spv_options, None)
-        .map_err(|err| WeslError::SpirvEmit(err.to_string()))?;
+    #[cfg(target_arch = "wasm32")]
+    let spirv_words: Vec<u32> = {
+        let _ = (&spv_module, &spv_info);
+        Vec::new()
+    };
 
     let mut glsl_es300_sources = Vec::new();
     if overrides.anvil_hw_profile == anvil_gpu::AnvilHwProfile::H0WasmWebGl2 {
