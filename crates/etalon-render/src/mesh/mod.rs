@@ -10,6 +10,7 @@ pub struct MeshBuffers<R> {
     pub uv_buf: etalon::Buffer,
     pub skin_morph_buf: etalon::Buffer,
     pub index_buf: etalon::Buffer,
+    pub index_format: etalon::IndexFormat,
     pub vertex_count: u32,
     _reservation: R,
 }
@@ -78,6 +79,29 @@ impl<R> MeshBuffers<R> {
                 usage,
             })
         };
+        let use_u16 = vertex_count <= 65_536 && indices.iter().all(|&i| i <= u16::MAX as u32);
+        let (index_format, index_buf) = if use_u16 {
+            let mut packed_u16: Vec<u16> = Vec::with_capacity(indices.len() + (indices.len() & 1));
+            for &i in indices {
+                packed_u16.push(i as u16);
+            }
+            if packed_u16.len() % 2 == 1 {
+                packed_u16.push(0);
+            }
+            let buf = device.create_buffer_init(&etalon::util::BufferInitDescriptor {
+                label: Some("portal-mesh-indices-u16"),
+                contents: bytemuck::cast_slice(&packed_u16),
+                usage: etalon::BufferUsages::INDEX | etalon::BufferUsages::COPY_DST,
+            });
+            (etalon::IndexFormat::Uint16, buf)
+        } else {
+            let buf = device.create_buffer_init(&etalon::util::BufferInitDescriptor {
+                label: Some("portal-mesh-indices"),
+                contents: bytemuck::cast_slice(indices),
+                usage: etalon::BufferUsages::INDEX | etalon::BufferUsages::COPY_DST,
+            });
+            (etalon::IndexFormat::Uint32, buf)
+        };
         Ok(Self {
             vertex_buf: vertex_ro("portal-mesh-verts", bytemuck::cast_slice(positions), true),
             color_buf: vertex_ro("portal-mesh-colors", bytemuck::cast_slice(colors), false),
@@ -93,11 +117,8 @@ impl<R> MeshBuffers<R> {
                 bytemuck::cast_slice(skin_morph),
                 true,
             ),
-            index_buf: device.create_buffer_init(&etalon::util::BufferInitDescriptor {
-                label: Some("portal-mesh-indices"),
-                contents: bytemuck::cast_slice(indices),
-                usage: etalon::BufferUsages::INDEX | etalon::BufferUsages::COPY_DST,
-            }),
+            index_buf,
+            index_format,
             vertex_count,
             _reservation: reservation,
         })

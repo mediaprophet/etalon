@@ -237,13 +237,60 @@ fn phase_to_sigma(phase: f32) -> f32 {
 
 // ── .10d PROC1 3D Cellular Voronoi Micro-Relief (evaluate_voronoi_cellular_f1 GPU counterpart) ──
 
+// Deterministic integer PCG32/XXHash32 hash matching `procedural_noise.wgsl`.
+const HOLO_XXH_PRIME32_1: u32 = 0x9E3779B1u;
+const HOLO_XXH_PRIME32_2: u32 = 0x85EBCA77u;
+const HOLO_XXH_PRIME32_3: u32 = 0xC2B2AE3Du;
+const HOLO_INV_2_24: f32 = 0.000000059604644775390625;
+
+fn holo_pcg32_hash(input: u32) -> u32 {
+    let state = input * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+fn holo_xxh_rotl32(value: u32, shift: u32) -> u32 {
+    return (value << shift) | (value >> (32u - shift));
+}
+
+fn holo_xxh_round32(acc: u32, lane: u32) -> u32 {
+    let a = acc + lane * HOLO_XXH_PRIME32_2;
+    return holo_xxh_rotl32(a, 13u) * HOLO_XXH_PRIME32_1;
+}
+
+fn holo_xxhash32_u4(k0: u32, k1: u32, k2: u32, k3: u32) -> u32 {
+    let v1 = holo_xxh_round32(HOLO_XXH_PRIME32_1 + HOLO_XXH_PRIME32_2, k0);
+    let v2 = holo_xxh_round32(HOLO_XXH_PRIME32_2, k1);
+    let v3 = holo_xxh_round32(0u, k2);
+    let v4 = holo_xxh_round32(0u - HOLO_XXH_PRIME32_1, k3);
+    var h = holo_xxh_rotl32(v1, 1u)
+        + holo_xxh_rotl32(v2, 7u)
+        + holo_xxh_rotl32(v3, 12u)
+        + holo_xxh_rotl32(v4, 18u)
+        + 16u;
+    h = h ^ (h >> 15u);
+    h = h * HOLO_XXH_PRIME32_2;
+    h = h ^ (h >> 13u);
+    h = h * HOLO_XXH_PRIME32_3;
+    h = h ^ (h >> 16u);
+    return h;
+}
+
 fn hash33_voronoi(p: vec3<f32>) -> vec3<f32> {
-    var q = vec3<f32>(
-        dot(p, vec3<f32>(127.1, 311.7, 74.7)),
-        dot(p, vec3<f32>(269.5, 183.3, 246.1)),
-        dot(p, vec3<f32>(113.5, 271.9, 124.6))
+    let cell = vec3<i32>(floor(p));
+    let hx = holo_pcg32_hash(holo_xxhash32_u4(
+        bitcast<u32>(cell.x),
+        bitcast<u32>(cell.y),
+        bitcast<u32>(cell.z),
+        0x51F7A2E3u,
+    ));
+    let hy = holo_pcg32_hash(hx ^ 0xA24BAED4u);
+    let hz = holo_pcg32_hash(hy ^ 0x9FB21C65u);
+    return vec3<f32>(
+        f32(hx >> 8u) * HOLO_INV_2_24,
+        f32(hy >> 8u) * HOLO_INV_2_24,
+        f32(hz >> 8u) * HOLO_INV_2_24,
     );
-    return fract(sin(q) * 43758.5453123);
 }
 
 fn proc_voronoi_f1_3d(p: vec3<f32>, cell_density: f32, jitter: f32) -> f32 {

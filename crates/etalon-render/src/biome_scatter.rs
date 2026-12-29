@@ -388,6 +388,7 @@ impl FoliageLodDispatchGpu {
             0,
             bytemuck::cast_slice(&patches[..count]),
         );
+        encoder.clear_buffer(&self.draw_indirect_buf, 0, Some(16));
         let workgroups = (count as u32).div_ceil(64).max(1);
         {
             let mut pass = encoder.begin_compute_pass(&etalon::ComputePassDescriptor {

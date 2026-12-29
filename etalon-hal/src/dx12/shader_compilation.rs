@@ -507,6 +507,7 @@ fn compile_dxc(
         compile_args.push(Dxc::DXC_ARG_IEEE_STRICTNESS);
     }
 
+    let mut used_skip_opt = false;
     if device
         .shared
         .private_caps
@@ -520,6 +521,7 @@ fn compile_dxc(
     {
         compile_args.push(Dxc::DXC_ARG_DEBUG);
         compile_args.push(Dxc::DXC_ARG_SKIP_OPTIMIZATIONS);
+        used_skip_opt = true;
     }
 
     if device
@@ -535,18 +537,34 @@ fn compile_dxc(
         Encoding: Dxc::DXC_CP_UTF8.0,
     };
 
-    let compile_res: Dxc::IDxcResult =
+    let mut compile_res: Dxc::IDxcResult =
         unsafe { compiler.Compile(&buffer, Some(&compile_args), None) }
             .into_device_result("Compile")?;
+
+    let mut err_blob = get_output::<Dxc::IDxcBlobUtf8>(&compile_res, Dxc::DXC_OUT_ERRORS)?;
+    let mut len = unsafe { err_blob.GetStringLength() };
+    if len != 0 && used_skip_opt {
+        let err = as_err_str(&err_blob)?;
+        // Retry once without -Od when DXC crashes inside unoptimized cbuffer lowering.
+        if err.contains("llvm::cast<") {
+            let mut retry_args = arrayvec::ArrayVec::<PCWSTR, 14>::new_const();
+            for &arg in &compile_args {
+                if arg != Dxc::DXC_ARG_SKIP_OPTIMIZATIONS {
+                    retry_args.push(arg);
+                }
+            }
+            compile_res = unsafe { compiler.Compile(&buffer, Some(&retry_args), None) }
+                .into_device_result("Compile")?;
+            err_blob = get_output::<Dxc::IDxcBlobUtf8>(&compile_res, Dxc::DXC_OUT_ERRORS)?;
+            len = unsafe { err_blob.GetStringLength() };
+        }
+    }
 
     drop(compile_args);
     drop(source_name);
     drop(raw_ep);
     drop(full_stage);
 
-    let err_blob = get_output::<Dxc::IDxcBlobUtf8>(&compile_res, Dxc::DXC_OUT_ERRORS)?;
-
-    let len = unsafe { err_blob.GetStringLength() };
     if len != 0 {
         let err = as_err_str(&err_blob)?;
         return Err(crate::PipelineError::Linkage(

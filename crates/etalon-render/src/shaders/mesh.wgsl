@@ -48,6 +48,11 @@ struct SkinningPaletteUniform {
 @group(1) @binding(1) var<uniform> skinning: SkinningPaletteUniform;
 // Resizable >= 2,048-joint dual-quaternion skinning palette storage buffer (WebGPU/Native).
 @group(1) @binding(2) var<storage, read> skinning_motors: array<GpuSkinMotor>;
+// Decision #7: SVT indirection page table and physical tile cache live in @group(1),
+// freeing @group(2) @binding(5) unambiguously for emissive_map.
+@group(1) @binding(3) var svt_indirection_map: texture_2d<f32>;
+@group(1) @binding(4) var svt_physical_atlas_map: texture_2d<f32>;
+@group(1) @binding(5) var svt_atlas_sampler: sampler;
 struct MeshInstance {
     world_from_local: mat4x4<f32>,
     normal_from_local: mat3x3<f32>,
@@ -464,19 +469,19 @@ struct SvtTapResult {
 // Dispatch textureLoad with compile-time constant LOD (0..=8 covers up to 16384/64=256 tiles)
 // so SIMD fragment lanes straddling a mip boundary never cross-contaminate mip descriptors.
 fn svt_load_indirection_const_lod(coord: vec2<i32>, lod: u32) -> vec4<f32> {
-    if (lod == 0u) { return textureLoad(emissive_map, coord, 0); }
-    if (lod == 1u) { return textureLoad(emissive_map, coord, 1); }
-    if (lod == 2u) { return textureLoad(emissive_map, coord, 2); }
-    if (lod == 3u) { return textureLoad(emissive_map, coord, 3); }
-    if (lod == 4u) { return textureLoad(emissive_map, coord, 4); }
-    if (lod == 5u) { return textureLoad(emissive_map, coord, 5); }
-    if (lod == 6u) { return textureLoad(emissive_map, coord, 6); }
-    if (lod == 7u) { return textureLoad(emissive_map, coord, 7); }
-    return textureLoad(emissive_map, coord, 8);
+    if (lod == 0u) { return textureLoad(svt_indirection_map, coord, 0); }
+    if (lod == 1u) { return textureLoad(svt_indirection_map, coord, 1); }
+    if (lod == 2u) { return textureLoad(svt_indirection_map, coord, 2); }
+    if (lod == 3u) { return textureLoad(svt_indirection_map, coord, 3); }
+    if (lod == 4u) { return textureLoad(svt_indirection_map, coord, 4); }
+    if (lod == 5u) { return textureLoad(svt_indirection_map, coord, 5); }
+    if (lod == 6u) { return textureLoad(svt_indirection_map, coord, 6); }
+    if (lod == 7u) { return textureLoad(svt_indirection_map, coord, 7); }
+    return textureLoad(svt_indirection_map, coord, 8);
 }
 
-// O(1) GPU page-table indirection tap via emissive_map (Rgba8Unorm mipmapped page table) into
-// base_color_map (gutter-padded physical tile atlas). Zero shader loops, 0 extra WebGL2 TUs.
+// O(1) GPU page-table indirection tap via @group(1) svt_indirection_map into
+// @group(1) svt_physical_atlas_map, preserving @group(2) @binding(5) for emissive_map.
 fn svt_indirection_tap(sheet_uv: vec2<f32>, lookup_mip: u32) -> SvtTapResult {
     let virt_dims = max(material.svt_params.xy, vec2<f32>(1.0));
     let tile_sz = max(material.svt_params.z, 1.0);
@@ -486,7 +491,7 @@ fn svt_indirection_tap(sheet_uv: vec2<f32>, lookup_mip: u32) -> SvtTapResult {
     let ind_max_mip = min(u32(max(material.svt_udim_info.w, 0.0)), 8u);
     let clamped_lookup = min(lookup_mip, ind_max_mip);
 
-    let base_ind_dims = textureDimensions(emissive_map, 0);
+    let base_ind_dims = textureDimensions(svt_indirection_map, 0);
     let ind_dims = max(base_ind_dims >> vec2<u32>(clamped_lookup), vec2<u32>(1u));
     let lookup_w = max(floor(virt_dims.x / exp2(f32(clamped_lookup))), 1.0);
     let lookup_h = max(floor(virt_dims.y / exp2(f32(clamped_lookup))), 1.0);
@@ -515,7 +520,7 @@ fn svt_indirection_tap(sheet_uv: vec2<f32>, lookup_mip: u32) -> SvtTapResult {
     );
     let atlas_px = vec2<f32>(slot_x, slot_y) * slot_stride + vec2<f32>(gutter) + local_px;
     let atlas_uv = atlas_px / atlas_dims;
-    let color = textureSampleLevel(base_color_map, base_color_sampler, atlas_uv, 0.0);
+    let color = textureSampleLevel(svt_physical_atlas_map, svt_atlas_sampler, atlas_uv, 0.0);
     return SvtTapResult(color, res_mip_u);
 }
 
@@ -1326,7 +1331,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
             material_uv_linear(uv0_dx, 4u),
             material_uv_linear(uv0_dy, 4u)
         ).rgb,
-        !svt_enabled && material.texture_flags_extra.x != 0u
+        material.texture_flags_extra.x != 0u
     );
     // SHD-11: activate PROSPECT-D SSS, canopy AO, and cuticular wax sheen when OpacityMode::Mask
     // (coverage.x == 1) OR wind/foliage flag bits (flags.z bit 0 = wind foliage, bit 2 = foliage optics) are set.
@@ -2386,17 +2391,17 @@ fn sample_local_shadow_atlas(
 ) -> f32 {
     let slot_count = min(u32(round(local_shadow_uniform.atlas_params.x)), 8u);
     var found = false;
-    var slot: LocalShadowAtlasSlot;
+    var found_idx = 0u;
     for (var s = 0u; s < 8u; s = s + 1u) {
         if (s >= slot_count) {
             break;
         }
-        let cand = local_shadow_uniform.slots[s];
-        if (cand.light_and_bias_params.w > 0.5
-            && u32(round(cand.light_and_bias_params.x)) == light_idx
-            && u32(round(cand.light_and_bias_params.y)) == face_idx)
+        let lb = local_shadow_uniform.slots[s].light_and_bias_params;
+        if (lb.w > 0.5
+            && u32(round(lb.x)) == light_idx
+            && u32(round(lb.y)) == face_idx)
         {
-            slot = cand;
+            found_idx = s;
             found = true;
             break;
         }
@@ -2406,7 +2411,7 @@ fn sample_local_shadow_atlas(
     }
     let normal_bias = local_shadow_uniform.atlas_params.w;
     let biased_pos = world_pos + normal * normal_bias;
-    let clip = slot.light_view_projection * vec4<f32>(biased_pos, 1.0);
+    let clip = local_shadow_uniform.slots[found_idx].light_view_projection * vec4<f32>(biased_pos, 1.0);
     if (clip.w <= 1e-4) {
         return 1.0;
     }
@@ -2417,13 +2422,13 @@ fn sample_local_shadow_atlas(
     }
     let inv_atlas = local_shadow_uniform.atlas_params.y;
     let pcf_radius = max(local_shadow_uniform.atlas_params.z, 1.0) * inv_atlas;
-    let rect = slot.atlas_uv_rect;
+    let rect = local_shadow_uniform.slots[found_idx].atlas_uv_rect;
     let pad = 1.5 * inv_atlas;
     let uv_min = rect.xy + vec2<f32>(pad);
     let uv_max = rect.xy + rect.zw - vec2<f32>(pad);
     let base_uv = clamp(rect.xy + local_uv * rect.zw, uv_min, uv_max);
     let ndotl = max(dot(normal, light_dir), 0.0);
-    let depth_bias = slot.light_and_bias_params.z * (1.0 + 2.0 * (1.0 - ndotl));
+    let depth_bias = local_shadow_uniform.slots[found_idx].light_and_bias_params.z * (1.0 + 2.0 * (1.0 - ndotl));
     let cmp_depth = clamp(ndc.z - depth_bias, 0.0, 1.0);
     let rot_angle = shadow_ign_angle(pixel_xy);
 

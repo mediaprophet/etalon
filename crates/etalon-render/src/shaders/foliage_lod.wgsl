@@ -28,26 +28,92 @@ struct EcotopeGpuPatch {
 @group(0) @binding(0) var<uniform> uniforms: FoliageLodUniform;
 @group(0) @binding(1) var<storage, read> patches: array<EcotopeGpuPatch>;
 @group(0) @binding(2) var<storage, read_write> blade_vertices: array<BladeVertex>;
-@group(0) @binding(3) var<storage, read_write> draw_indirect_args: array<u32>;
+@group(0) @binding(3) var<storage, read_write> draw_indirect_args: array<atomic<u32>>;
 
-// Pseudo-random spatial hash
+// Integer PCG32 / XXHash32 spatial hash (bit-identical to `etalon-render::seeded_noise`;
+// zero floating-point trig in hash primitives).
+fn foliage_pcg32(input: u32) -> u32 {
+    let state = input * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+fn foliage_xxh_rotl32(value: u32, shift: u32) -> u32 {
+    return (value << shift) | (value >> (32u - shift));
+}
+
+fn foliage_xxh_round32(acc: u32, lane: u32) -> u32 {
+    let a = acc + lane * 0x85EBCA77u;
+    return foliage_xxh_rotl32(a, 13u) * 0x9E3779B1u;
+}
+
+fn foliage_xxhash32_u4(k0: u32, k1: u32, k2: u32, k3: u32) -> u32 {
+    let v1 = foliage_xxh_round32(0x9E3779B1u + 0x85EBCA77u, k0);
+    let v2 = foliage_xxh_round32(0x85EBCA77u, k1);
+    let v3 = foliage_xxh_round32(0u, k2);
+    let v4 = foliage_xxh_round32(0u - 0x9E3779B1u, k3);
+    var h = foliage_xxh_rotl32(v1, 1u)
+        + foliage_xxh_rotl32(v2, 7u)
+        + foliage_xxh_rotl32(v3, 12u)
+        + foliage_xxh_rotl32(v4, 18u)
+        + 16u;
+    h = h ^ (h >> 15u);
+    h = h * 0x85EBCA77u;
+    h = h ^ (h >> 13u);
+    h = h * 0xC2B2AE3Du;
+    h = h ^ (h >> 16u);
+    return h;
+}
+
+fn hash_u32_unit_f32(h: u32) -> f32 {
+    return f32(h >> 8u) * 0.000000059604644775390625;
+}
+
+fn hash21_u32(qx: i32, qz: i32, salt: u32) -> f32 {
+    return hash_u32_unit_f32(foliage_pcg32(foliage_xxhash32_u4(
+        bitcast<u32>(qx),
+        bitcast<u32>(qz),
+        salt,
+        0x51F7A2E3u,
+    )));
+}
+
+fn hash22_u32(qx: i32, qz: i32, blade_idx: u32, salt: u32) -> vec2<f32> {
+    let hx = foliage_pcg32(foliage_xxhash32_u4(
+        bitcast<u32>(qx),
+        bitcast<u32>(qz),
+        blade_idx,
+        salt,
+    ));
+    let hy = foliage_pcg32(hx ^ 0xA24BAED4u);
+    return vec2<f32>(hash_u32_unit_f32(hx), hash_u32_unit_f32(hy));
+}
+
 fn hash21(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(123.34, 456.21));
-    let d = dot(q, q + 45.32);
-    return fract(d);
+    let qx = i32(floor(p.x * 1024.0));
+    let qz = i32(floor(p.y * 1024.0));
+    return hash21_u32(qx, qz, 0x243F6A88u);
 }
 
 fn hash22(p: vec2<f32>) -> vec2<f32> {
-    let n = sin(dot(p, vec2<f32>(41.0, 289.0)));
-    return fract(vec2<f32>(262144.0, 32768.0) * n);
+    let qx = i32(floor(p.x * 1024.0));
+    let qz = i32(floor(p.y * 1024.0));
+    return hash22_u32(qx, qz, 0u, 0x85A308D3u);
 }
 
 @compute @workgroup_size(64, 1, 1)
 fn foliage_cull_and_generate(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let patch_idx = global_id.x;
     let total_patches = u32(uniforms.clipmap_center.w);
-    if (patch_idx >= total_patches) {
+    if (patch_idx >= total_patches || patch_idx >= arrayLength(&patches)) {
         return;
+    }
+
+    let has_indirect = arrayLength(&draw_indirect_args) >= 4u;
+    if (patch_idx == 0u && has_indirect) {
+        atomicStore(&draw_indirect_args[0], 4u);
+        atomicStore(&draw_indirect_args[2], 0u);
+        atomicStore(&draw_indirect_args[3], 0u);
     }
 
     let cell = patches[patch_idx];
@@ -70,20 +136,30 @@ fn foliage_cull_and_generate(@builtin(global_invocation_id) global_id: vec3<u32>
         return; // Beyond 80m horizon: handled by SGGX terrain shader
     }
 
-    // Megapixel Governor: screen-space solid-angle density clamping
+    // Megapixel Governor: screen-space solid-angle density clamping bounded to the fixed
+    // 16-blade per-patch output stride (`blade_vertices_buf` = `max_patches * 16 * 4`).
+    let max_blades_per_patch = 16u;
     let total_pixels = uniforms.viewport_dim.x * uniforms.viewport_dim.y;
     let max_budget_per_m2 = (total_pixels * 1.5) / (3.14159 * 80.0 * 80.0);
     let distance_clamped = max(dist, 1.0);
     let screen_density_factor = 1.0 / (distance_clamped * distance_clamped);
-    let target_blades = u32(clamp(300.0 * screen_density_factor * 16.0, 2.0, max(max_budget_per_m2, 10.0)));
+    let target_blades = min(
+        u32(clamp(300.0 * screen_density_factor * 16.0, 2.0, max(max_budget_per_m2, 10.0))),
+        max_blades_per_patch,
+    );
 
     let turgor = cell.params.z;
     let height_base = cell.params.x;
     let matted = cell.trample.y;
 
+    // Quantized integer cell coordinates (canonical, cross-GPU deterministic).
+    let qx = i32(floor(patch_pos.x / max(cell_size, 1.0e-4)));
+    let qz = i32(floor(patch_pos.z / max(cell_size, 1.0e-4)));
+
     // Generate Cosserat Bézier blades in caller output buffer
+    var emitted_blades = 0u;
     for (var b = 0u; b < target_blades; b = b + 1u) {
-        let rnd = hash22(vec2<f32>(patch_pos.xz + vec2<f32>(f32(b) * 1.37, f32(b) * 2.89)));
+        let rnd = hash22_u32(qx, qz, b, 0x85A308D3u);
         let blade_root = patch_pos + vec3<f32>(
             (rnd.x - 0.5) * cell_size,
             0.0,
@@ -111,7 +187,7 @@ fn foliage_cull_and_generate(@builtin(global_invocation_id) global_id: vec3<u32>
         }
 
         // Emit 4 vertices along the blade for triangle strip
-        let out_base = (patch_idx * 16u + b) * 4u;
+        let out_base = (patch_idx * max_blades_per_patch + b) * 4u;
         if (out_base + 3u < arrayLength(&blade_vertices)) {
             let width = 0.008 * (1.0 - matted * 0.5);
 
@@ -131,7 +207,13 @@ fn foliage_cull_and_generate(@builtin(global_invocation_id) global_id: vec3<u32>
                 vec4<f32>(final_tip, width * 0.2),
                 vec4<f32>(0.0, 1.0, 0.0, 1.0)
             );
+            emitted_blades = b + 1u;
         }
+    }
+
+    if (emitted_blades > 0u && has_indirect) {
+        let emitted_end = patch_idx * max_blades_per_patch + emitted_blades;
+        atomicMax(&draw_indirect_args[1], emitted_end);
     }
 }
 

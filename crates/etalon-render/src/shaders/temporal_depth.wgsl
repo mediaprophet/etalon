@@ -32,16 +32,34 @@ fn temporal_depth_vs(@builtin(vertex_index) vertex_index: u32) -> @builtin(posit
     return fullscreen_position(vertex_index);
 }
 
+// Mode encoding preserves the 16-byte DepthProducerParams ABI:
+//   inv_width >= 0, inv_height >= 0 => Standard-Z
+//   inv_width <  0, inv_height >= 0 => Reverse-Z finite
+//   inv_width >= 0, inv_height <  0 => Reverse-Z infinite
 @fragment
 fn temporal_depth_fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = (floor(position.xy) + vec2<f32>(0.5, 0.5))
-        * vec2<f32>(depth_params.inv_width, depth_params.inv_height);
+    let rev_z_finite = depth_params.inv_width < 0.0 && depth_params.inv_height >= 0.0;
+    let rev_z_inf = depth_params.inv_width >= 0.0 && depth_params.inv_height < 0.0;
+    let inv_size = vec2<f32>(abs(depth_params.inv_width), abs(depth_params.inv_height));
+    let uv = (floor(position.xy) + vec2<f32>(0.5, 0.5)) * inv_size;
     let depth = textureSampleLevel(scene_depth, depth_sampler, uv, 0.0).r;
-    let range = max(
-        depth_params.far_plane
-            - depth * (depth_params.far_plane - depth_params.near_plane),
-        0.000001
-    );
-    let linear_depth = depth_params.near_plane * depth_params.far_plane / range;
+    let near_p = max(depth_params.near_plane, 0.0001);
+    let far_p = max(depth_params.far_plane, near_p + 0.0001);
+    var linear_depth: f32;
+    if (rev_z_inf) {
+        if (depth <= 0.000001) {
+            linear_depth = far_p;
+        } else {
+            linear_depth = clamp(near_p / clamp(depth, 0.000001, 1.0), near_p, far_p);
+        }
+    } else if (rev_z_finite) {
+        let z = clamp(depth, 0.0, 1.0);
+        let range = max(near_p + z * (far_p - near_p), 0.000001);
+        linear_depth = clamp(near_p * far_p / range, near_p, far_p);
+    } else {
+        let z = clamp(depth, 0.0, 1.0);
+        let range = max(far_p - z * (far_p - near_p), 0.000001);
+        linear_depth = clamp(near_p * far_p / range, near_p, far_p);
+    }
     return vec4<f32>(linear_depth, 0.0, 0.0, 1.0);
 }

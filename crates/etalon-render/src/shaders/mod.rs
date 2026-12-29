@@ -20,6 +20,7 @@ pub const AO_GENERATE_WGSL: &str = include_str!("ao_generate.wgsl");
 pub const AO_TEMPORAL_DENOISE_WGSL: &str = include_str!("ao_temporal_denoise.wgsl");
 pub const TERRAIN_WGSL: &str = concat!(
     include_str!("shadow_receiver.wgsl"),
+    include_str!("terrain_surface_grad.wgsl"),
     include_str!("terrain.wgsl")
 );
 pub const TERRAIN_SHADOW_WGSL: &str = include_str!("terrain_shadow.wgsl");
@@ -94,9 +95,30 @@ pub const MESHLET_CUT_WGSL: &str = include_str!("meshlet_cut.wgsl");
 pub const WIND_FIELD_WGSL: &str = include_str!("wind_field.wgsl");
 pub const FROXEL_VOLUMETRIC_FOG_WGSL: &str = include_str!("froxel_volumetric_fog.wgsl");
 pub const FROXEL_COMPOSITE_WGSL: &str = include_str!("froxel_composite.wgsl");
+pub const BILATERAL_UPSAMPLE_WGSL: &str = include_str!("bilateral_upsample.wgsl");
+pub const PROCEDURAL_NOISE_WGSL: &str = include_str!("procedural_noise.wgsl");
 pub const REFRACTION_GLASS_WGSL: &str = include_str!("refraction_glass.wgsl");
 pub const POST_OPTICS_WGSL: &str = include_str!("post_optics.wgsl");
 pub const AUTO_EXPOSURE_HISTOGRAM_WGSL: &str = include_str!("auto_exposure_histogram.wgsl");
+pub const QUANTIZED_VERTEX_DEQUANT_WGSL: &str = include_str!("quantized_vertex_dequant.wgsl");
+pub const PROCEDURAL_SCATTER_WGSL: &str = include_str!("procedural_scatter.wgsl");
+pub const EMISSIVE_LTC_NPR_WGSL: &str = include_str!("emissive_ltc_npr.wgsl");
+pub const VOLUMETRIC_CLOUDS_4D_WGSL: &str = include_str!("volumetric_clouds_4d.wgsl");
+pub const PLANAR_REFLECTION_WGSL: &str = include_str!("planar_reflection.wgsl");
+pub const BOTANICAL_OPTICS_WGSL: &str = include_str!("botanical_optics.wgsl");
+pub const OCTAHEDRAL_IMPOSTOR_WGSL: &str = include_str!("octahedral_impostor.wgsl");
+pub const HYDROLOGY_FFT_SURF_WGSL: &str = include_str!("hydrology_fft_surf.wgsl");
+pub const CAMERA_WATERLINE_MENISCUS_WGSL: &str = include_str!("camera_waterline_meniscus.wgsl");
+pub const WEATHER_OIT_OPTICS_WGSL: &str = include_str!("weather_oit_optics.wgsl");
+pub const QMSH_V2_UNPACK_WGSL: &str = include_str!("qmsh_v2_unpack.wgsl");
+pub const MEGALIGHTS_RESTIR_DI_WGSL: &str = include_str!("megalights_restir_di.wgsl");
+pub const VISBUFFER_VSM_RC_WGSL: &str = include_str!("visbuffer_vsm_rc.wgsl");
+pub const OROGRAPHIC_GEOLOGY_PYRO_WGSL: &str = include_str!("orographic_geology_pyro.wgsl");
+pub const CHARACTER_HAIR_CLOTH_DQS_WGSL: &str = include_str!("character_hair_cloth_dqs.wgsl");
+pub const NTC_GS_AUTODIFF_WGSL: &str = include_str!("ntc_gs_autodiff.wgsl");
+pub const SPECTRAL_STOKES_FDTD_4D_WGSL: &str = include_str!("spectral_stokes_fdtd_4d.wgsl");
+pub const ASTRO_AURORA_DIAG_LENSES_WGSL: &str = include_str!("astro_aurora_diag_lenses.wgsl");
+pub const XR_VRS_PROJECTIONS_WGSL: &str = include_str!("xr_vrs_projections.wgsl");
 
 pub fn etalon_render_wesl_registry(
 ) -> Result<etalon_wgsl_forge::WeslModuleRegistry, etalon_wgsl_forge::WeslError> {
@@ -114,4 +136,146 @@ pub fn etalon_render_wesl_registry(
 mod emf_tests {
     include!("emf_tests_abi.rs");
     include!("emf_tests_webgl2.rs");
+}
+
+#[cfg(test)]
+mod r1b_shader_tests {
+    use super::{
+        BILATERAL_UPSAMPLE_WGSL, FROXEL_COMPOSITE_WGSL, MESH_WEBGL2_FAST_WGSL, MESH_WGSL,
+    };
+
+    fn validate_prism(name: &str, src: &str) -> (prism::Module, prism::valid::ModuleInfo) {
+        let module = prism::front::wgsl::parse_str(src).unwrap_or_else(|e| {
+            panic!("WGSL parse failed for `{name}`:\n{}", e.emit_to_string(src))
+        });
+        let info = prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("Prism validation failed for `{name}`: {e:?}"));
+        (module, info)
+    }
+
+    #[test]
+    fn bilateral_upsample_and_froxel_composite_validate_wgsl_spirv_and_webgl2() {
+        for (name, src, vs_ep, fs_ep) in [
+            (
+                "bilateral_upsample",
+                BILATERAL_UPSAMPLE_WGSL,
+                "vs_bilateral_upsample",
+                "fs_bilateral_upsample",
+            ),
+            (
+                "froxel_composite",
+                FROXEL_COMPOSITE_WGSL,
+                "vs_froxel_composite",
+                "fs_froxel_composite",
+            ),
+        ] {
+            let (module, info) = validate_prism(name, src);
+            let spv = prism::back::spv::write_vec(
+                &module,
+                &info,
+                &prism::back::spv::Options::default(),
+                None,
+            )
+            .unwrap_or_else(|e| panic!("SPIR-V emission failed for `{name}`: {e:?}"));
+            assert!(!spv.is_empty());
+
+            let vs = crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300(
+                src,
+                vs_ep,
+                prism::ShaderStage::Vertex,
+            )
+            .unwrap_or_else(|e| panic!("WebGL2 VS failed for `{name}`: {e:?}"));
+            let fs = crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300(
+                src,
+                fs_ep,
+                prism::ShaderStage::Fragment,
+            )
+            .unwrap_or_else(|e| panic!("WebGL2 FS failed for `{name}`: {e:?}"));
+            assert!(vs.source.contains("#version 300 es"));
+            assert!(fs.source.contains("#version 300 es"));
+        }
+
+        let (fc_mod, _) = validate_prism("froxel_composite", FROXEL_COMPOSITE_WGSL);
+        let (_, cp_ty) = fc_mod
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("FroxelCompositeParams"))
+            .expect("FroxelCompositeParams struct required");
+        let prism::TypeInner::Struct { span, .. } = cp_ty.inner else {
+            panic!("FroxelCompositeParams must be struct");
+        };
+        assert_eq!(span, 32);
+
+        let (bu_mod, _) = validate_prism("bilateral_upsample", BILATERAL_UPSAMPLE_WGSL);
+        let (_, bu_ty) = bu_mod
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("BilateralUpsampleUniform"))
+            .expect("BilateralUpsampleUniform struct required");
+        let prism::TypeInner::Struct { span, .. } = bu_ty.inner else {
+            panic!("BilateralUpsampleUniform must be struct");
+        };
+        assert_eq!(span, 64);
+    }
+
+    #[test]
+    fn decision7_mesh_group1_svt_and_webgl2_array_validate_in_prism() {
+        let (mesh_mod, mesh_info) = validate_prism("mesh", MESH_WGSL);
+        let constants = prism::back::PipelineConstants::default();
+        let (lowered, lowered_info) = prism::back::pipeline_constants::process_overrides(
+            &mesh_mod, &mesh_info, None, &constants,
+        )
+        .expect("mesh override lowering");
+        let spv = prism::back::spv::write_vec(
+            &lowered,
+            &lowered_info,
+            &prism::back::spv::Options::default(),
+            None,
+        )
+        .expect("mesh SPIR-V");
+        assert!(!spv.is_empty());
+
+        let has_svt_ind = mesh_mod.global_variables.iter().any(|(_, v)| {
+            v.name.as_deref() == Some("svt_indirection_map")
+                && v.binding == Some(prism::ResourceBinding { group: 1, binding: 3 })
+        });
+        let has_svt_atlas = mesh_mod.global_variables.iter().any(|(_, v)| {
+            v.name.as_deref() == Some("svt_physical_atlas_map")
+                && v.binding == Some(prism::ResourceBinding { group: 1, binding: 4 })
+        });
+        let has_svt_samp = mesh_mod.global_variables.iter().any(|(_, v)| {
+            v.name.as_deref() == Some("svt_atlas_sampler")
+                && v.binding == Some(prism::ResourceBinding { group: 1, binding: 5 })
+        });
+        let has_emissive = mesh_mod.global_variables.iter().any(|(_, v)| {
+            v.name.as_deref() == Some("emissive_map")
+                && v.binding == Some(prism::ResourceBinding { group: 2, binding: 5 })
+        });
+        assert!(has_svt_ind && has_svt_atlas && has_svt_samp && has_emissive);
+        assert!(
+            MESH_WGSL.contains("!svt_enabled && material.texture_flags_extra.x") == false,
+            "emissive_map sampling must not be blocked when SVT is enabled"
+        );
+
+        let (gl_mod, _) = validate_prism("mesh_webgl2_fast", MESH_WEBGL2_FAST_WGSL);
+        let has_mat_array = gl_mod.global_variables.iter().any(|(_, v)| {
+            v.name.as_deref() == Some("material_array_map")
+                && v.binding == Some(prism::ResourceBinding { group: 2, binding: 1 })
+        });
+        assert!(has_mat_array);
+        let gl_fs = crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300(
+            MESH_WEBGL2_FAST_WGSL,
+            "fragment_main",
+            prism::ShaderStage::Fragment,
+        )
+        .expect("mesh_webgl2_fast FS WebGL2 ES 3.00");
+        assert!(gl_fs.source.contains("#version 300 es"));
+        assert!(gl_fs.source.contains("sampler2DArray"));
+        assert!(MESH_WEBGL2_FAST_WGSL.contains("gl_srgb_to_linear(s.rgb)"));
+        assert!(MESH_WEBGL2_FAST_WGSL.contains("gl_srgb_to_linear(es) * emissive_scale"));
+    }
 }

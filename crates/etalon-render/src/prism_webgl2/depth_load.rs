@@ -78,8 +78,8 @@ fn find_depth_load_only_globals(module: &Module) -> BTreeSet<Handle<GlobalVariab
     }
 
     let mut loaded = BTreeSet::new();
-    let mut sampled = BTreeSet::new();
-    let scan = |func: &Function, loaded: &mut BTreeSet<_>, sampled: &mut BTreeSet<_>| {
+    let mut excluded = BTreeSet::new();
+    let scan = |func: &Function, loaded: &mut BTreeSet<_>, excluded: &mut BTreeSet<_>| {
         for (_, expr) in func.expressions.iter() {
             match *expr {
                 Expression::ImageLoad { image, .. } => {
@@ -92,23 +92,62 @@ fn find_depth_load_only_globals(module: &Module) -> BTreeSet<Handle<GlobalVariab
                 Expression::ImageSample { image, .. } => {
                     if let Expression::GlobalVariable(gv) = func.expressions[image] {
                         if depth_globals.contains(&gv) {
-                            sampled.insert(gv);
+                            excluded.insert(gv);
                         }
                     }
                 }
                 _ => {}
             }
         }
+        scan_block_calls(&func.body, func, &depth_globals, excluded);
     };
 
     for (_, func) in module.functions.iter() {
-        scan(func, &mut loaded, &mut sampled);
+        scan(func, &mut loaded, &mut excluded);
     }
     for ep in &module.entry_points {
-        scan(&ep.function, &mut loaded, &mut sampled);
+        scan(&ep.function, &mut loaded, &mut excluded);
     }
 
-    loaded.difference(&sampled).copied().collect()
+    loaded.difference(&excluded).copied().collect()
+}
+
+fn scan_block_calls(
+    block: &Block,
+    func: &Function,
+    depth_globals: &BTreeSet<Handle<GlobalVariable>>,
+    excluded: &mut BTreeSet<Handle<GlobalVariable>>,
+) {
+    for stmt in block.iter() {
+        match stmt {
+            Statement::Call { arguments, .. } => {
+                for &arg in arguments {
+                    if let Expression::GlobalVariable(gv) = func.expressions[arg] {
+                        if depth_globals.contains(&gv) {
+                            excluded.insert(gv);
+                        }
+                    }
+                }
+            }
+            Statement::Block(inner) => scan_block_calls(inner, func, depth_globals, excluded),
+            Statement::If { accept, reject, .. } => {
+                scan_block_calls(accept, func, depth_globals, excluded);
+                scan_block_calls(reject, func, depth_globals, excluded);
+            }
+            Statement::Switch { cases, .. } => {
+                for case in cases {
+                    scan_block_calls(&case.body, func, depth_globals, excluded);
+                }
+            }
+            Statement::Loop {
+                body, continuing, ..
+            } => {
+                scan_block_calls(body, func, depth_globals, excluded);
+                scan_block_calls(continuing, func, depth_globals, excluded);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn rewrite_function_depth_loads(func: &mut Function, globals: &BTreeSet<Handle<GlobalVariable>>) {
@@ -152,6 +191,17 @@ fn rewrite_function_depth_loads(func: &mut Function, globals: &BTreeSet<Handle<G
         }
     }
 
+    for (_, local) in func.local_variables.iter_mut() {
+        if let Some(init) = local.init.as_mut() {
+            remap_handle(init, &old_to_use);
+        }
+    }
+    let old_named = std::mem::take(&mut func.named_expressions);
+    for (old_h, name) in old_named {
+        if let Some(&new_h) = old_to_use.get(&old_h) {
+            func.named_expressions.insert(new_h, name);
+        }
+    }
     let mut body = std::mem::take(&mut func.body);
     rewrite_block(&mut body, &old_to_use, &old_to_raw);
     func.body = body;
@@ -429,10 +479,13 @@ fn rewrite_block(
                 mut pointer,
                 fun,
                 mut value,
-                result,
+                mut result,
             } => {
                 remap_handle(&mut pointer, remap);
                 remap_handle(&mut value, remap);
+                if let Some(r) = result.as_mut() {
+                    remap_handle(r, old_to_raw);
+                }
                 block.push(
                     Statement::Atomic {
                         pointer,
@@ -469,18 +522,22 @@ fn rewrite_block(
             }
             Statement::WorkGroupUniformLoad {
                 mut pointer,
-                result,
+                mut result,
             } => {
                 remap_handle(&mut pointer, remap);
+                remap_handle(&mut result, old_to_raw);
                 block.push(Statement::WorkGroupUniformLoad { pointer, result }, span);
             }
             Statement::Call {
                 function,
                 mut arguments,
-                result,
+                mut result,
             } => {
                 for a in &mut arguments {
                     remap_handle(a, remap);
+                }
+                if let Some(r) = result.as_mut() {
+                    remap_handle(r, old_to_raw);
                 }
                 block.push(
                     Statement::Call {
@@ -504,9 +561,10 @@ fn rewrite_block(
                 block.push(Statement::RayQuery { query, fun }, span);
             }
             Statement::SubgroupBallot {
-                result,
+                mut result,
                 mut predicate,
             } => {
+                remap_handle(&mut result, old_to_raw);
                 if let Some(e) = predicate.as_mut() {
                     remap_handle(e, remap);
                 }
@@ -515,9 +573,10 @@ fn rewrite_block(
             Statement::SubgroupGather {
                 mut mode,
                 mut argument,
-                result,
+                mut result,
             } => {
                 remap_handle(&mut argument, remap);
+                remap_handle(&mut result, old_to_raw);
                 match &mut mode {
                     GatherMode::Broadcast(idx) | GatherMode::Shuffle(idx) => {
                         remap_handle(idx, remap);
@@ -544,9 +603,10 @@ fn rewrite_block(
                 op,
                 collective_op,
                 mut argument,
-                result,
+                mut result,
             } => {
                 remap_handle(&mut argument, remap);
+                remap_handle(&mut result, old_to_raw);
                 block.push(
                     Statement::SubgroupCollectiveOperation {
                         op,
@@ -568,5 +628,50 @@ fn rewrite_block(
             }
             other => block.push(other, span),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_global_passed_to_helper_call_is_excluded() {
+        let src = r#"
+@group(0) @binding(0) var scene_depth: texture_depth_2d;
+
+fn helper(tex: texture_depth_2d, px: vec2<i32>) -> f32 {
+    return textureLoad(tex, px, 0);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(pos.xy);
+    var d = textureLoad(scene_depth, px, 0);
+    if (d > 0.0) {
+        d = helper(scene_depth, px);
+    }
+    return vec4<f32>(d, 0.0, 0.0, 1.0);
+}
+"#;
+        let module = prism::front::wgsl::parse_str(src).expect("parse wgsl");
+        let lowered = lower_depth_texture_loads(&module);
+        assert!(matches!(lowered, Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn depth_global_load_only_is_rewritten() {
+        let src = r#"
+@group(0) @binding(0) var scene_depth: texture_depth_2d;
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let d = textureLoad(scene_depth, vec2<i32>(pos.xy), 0);
+    return vec4<f32>(d, 0.0, 0.0, 1.0);
+}
+"#;
+        let module = prism::front::wgsl::parse_str(src).expect("parse wgsl");
+        let lowered = lower_depth_texture_loads(&module);
+        assert!(matches!(lowered, Cow::Owned(_)));
     }
 }

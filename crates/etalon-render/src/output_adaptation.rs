@@ -367,6 +367,7 @@ pub struct OutputAdaptationPrismReport {
 /// WebGL2 `glsl-out` ES 3.00 (`vs_output_adaptation` & `fs_output_adaptation`), and host POD layout.
 pub fn validate_output_adaptation_shader_prism(
 ) -> Result<OutputAdaptationPrismReport, OutputAdaptationValidationError> {
+    #[allow(unused_mut)]
     let mut multi_cfg = etalon_wgsl_forge::MultiBackendValidationConfig::default();
     #[cfg(target_arch = "wasm32")]
     {

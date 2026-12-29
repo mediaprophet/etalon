@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 // Multi-layer height-blended PBR terrain splatting with automatic world-space triplanar cliff
 // projection, shoreline wetness modulation, and projected world-space decals (WP-SOTA-09).
 //
@@ -152,7 +153,7 @@ struct VertexOut {
 struct LayerSample {
     albedo: vec3<f32>,
     height: f32,
-    world_normal: vec3<f32>,
+    surf_grad: vec3<f32>,
     orm: vec3<f32>,
 };
 
@@ -170,7 +171,7 @@ fn vertex_main(
 ) -> VertexOut {
     let world = (model * vec4<f32>(position, 1.0)).xyz;
     let n_mat = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
-    let world_n = normalize(n_mat * normal);
+    let world_n = tsg_safe_normalize(n_mat * normal);
     let forward = vec3<f32>(
         -sin(camera.yaw) * cos(camera.pitch),
         -sin(camera.pitch),
@@ -197,8 +198,8 @@ fn whiteout_world_normal_y(t_y: vec3<f32>, geo_n: vec3<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(n_xz.x, abs(t_y.z) * geo_n.y, n_xz.y));
 }
 
-// Samples one terrain layer with automatic planar vs world-space triplanar projection
-// using precomputed screen-space world derivatives (100% uniform-control-flow safe).
+// Samples one terrain layer with optional stochastic hex-tiling on planar XZ,
+// automatic triplanar cliff projection, and Mikkelsen surface-gradient normals.
 fn sample_terrain_layer(
     layer_idx: u32,
     world_pos: vec3<f32>,
@@ -206,29 +207,66 @@ fn sample_terrain_layer(
     wp_dy: vec3<f32>,
     geo_n: vec3<f32>,
     tri_weights: vec3<f32>,
-    use_triplanar: f32
+    use_triplanar: f32,
+    use_hex: bool
 ) -> LayerSample {
     let lp = terrain.layers[layer_idx];
     let scale = max(lp.scale_and_height.x, 0.01);
     let li = i32(layer_idx);
 
-    // Top-down XZ planar sample
     let uv_y = world_pos.xz * scale;
     let ddx_y = wp_dx.xz * scale;
     let ddy_y = wp_dy.xz * scale;
-    let alb_y = textureSampleGrad(terrain_albedo_array, terrain_repeat_sampler, uv_y, li, ddx_y, ddy_y);
-    let nrm_y_t = unpack_tangent_normal(
-        textureSampleGrad(terrain_normal_array, terrain_repeat_sampler, uv_y, li, ddx_y, ddy_y)
-    );
-    let orm_y = textureSampleGrad(terrain_orm_array, terrain_repeat_sampler, uv_y, li, ddx_y, ddy_y).rgb;
-    let world_n_y = whiteout_world_normal_y(nrm_y_t, geo_n);
+
+    var alb_y = vec4<f32>(0.0);
+    var orm_y = vec3<f32>(0.0);
+    var sg_y = vec3<f32>(0.0);
+
+    if (use_hex && use_triplanar < 0.5) {
+        let ht = hex_tile_weights_and_uvs(uv_y, layer_idx * 1973u + 17u);
+        let ddx0 = tsg_rot2(ddx_y, ht.rot0);
+        let ddy0 = tsg_rot2(ddy_y, ht.rot0);
+        let ddx1 = tsg_rot2(ddx_y, ht.rot1);
+        let ddy1 = tsg_rot2(ddy_y, ht.rot1);
+        let ddx2 = tsg_rot2(ddx_y, ht.rot2);
+        let ddy2 = tsg_rot2(ddy_y, ht.rot2);
+
+        let a0 = textureSampleGrad(terrain_albedo_array, terrain_repeat_sampler, ht.uv0, li, ddx0, ddy0);
+        let a1 = textureSampleGrad(terrain_albedo_array, terrain_repeat_sampler, ht.uv1, li, ddx1, ddy1);
+        let a2 = textureSampleGrad(terrain_albedo_array, terrain_repeat_sampler, ht.uv2, li, ddx2, ddy2);
+
+        let o0 = textureSampleGrad(terrain_orm_array, terrain_repeat_sampler, ht.uv0, li, ddx0, ddy0).rgb;
+        let o1 = textureSampleGrad(terrain_orm_array, terrain_repeat_sampler, ht.uv1, li, ddx1, ddy1).rgb;
+        let o2 = textureSampleGrad(terrain_orm_array, terrain_repeat_sampler, ht.uv2, li, ddx2, ddy2).rgb;
+
+        let n0 = unpack_tangent_normal(textureSampleGrad(terrain_normal_array, terrain_repeat_sampler, ht.uv0, li, ddx0, ddy0));
+        let n1 = unpack_tangent_normal(textureSampleGrad(terrain_normal_array, terrain_repeat_sampler, ht.uv1, li, ddx1, ddy1));
+        let n2 = unpack_tangent_normal(textureSampleGrad(terrain_normal_array, terrain_repeat_sampler, ht.uv2, li, ddx2, ddy2));
+
+        let g0 = surface_gradient_planar_y(vec3<f32>(tsg_unrot2(n0.xy, ht.rot0), n0.z), geo_n);
+        let g1 = surface_gradient_planar_y(vec3<f32>(tsg_unrot2(n1.xy, ht.rot1), n1.z), geo_n);
+        let g2 = surface_gradient_planar_y(vec3<f32>(tsg_unrot2(n2.xy, ht.rot2), n2.z), geo_n);
+
+        alb_y = vec4<f32>(
+            hex_variance_blend_vec3(a0.rgb, a1.rgb, a2.rgb, ht.weights),
+            hex_variance_blend_f32(a0.a, a1.a, a2.a, ht.weights)
+        );
+        orm_y = hex_variance_blend_vec3(o0, o1, o2, ht.weights);
+        sg_y = blend_surface_gradients(blend_surface_gradients(g0, ht.weights.x, g1, ht.weights.y), 1.0, g2, ht.weights.z);
+    } else {
+        alb_y = textureSampleGrad(terrain_albedo_array, terrain_repeat_sampler, uv_y, li, ddx_y, ddy_y);
+        let nrm_y_t = unpack_tangent_normal(
+            textureSampleGrad(terrain_normal_array, terrain_repeat_sampler, uv_y, li, ddx_y, ddy_y)
+        );
+        orm_y = textureSampleGrad(terrain_orm_array, terrain_repeat_sampler, uv_y, li, ddx_y, ddy_y).rgb;
+        sg_y = surface_gradient_planar_y(nrm_y_t, geo_n);
+    }
 
     var albedo_h = alb_y;
     var orm = orm_y;
-    var world_n = world_n_y;
+    var surf_grad = sg_y;
 
     if (use_triplanar > 0.02) {
-        // X-facing cliff (ZY plane)
         let uv_x = world_pos.zy * scale;
         let ddx_x = wp_dx.zy * scale;
         let ddy_x = wp_dy.zy * scale;
@@ -237,10 +275,8 @@ fn sample_terrain_layer(
             textureSampleGrad(terrain_normal_array, terrain_repeat_sampler, uv_x, li, ddx_x, ddy_x)
         );
         let orm_x = textureSampleGrad(terrain_orm_array, terrain_repeat_sampler, uv_x, li, ddx_x, ddy_x).rgb;
-        let tn_x = vec3<f32>(nrm_x_t.x + geo_n.z, nrm_x_t.y + geo_n.y, abs(nrm_x_t.z) * geo_n.x);
-        let world_n_x = vec3<f32>(tn_x.z, tn_x.y, tn_x.x);
+        let sg_x = surface_gradient_triplanar_x(nrm_x_t, geo_n);
 
-        // Z-facing cliff (XY plane)
         let uv_z = world_pos.xy * scale;
         let ddx_z = wp_dx.xy * scale;
         let ddy_z = wp_dy.xy * scale;
@@ -249,15 +285,20 @@ fn sample_terrain_layer(
             textureSampleGrad(terrain_normal_array, terrain_repeat_sampler, uv_z, li, ddx_z, ddy_z)
         );
         let orm_z = textureSampleGrad(terrain_orm_array, terrain_repeat_sampler, uv_z, li, ddx_z, ddy_z).rgb;
-        let world_n_z = vec3<f32>(nrm_z_t.x + geo_n.x, nrm_z_t.y + geo_n.y, abs(nrm_z_t.z) * geo_n.z);
+        let sg_z = surface_gradient_triplanar_z(nrm_z_t, geo_n);
 
         let tri_alb = alb_x * tri_weights.x + alb_y * tri_weights.y + alb_z * tri_weights.z;
         let tri_orm = orm_x * tri_weights.x + orm_y * tri_weights.y + orm_z * tri_weights.z;
-        let tri_n = normalize(world_n_x * tri_weights.x + world_n_y * tri_weights.y + world_n_z * tri_weights.z);
+        let tri_sg = blend_surface_gradients(
+            blend_surface_gradients(sg_x, tri_weights.x, sg_y, tri_weights.y),
+            1.0,
+            sg_z,
+            tri_weights.z
+        );
 
         albedo_h = mix(alb_y, tri_alb, use_triplanar);
         orm = mix(orm_y, tri_orm, use_triplanar);
-        world_n = normalize(mix(world_n_y, tri_n, use_triplanar));
+        surf_grad = blend_surface_gradients(sg_y, 1.0 - use_triplanar, tri_sg, use_triplanar);
     }
 
     let tinted = albedo_h.rgb * lp.tint_and_roughness.rgb;
@@ -267,7 +308,7 @@ fn sample_terrain_layer(
         clamp(orm.y * lp.tint_and_roughness.w, 0.045, 1.0),
         clamp(orm.z, 0.0, 1.0)
     );
-    return LayerSample(tinted, height, world_n, scaled_orm);
+    return LayerSample(tinted, height, surf_grad, scaled_orm);
 }
 
 fn decode_oct_normal(rg: vec2<f32>) -> vec3<f32> {
@@ -291,7 +332,7 @@ fn gtao_multi_bounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
 }
 
 fn screen_space_gtao_sample(position: vec4<f32>, normal: vec3<f32>, depth: f32) -> GtaoSample {
-    let n = normalize(normal);
+    let n = tsg_safe_normalize(normal);
     if (dynamic_ao.params.w < 0.5 || dynamic_ao.camera_forward.w != AODEPTH_LOG1P_BA16) {
         return GtaoSample(1.0, n, 1.0);
     }
@@ -316,7 +357,7 @@ fn screen_space_gtao_sample(position: vec4<f32>, normal: vec3<f32>, depth: f32) 
             let wx = select(1.0 - fraction.x, fraction.x, x == 1);
             let wy = select(1.0 - fraction.y, fraction.y, y == 1);
             let bilateral = exp(-abs(stored_depth - depth) * 96.0)
-                * pow(max(dot(n, stored_normal), 0.0), 16.0);
+                * pow(max(dot(n, stored_normal), 1.0e-6), 16.0);
             let weight = wx * wy * bilateral;
             vis_total += ao_texel.r * weight;
             cs_total += ao_texel.a * weight;
@@ -330,8 +371,9 @@ fn screen_space_gtao_sample(position: vec4<f32>, normal: vec3<f32>, depth: f32) 
     let inv_w = 1.0 / total_weight;
     let vis = clamp(vis_total * inv_w, 0.0, 1.0);
     let cs = clamp(cs_total * inv_w, 0.0, 1.0);
-    let raw_bent = select(n, normalize(bent_total), dot(bent_total, bent_total) > 1e-6);
-    let bent = normalize(mix(n, raw_bent, 0.75));
+    let bent_len2 = dot(bent_total, bent_total);
+    let raw_bent = select(n, bent_total * inverseSqrt(max(bent_len2, 1e-6)), bent_len2 > 1e-6);
+    let bent = tsg_safe_normalize(mix(n, raw_bent, 0.75));
     return GtaoSample(vis, bent, cs);
 }
 
@@ -489,7 +531,7 @@ fn eval_ggx_brdf_radiance(
     let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
     let g_v = ndotv / (ndotv * (1.0 - k) + k);
     let g_l = ndotl / (ndotl * (1.0 - k) + k);
-    let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdoth, 5.0);
+    let f = f0 + (vec3<f32>(1.0) - f0) * pow(max(1.0 - vdoth, 1.0e-6), 5.0);
     let spec = d_ggx * g_v * g_l * f / max(4.0 * ndotv * ndotl, 1e-4);
     let diff = (vec3<f32>(1.0) - f) * base * ((1.0 - metallic) / 3.14159265);
     return (diff + spec) * ndotl;
@@ -505,14 +547,14 @@ fn sample_local_shadow_atlas(
 ) -> f32 {
     let slot_count = min(u32(round(local_shadow_uniform.atlas_params.x)), 8u);
     var found = false;
-    var slot = local_shadow_uniform.slots[0];
+    var found_idx = 0u;
     for (var s = 0u; s < 8u; s = s + 1u) {
         if (s >= slot_count) { break; }
-        let candidate = local_shadow_uniform.slots[s];
-        let c_light = u32(round(candidate.light_and_bias_params.x));
-        let c_face = u32(round(candidate.light_and_bias_params.y));
+        let lb = local_shadow_uniform.slots[s].light_and_bias_params;
+        let c_light = u32(round(lb.x));
+        let c_face = u32(round(lb.y));
         if (c_light == light_idx && c_face == face_idx) {
-            slot = candidate;
+            found_idx = s;
             found = true;
             break;
         }
@@ -522,7 +564,7 @@ fn sample_local_shadow_atlas(
     }
     let ndotl = max(dot(normal, light_dir), 0.0);
     let normal_bias = local_shadow_uniform.atlas_params.w * (1.0 + 1.5 * (1.0 - ndotl));
-    let clip = slot.light_view_projection * vec4<f32>(world_pos + normal * normal_bias, 1.0);
+    let clip = local_shadow_uniform.slots[found_idx].light_view_projection * vec4<f32>(world_pos + normal * normal_bias, 1.0);
     if (clip.w <= 1e-5) {
         return 1.0;
     }
@@ -534,10 +576,10 @@ fn sample_local_shadow_atlas(
     if (any(local_uv <= vec2<f32>(0.002)) || any(local_uv >= vec2<f32>(0.998))) {
         return 1.0;
     }
-    let rect = slot.atlas_uv_rect;
+    let rect = local_shadow_uniform.slots[found_idx].atlas_uv_rect;
     let inv_atlas = local_shadow_uniform.atlas_params.y;
     let pcf_r = local_shadow_uniform.atlas_params.z * inv_atlas;
-    let depth_bias = slot.light_and_bias_params.z * (1.0 + 2.0 * (1.0 - ndotl));
+    let depth_bias = local_shadow_uniform.slots[found_idx].light_and_bias_params.z * (1.0 + 2.0 * (1.0 - ndotl));
     let cmp_z = clamp(ndc.z - depth_bias, 0.0, 1.0);
     let uv_min = rect.xy + vec2<f32>(inv_atlas * 1.5);
     let uv_max = rect.xy + rect.zw - vec2<f32>(inv_atlas * 1.5);
@@ -595,10 +637,10 @@ fn evaluate_clustered_lights(
             let light = scene_lights.lights[light_idx];
             let ltype = u32(round(light.direction_type.w));
             if (ltype == 0u) {
-                let l_dir = normalize(-light.direction_type.xyz);
+                let l_dir = tsg_safe_normalize(light.direction_type.xyz);
                 let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
                 accum += brdf * light.color_intensity.rgb * light.color_intensity.w;
-            } else {
+            } else if (ltype == 1u || ltype == 2u) {
                 let to_l = light.position_radius.xyz - world_pos;
                 let dist = length(to_l);
                 let radius = max(light.position_radius.w, 0.05);
@@ -606,9 +648,9 @@ fn evaluate_clustered_lights(
                 let l_dir = to_l / max(dist, 1e-5);
                 let ratio = dist / radius;
                 let win = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
-                var atten = (win * win) / (dist * dist + 0.25);
+                var atten = (win * win) / (dist * dist + 1.0);
                 if (ltype == 2u) {
-                    let spot_dir = normalize(light.direction_type.xyz);
+                    let spot_dir = tsg_safe_normalize(light.direction_type.xyz);
                     let cos_ang = dot(-l_dir, spot_dir);
                     let cone = clamp((cos_ang - light.shape_or_cone.y)
                         / max(light.shape_or_cone.x - light.shape_or_cone.y, 1e-4), 0.0, 1.0);
@@ -616,7 +658,7 @@ fn evaluate_clustered_lights(
                 }
                 if (atten > 1e-5) {
                     var local_vis = 1.0;
-                    if (light.shape_or_cone.w > 0.5 && (ltype == 1u || ltype == 2u)) {
+                    if (light.shape_or_cone.z > 0.5 && local_shadow_uniform.atlas_params.x > 0.5) {
                         var face_idx = 0u;
                         if (ltype == 1u) {
                             let fl = -l_dir;
@@ -634,6 +676,8 @@ fn evaluate_clustered_lights(
                     let brdf = eval_ggx_brdf_radiance(n, view_dir, l_dir, base, metallic, roughness, f0, ndotv);
                     accum += brdf * light.color_intensity.rgb * (light.color_intensity.w * atten * local_vis);
                 }
+            } else {
+                continue;
             }
         }
     }
@@ -654,7 +698,7 @@ fn apply_atmosphere(rgb: vec3<f32>, world_position: vec3<f32>, sun_dir: vec3<f32
     let transmittance = exp(-height_density * distance);
     let fog_amount = clamp(1.0 - transmittance, 0.0, atmosphere.height.z);
     let sun_align = max(dot(view_ray, sun_dir), 0.0);
-    let mie_glow = vec3<f32>(1.18, 0.92, 0.66) * (pow(sun_align, 6.0) * 0.45);
+    let mie_glow = vec3<f32>(1.18, 0.92, 0.66) * (pow(max(sun_align, 1.0e-6), 6.0) * 0.45);
     let aerial_color = atmosphere.fog_color_density.rgb + mie_glow;
     return mix(rgb, aerial_color, fog_amount);
 }
@@ -664,7 +708,7 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
     // Compute derivatives in uniform control flow once for all triplanar/shadow sampling.
     let wp_dx = dpdx(input.world_position);
     let wp_dy = dpdy(input.world_position);
-    let geo_n = normalize(input.world_normal);
+    let geo_n = tsg_safe_normalize(input.world_normal);
 
     let layer_count = clamp(u32(round(terrain.params0.x)), 1u, 8u);
     let blend_depth = max(terrain.params0.y, 0.02);
@@ -710,12 +754,14 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
     }
 
     // World-space triplanar axis weights pow(|N|, sharpness).
-    let sharp = clamp(terrain.params2.w, 1.0, 12.0);
+    // Positive params2.w enables stochastic hex-tiling on planar XZ; negative disables it.
+    let hex_enabled = terrain.params2.w > 0.0;
+    let sharp = clamp(abs(terrain.params2.w), 1.0, 12.0);
     let tri_pow = pow(max(abs(geo_n), vec3<f32>(1e-4)), vec3<f32>(sharp));
     let tri_weights = tri_pow / max(tri_pow.x + tri_pow.y + tri_pow.z, 1e-5);
 
     var layer_albedos: array<vec3<f32>, 8>;
-    var layer_normals: array<vec3<f32>, 8>;
+    var layer_sgs: array<vec3<f32>, 8>;
     var layer_orms: array<vec3<f32>, 8>;
     var layer_heights: array<f32, 8>;
     var max_score = -1e9;
@@ -723,7 +769,7 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
     for (var i = 0u; i < 8u; i = i + 1u) {
         if (i >= layer_count || splat_w[i] <= 0.001) {
             layer_albedos[i] = vec3<f32>(0.0);
-            layer_normals[i] = geo_n;
+            layer_sgs[i] = vec3<f32>(0.0);
             layer_orms[i] = vec3<f32>(1.0, 0.85, 0.0);
             layer_heights[i] = 0.0;
             continue;
@@ -736,18 +782,19 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
             wp_dy,
             geo_n,
             tri_weights,
-            tri_blend
+            tri_blend,
+            hex_enabled
         );
         layer_albedos[i] = sampled.albedo;
-        layer_normals[i] = sampled.world_normal;
+        layer_sgs[i] = sampled.surf_grad;
         layer_orms[i] = sampled.orm;
         layer_heights[i] = sampled.height;
         max_score = max(max_score, sampled.height + splat_w[i]);
     }
 
-    // Height-blended combination (crisp physical micro-relief transitions instead of muddy alpha fades).
+    // Height-blended combination in Mikkelsen surface-gradient space.
     var base = vec3<f32>(0.0);
-    var n_accum = vec3<f32>(0.0);
+    var sg_accum = vec3<f32>(0.0);
     var orm_accum = vec3<f32>(0.0);
     var height_accum = 0.0;
     var hw_sum = 0.0;
@@ -760,7 +807,7 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
         let hw = max((layer_heights[i] + splat_w[i]) - score_floor, 0.0);
         if (hw > 0.0) {
             base += layer_albedos[i] * hw;
-            n_accum += layer_normals[i] * hw;
+            sg_accum = blend_surface_gradients(sg_accum, 1.0, layer_sgs[i], hw);
             orm_accum += layer_orms[i] * hw;
             height_accum += layer_heights[i] * hw;
             hw_sum += hw;
@@ -768,13 +815,13 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
     }
     let inv_hw = 1.0 / max(hw_sum, 1e-5);
     base *= inv_hw;
-    var n = select(geo_n, normalize(n_accum), dot(n_accum, n_accum) > 1e-6);
+    var surf_grad = sg_accum * inv_hw;
     var baked_ao = clamp(orm_accum.x * inv_hw, 0.0, 1.0);
     var roughness = clamp(orm_accum.y * inv_hw, 0.045, 1.0);
     var metallic = clamp(orm_accum.z * inv_hw, 0.0, 1.0);
     let blended_height = clamp(height_accum * inv_hw, 0.0, 1.0);
 
-    // Projected world-space decals (root-soil skirts, damp tracks, puddles, moss patches).
+    // Projected world-space DBuffer decals in Mikkelsen surface-gradient space.
     let decal_count = min(u32(round(terrain.params2.z)), 16u);
     let decal_up_mask = smoothstep(0.25, 0.65, geo_n.y);
     for (var d = 0u; d < 16u; d = d + 1u) {
@@ -796,28 +843,60 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
         let vert_mask = 1.0 - smoothstep(half_h * 0.5, half_h, abs(rel.y));
         let alpha_d = edge_mask * vert_mask * decal_up_mask * clamp(dec.color_and_opacity.w, 0.0, 1.0);
         if (alpha_d > 0.001) {
-            base = mix(base, dec.color_and_opacity.rgb, alpha_d);
-            roughness = mix(roughness, dec.material_and_shape.x, alpha_d);
-            let flatten = clamp(dec.material_and_shape.y * alpha_d, 0.0, 1.0);
-            n = normalize(mix(n, geo_n, flatten));
+            let flatten = clamp(dec.material_and_shape.y, 0.0, 1.0);
+            let dec_res = eval_dbuffer_decal_sg(
+                base,
+                roughness,
+                surf_grad,
+                dec.color_and_opacity.rgb,
+                dec.material_and_shape.x,
+                surf_grad * (1.0 - flatten),
+                1.0,
+                alpha_d
+            );
+            base = dec_res.albedo;
+            roughness = dec_res.roughness;
+            surf_grad = dec_res.surf_grad;
         }
     }
 
-    // Shoreline capillary wetness modulation (porous darkening + glossy wet sheen + flattened pores).
-    if (terrain.params1.w > 0.5) {
+    // 3-stage gravity wetness: capillary darkening, micro-roughness film, flat pooled puddles.
+    var base_geo_n = geo_n;
+    if (terrain.params1.w > 0.001) {
         let water_y = terrain.params1.y;
         let band_h = max(terrain.params1.z, 0.05);
-        let h_above = input.world_position.y - water_y;
-        let raw_wet = 1.0 - smoothstep(-0.04, band_h, h_above);
-        let porosity_wet = clamp(raw_wet * (0.85 + 0.30 * (1.0 - blended_height)), 0.0, 1.0);
-        if (porosity_wet > 0.001) {
-            let wet_albedo_scale = clamp(terrain.params2.x, 0.15, 1.0);
-            let wet_rough = clamp(terrain.params2.y, 0.05, 0.95);
-            base *= mix(1.0, wet_albedo_scale, porosity_wet);
-            roughness = mix(roughness, min(roughness, wet_rough), porosity_wet);
-            n = normalize(mix(n, geo_n, 0.48 * porosity_wet));
+        let wetness_amt = clamp(terrain.params1.w, 0.0, 1.0);
+        let puddle_noise = tsg_puddle_noise(input.world_position.xz, 0x51F7A329u);
+        let puddle_mask = smoothstep(0.42, 0.72, puddle_noise + (1.0 - blended_height) * 0.25);
+        let shore_scaled_y = water_y + (input.world_position.y - water_y) / band_h;
+        let scaled_pos = vec3<f32>(input.world_position.x, shore_scaled_y, input.world_position.z);
+        let wet_res = eval_gravity_wetness(scaled_pos, geo_n, water_y, wetness_amt, puddle_mask);
+        let wet_strength = max(wet_res.capillary_factor, max(wet_res.film_factor, wet_res.puddle_factor));
+        if (wet_strength > 0.001) {
+            let cfg_albedo_scale = clamp(terrain.params2.x, 0.15, 1.0);
+            let cfg_wet_rough = clamp(terrain.params2.y, 0.05, 0.95);
+            let target_albedo_scale = mix(
+                wet_res.albedo_scale,
+                min(wet_res.albedo_scale, cfg_albedo_scale),
+                wet_res.capillary_factor
+            );
+            base *= target_albedo_scale;
+            let stage_rough = mix(
+                min(roughness, cfg_wet_rough),
+                wet_res.roughness_override,
+                max(wet_res.film_factor, wet_res.puddle_factor)
+            );
+            roughness = mix(roughness, min(roughness, stage_rough), wet_res.roughness_blend);
+            let ripple_sg = eval_puddle_ripple_grad(
+                input.world_position.xz,
+                atmosphere.wind_time_press.x,
+                wet_res.puddle_factor
+            );
+            surf_grad = blend_surface_gradients(surf_grad, 1.0 - wet_res.normal_flatten, ripple_sg, 1.0);
+            base_geo_n = tsg_safe_normalize(mix(geo_n, vec3<f32>(0.0, 1.0, 0.0), wet_res.puddle_factor));
         }
     }
+    let n = resolve_surface_gradient_normal(base_geo_n, surf_grad);
 
     // Canonical sun, camera, CSM4+PCSS shadow, and temporal GTAO + bent-normal + contact shadow.
     var sun_dir = vec3<f32>(camera._padding1.w, camera._padding2.x, camera._padding2.y);
@@ -870,7 +949,7 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
     // Cook-Torrance GGX direct sun with Planck solar chromaticity + split-sum cubemap IBL + clustered local lights.
     let t_elev = clamp(key.y, -1.0, 1.0);
     let t_day = smoothstep(0.0, 0.55, t_elev);
-    let t_temp = mix(2350.0, 5778.0, pow(t_day, 0.65));
+    let t_temp = mix(2350.0, 5778.0, pow(max(t_day, 1.0e-6), 0.65));
     let t_twi = smoothstep(-0.10, 0.02, t_elev);
     let t_wl = vec3<f32>(0.645, 0.545, 0.455);
     let t_hc = 14387.77;
@@ -889,7 +968,7 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
         * (sun_rgb * sun_visibility);
 
     let rough_atten = (1.0 - roughness) * (1.0 - roughness);
-    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0) * rough_atten;
+    let fresnel_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(max(1.0 - ndotv, 1.0e-6), 5.0) * rough_atten;
     let k_d_ibl = max(vec3<f32>(1.0) - fresnel_env, vec3<f32>(0.0)) * (1.0 - metallic);
     let irradiance_n = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, n, 0.0).rgb;
     let irradiance_bent = textureSampleLevel(ibl_irradiance_cube, ibl_sampler, gtao.bent_normal, 0.0).rgb;
@@ -912,7 +991,7 @@ fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> {
     ).rg;
     let ibl_spec_gain = clamp(max(amb_int, 0.0) * 2.5 + max(sun_int, 0.0) * 0.25, 0.0, 1.0);
     let spec_occlusion = clamp(
-        pow(ndotv + ambient_visibility, exp2(-16.0 * roughness - 1.0)) - 1.0 + ambient_visibility,
+        pow(max(ndotv + ambient_visibility, 1.0e-6), exp2(-16.0 * roughness - 1.0)) - 1.0 + ambient_visibility,
         0.0,
         1.0
     );

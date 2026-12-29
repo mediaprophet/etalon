@@ -216,6 +216,43 @@
                 "auto_exposure_histogram",
                 super::AUTO_EXPOSURE_HISTOGRAM_WGSL,
             ),
+            (
+                "quantized_vertex_dequant",
+                super::QUANTIZED_VERTEX_DEQUANT_WGSL,
+            ),
+            ("procedural_scatter", super::PROCEDURAL_SCATTER_WGSL),
+            ("emissive_ltc_npr", super::EMISSIVE_LTC_NPR_WGSL),
+            ("volumetric_clouds_4d", super::VOLUMETRIC_CLOUDS_4D_WGSL),
+            ("planar_reflection", super::PLANAR_REFLECTION_WGSL),
+            ("botanical_optics", super::BOTANICAL_OPTICS_WGSL),
+            ("octahedral_impostor", super::OCTAHEDRAL_IMPOSTOR_WGSL),
+            ("hydrology_fft_surf", super::HYDROLOGY_FFT_SURF_WGSL),
+            (
+                "camera_waterline_meniscus",
+                super::CAMERA_WATERLINE_MENISCUS_WGSL,
+            ),
+            ("weather_oit_optics", super::WEATHER_OIT_OPTICS_WGSL),
+            ("qmsh_v2_unpack", super::QMSH_V2_UNPACK_WGSL),
+            ("megalights_restir_di", super::MEGALIGHTS_RESTIR_DI_WGSL),
+            ("visbuffer_vsm_rc", super::VISBUFFER_VSM_RC_WGSL),
+            (
+                "orographic_geology_pyro",
+                super::OROGRAPHIC_GEOLOGY_PYRO_WGSL,
+            ),
+            (
+                "character_hair_cloth_dqs",
+                super::CHARACTER_HAIR_CLOTH_DQS_WGSL,
+            ),
+            ("ntc_gs_autodiff", super::NTC_GS_AUTODIFF_WGSL),
+            (
+                "spectral_stokes_fdtd_4d",
+                super::SPECTRAL_STOKES_FDTD_4D_WGSL,
+            ),
+            (
+                "astro_aurora_diag_lenses",
+                super::ASTRO_AURORA_DIAG_LENSES_WGSL,
+            ),
+            ("xr_vrs_projections", super::XR_VRS_PROJECTIONS_WGSL),
         ];
 
         for (name, src) in catalog {
@@ -276,20 +313,8 @@
             }
         }
 
-        // Verify WebGL2 GLSL ES 3.00 emission & TU budget (<= 14 TUs) for mesh, water, bloom, terrain, slab_mesh, biome_grass, and svt_feedback.
+        // Decision #7: WebGL2 GLSL ES 3.00 uses mesh_webgl2_fast (4-layer RGBA8Unorm sampler2DArray, <= 14 TUs).
         for (label, wgsl_src, entry, stage) in [
-            (
-                "mesh_vs",
-                super::MESH_WGSL,
-                "vertex_main",
-                prism::ShaderStage::Vertex,
-            ),
-            (
-                "mesh_fs",
-                super::MESH_WGSL,
-                "fragment_main",
-                prism::ShaderStage::Fragment,
-            ),
             (
                 "mesh_webgl2_fast_vs",
                 super::MESH_WEBGL2_FAST_WGSL,

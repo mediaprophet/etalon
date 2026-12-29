@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 // Single-pass WebGL2 (ANGLE/D3D11 fxc) forward PBR shader with WebGPU feature parity.
 // Matches `mesh.wgsl` bind-group layout and vertex input locations strictly
 // (<= 16 combined texture units, UBO + RGBA32F bone palette texture, zero storage writes).
@@ -176,19 +177,13 @@ struct DdgiVolumeUniform {
 @group(1) @binding(2) var bone_palette_tex: texture_2d<f32>;
 
 @group(2) @binding(0) var<uniform> material: Material;
-@group(2) @binding(1) var base_color_map: texture_2d<f32>;
-@group(2) @binding(2) var normal_map: texture_2d<f32>;
-@group(2) @binding(3) var metallic_roughness_map: texture_2d<f32>;
-@group(2) @binding(4) var occlusion_map: texture_2d<f32>;
-@group(2) @binding(5) var emissive_map: texture_2d<f32>;
-@group(2) @binding(6) var stylized_ramp_map: texture_2d<f32>;
-@group(2) @binding(7) var base_color_sampler: sampler;
-@group(2) @binding(8) var normal_sampler: sampler;
-@group(2) @binding(9) var metallic_roughness_sampler: sampler;
-@group(2) @binding(10) var occlusion_sampler: sampler;
-@group(2) @binding(11) var emissive_sampler: sampler;
-@group(2) @binding(12) var stylized_ramp_sampler: sampler;
-@group(2) @binding(13) var<uniform> environment: EnvironmentLighting;
+// 4-layer RGBA8Unorm texture_2d_array: [0] BaseColor (sRGB bytes -> gl_srgb_to_linear),
+// [1] Normal, [2] ORM (R=AO, G=Roughness, B=Metallic), [3] Emissive (sRGB -> gl_srgb_to_linear * max(material.emissive.w, 1.0)).
+@group(2) @binding(1) var material_array_map: texture_2d_array<f32>;
+@group(2) @binding(2) var stylized_ramp_map: texture_2d<f32>;
+@group(2) @binding(3) var material_array_sampler: sampler;
+@group(2) @binding(4) var stylized_ramp_sampler: sampler;
+@group(2) @binding(5) var<uniform> environment: EnvironmentLighting;
 
 @group(3) @binding(0) var<storage, read> mesh_instances: array<MeshInstance>;
 
@@ -560,6 +555,136 @@ fn gl_eval_ggx_direct(
     return (diff_col / 3.14159265 * (vec3<f32>(1.0) - fres) + spec) * ndotl;
 }
 
+fn gl_ltc_edge_vec(v1: vec3<f32>, v2: vec3<f32>) -> vec3<f32> {
+    let x = clamp(dot(v1, v2), -0.9999, 0.9999);
+    let y = abs(x);
+    let a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    let b = 3.4175940 + (4.1616724 + y) * y;
+    let v = a / b;
+    let ts = select(0.5 * inverseSqrt(max(1.0 - x * x, 1.0e-7)) - v, v, x > 0.0);
+    return cross(v1, v2) * ts;
+}
+
+// Compact WebGL2 analytical LTC rectangle emissive evaluator (no pointers, zero extra TUs).
+// Skips appearance_only / disabled emitters (color_intensity.w <= 0.0 or zero half-extents).
+fn eval_webgl2_emissive_ltc_rect(
+    light: SceneLight,
+    wp: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    diff_col: vec3<f32>,
+    f0: vec3<f32>,
+    roughness: f32,
+    ndotv: f32
+) -> vec3<f32> {
+    if (light.color_intensity.w <= 0.0 || light.shape_or_cone.w <= 0.0 || light.area_bitangent_height.w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let center = light.position_radius.xyz;
+    let radius = max(light.position_radius.w, 0.1);
+    let ln_len2 = dot(light.direction_type.xyz, light.direction_type.xyz);
+    let ln = select(vec3<f32>(0.0, -1.0, 0.0), light.direction_type.xyz * inverseSqrt(max(ln_len2, 1.0e-8)), ln_len2 > 1.0e-8);
+    let rel = wp - center;
+    if (dot(rel, ln) <= -1.0e-4) {
+        return vec3<f32>(0.0);
+    }
+    let lu_len2 = dot(light.shape_or_cone.xyz, light.shape_or_cone.xyz);
+    let lu = select(vec3<f32>(1.0, 0.0, 0.0), light.shape_or_cone.xyz * inverseSqrt(max(lu_len2, 1.0e-8)), lu_len2 > 1.0e-8);
+    let lv_len2 = dot(light.area_bitangent_height.xyz, light.area_bitangent_height.xyz);
+    let lv = select(vec3<f32>(0.0, 0.0, 1.0), light.area_bitangent_height.xyz * inverseSqrt(max(lv_len2, 1.0e-8)), lv_len2 > 1.0e-8);
+    let hw = max(light.shape_or_cone.w, 0.02);
+    let hh = max(light.area_bitangent_height.w, 0.02);
+    let closest = center + lu * clamp(dot(rel, lu), -hw, hw) + lv * clamp(dot(rel, lv), -hh, hh);
+    let dist_rect = length(wp - closest);
+    let ratio = dist_rect / radius;
+    let r2 = ratio * ratio;
+    let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
+    let atten = window * window;
+    if (atten <= 1.0e-5) {
+        return vec3<f32>(0.0);
+    }
+
+    let v_perp = v - n * dot(v, n);
+    let vp_len2 = dot(v_perp, v_perp);
+    let fb = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9);
+    let t1 = select(normalize(cross(fb, n)), v_perp * inverseSqrt(max(vp_len2, 1.0e-8)), vp_len2 > 1.0e-6);
+    let t2 = cross(n, t1);
+    let ex = lu * hw;
+    let ey = lv * hh;
+    let d0 = (center - ex - ey) - wp;
+    let d1 = (center + ex - ey) - wp;
+    let d2 = (center + ex + ey) - wp;
+    let d3 = (center - ex + ey) - wp;
+
+    var ql: array<vec3<f32>, 4>;
+    ql[0] = vec3<f32>(dot(d0, t1), dot(d0, t2), dot(d0, n));
+    ql[1] = vec3<f32>(dot(d1, t1), dot(d1, t2), dot(d1, n));
+    ql[2] = vec3<f32>(dot(d2, t1), dot(d2, t2), dot(d2, n));
+    ql[3] = vec3<f32>(dot(d3, t1), dot(d3, t2), dot(d3, n));
+
+    var clipped: array<vec3<f32>, 6>;
+    var c_count = 0u;
+    var prev = ql[3];
+    var prev_in = prev.z >= 0.0;
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let cur = ql[i];
+        let cur_in = cur.z >= 0.0;
+        if (cur_in != prev_in && c_count < 6u) {
+            let dz = prev.z - cur.z;
+            let t = select(0.0, prev.z / dz, abs(dz) > 1.0e-6);
+            let hit = prev + (cur - prev) * t;
+            clipped[c_count] = vec3<f32>(hit.x, hit.y, 0.0);
+            c_count = c_count + 1u;
+        }
+        if (cur_in && c_count < 6u) {
+            clipped[c_count] = cur;
+            c_count = c_count + 1u;
+        }
+        prev = cur;
+        prev_in = cur_in;
+    }
+    if (c_count < 3u) {
+        return vec3<f32>(0.0);
+    }
+    var vsum = vec3<f32>(0.0);
+    for (var i = 0u; i < 6u; i = i + 1u) {
+        if (i >= c_count) {
+            break;
+        }
+        let j = select(i + 1u, 0u, i + 1u >= c_count);
+        let p1 = clipped[i];
+        let p2 = clipped[j];
+        let v1 = p1 / max(length(p1), 1.0e-6);
+        let v2 = p2 / max(length(p2), 1.0e-6);
+        vsum += gl_ltc_edge_vec(v1, v2);
+    }
+    let diff_ff = clamp(abs(vsum.z), 0.0, 1.0);
+    let to_closest = closest - wp;
+    let dc = max(length(to_closest), 1.0e-4);
+    let l_rep = to_closest / dc;
+    let fres = f0 + (vec3<f32>(1.0) - f0) * gl_pow5(max(1.0 - ndotv, 0.0));
+    let spec_rep = gl_eval_ggx_direct(n, v, l_rep, vec3<f32>(0.0), f0, roughness, ndotv);
+    let area = 4.0 * hw * hh;
+    let rad = max(light.color_intensity.rgb, vec3<f32>(0.0)) * (light.color_intensity.w * atten);
+    return (diff_col * (vec3<f32>(1.0) - fres) * diff_ff + spec_rep * clamp(area / (dc * dc + area), 0.0, 1.0)) * rad;
+}
+
+// WebGL2 parity with mesh.wgsl stylized cel ramp (bands 0.20 / 0.62 / 1.0 at N.L 0.22 / 0.66).
+// Reuses existing @group(2) @binding(2) stylized_ramp_map with zero extra texture units.
+fn webgl2_stylized_ramp_eval(ndotl: f32) -> vec4<f32> {
+    let ndl = clamp(ndotl, 0.0, 1.0);
+    var band = 0.20;
+    if (ndl >= 0.66) {
+        band = 1.0;
+    } else if (ndl >= 0.22) {
+        band = 0.62;
+    }
+    let ramp_uv = gl_mat_uv(vec2<f32>(ndl, 0.5), 5u);
+    let sampled = textureSampleLevel(stylized_ramp_map, stylized_ramp_sampler, ramp_uv, 0.0).rgb;
+    let ramp = select(vec3<f32>(1.0), sampled, material.texture_flags_extra.y != 0u);
+    return vec4<f32>(ramp, band);
+}
+
 fn gl_eval_local_lights(
     wp: vec3<f32>,
     n: vec3<f32>,
@@ -580,7 +705,25 @@ fn gl_eval_local_lights(
         }
         let light = scene_lights.lights[i];
         let light_type = u32(round(light.direction_type.w));
-        if (light_type > 1u) {
+        if (light_type == 0u) {
+            let d2 = dot(light.direction_type.xyz, light.direction_type.xyz);
+            let l_dir = select(
+                vec3<f32>(0.0, 1.0, 0.0),
+                light.direction_type.xyz * inverseSqrt(max(d2, 1.0e-8)),
+                d2 > 1.0e-8
+            );
+            let radiance = light.color_intensity.rgb * max(light.color_intensity.w, 0.0);
+            accum += gl_eval_ggx_direct(n, v, l_dir, diff_col, f0, roughness, ndotv) * radiance;
+            continue;
+        }
+        if (light_type == 3u) {
+            accum += eval_webgl2_emissive_ltc_rect(
+                light, wp, n, v, diff_col, f0, roughness, ndotv
+            );
+            continue;
+        }
+        // Skip disk (4u), sphere (5u), tube (6u), and unknown types until analytical WebGL2 support lands.
+        if (light_type != 1u && light_type != 2u) {
             continue;
         }
         let to_light = light.position_radius.xyz - wp;
@@ -595,8 +738,13 @@ fn gl_eval_local_lights(
         let r2 = ratio * ratio;
         let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
         var atten = (window * window) / (dist_sq + 0.05);
-        if (light_type == 1u) {
-            let spot_dir = normalize(light.direction_type.xyz);
+        if (light_type == 2u) {
+            let sd2 = dot(light.direction_type.xyz, light.direction_type.xyz);
+            let spot_dir = select(
+                vec3<f32>(0.0, -1.0, 0.0),
+                light.direction_type.xyz * inverseSqrt(max(sd2, 1.0e-8)),
+                sd2 > 1.0e-8
+            );
             let cos_ang = dot(-l_dir, spot_dir);
             let cos_outer = light.shape_or_cone.y;
             let cos_inner = max(light.shape_or_cone.x, cos_outer + 0.001);
@@ -632,16 +780,16 @@ fn fragment_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var emissive = material.emissive.rgb;
 
     if (!SKIP_ABSENT_MATERIAL_MAPS || material.texture_flags.x != 0u) {
-        let s = textureSample(base_color_map, base_color_sampler, gl_mat_uv(in.uv0, 0u));
+        let s = textureSample(material_array_map, material_array_sampler, gl_mat_uv(in.uv0, 0u), 0);
         if (material.texture_flags.x != 0u) {
-            base *= s;
+            base *= vec4<f32>(gl_srgb_to_linear(s.rgb), s.a);
         }
     }
     if (material.coverage.x == 1u && base.a < material.factors.w) {
         discard;
     }
     if (!SKIP_ABSENT_MATERIAL_MAPS || material.texture_flags.y != 0u) {
-        let ns = textureSample(normal_map, normal_sampler, gl_mat_uv(in.uv0, 1u));
+        let ns = textureSample(material_array_map, material_array_sampler, gl_mat_uv(in.uv0, 1u), 1);
         if (material.texture_flags.y != 0u) {
             var enc = ns.xyz * 2.0 - vec3<f32>(1.0);
             if (ns.b < 0.02) {
@@ -654,25 +802,22 @@ fn fragment_main(in: VertexOutput) -> @location(0) vec4<f32> {
             n = normalize(t * (enc.x * nscale) + b * (enc.y * nscale) + n_g * max(enc.z, 0.01));
         }
     }
-    if (!SKIP_ABSENT_MATERIAL_MAPS || material.texture_flags.z != 0u) {
-        let mr = textureSample(metallic_roughness_map, metallic_roughness_sampler, gl_mat_uv(in.uv0, 2u));
+    if (!SKIP_ABSENT_MATERIAL_MAPS || material.texture_flags.z != 0u || material.texture_flags.w != 0u) {
+        let orm = textureSample(material_array_map, material_array_sampler, gl_mat_uv(in.uv0, 2u), 2);
         if (material.texture_flags.z != 0u) {
-            // SHD-12: avoid squaring authored ORM roughness against non-unit material.factors.y.
-            roughness = clamp(mr.g, 0.045, 1.0);
-            metallic = clamp(select(metallic * mr.b, mr.b, abs(material.factors.x - 1.0) <= 0.02), 0.0, 1.0);
+            roughness = clamp(orm.g, 0.045, 1.0);
+            metallic = clamp(select(metallic * orm.b, orm.b, abs(material.factors.x - 1.0) <= 0.02), 0.0, 1.0);
         }
-    }
-    if (!SKIP_ABSENT_MATERIAL_MAPS || material.texture_flags.w != 0u) {
-        let occ = textureSample(occlusion_map, occlusion_sampler, gl_mat_uv(in.uv0, 3u)).r;
         if (material.texture_flags.w != 0u) {
             let ao_s = bitcast<f32>(material.texture_flags_extra.z);
-            baked_ao = mix(1.0, occ, clamp(ao_s, 0.0, 1.0));
+            baked_ao = mix(1.0, orm.r, clamp(ao_s, 0.0, 1.0));
         }
     }
+    let emissive_scale = max(material.emissive.w, 1.0);
     if (!SKIP_ABSENT_MATERIAL_MAPS || material.texture_flags_extra.x != 0u) {
-        let es = textureSample(emissive_map, emissive_sampler, gl_mat_uv(in.uv0, 4u)).rgb;
+        let es = textureSample(material_array_map, material_array_sampler, gl_mat_uv(in.uv0, 4u), 3).rgb;
         if (material.texture_flags_extra.x != 0u) {
-            emissive *= es;
+            emissive = vec3<f32>(material.emissive.rgb) * gl_srgb_to_linear(es) * emissive_scale;
         }
     }
 
@@ -695,8 +840,9 @@ fn fragment_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let diff_col = base.rgb * (1.0 - metallic);
     let shadow = gl_sample_sun_shadow(in.world_position, n_g, l_dir, in.view_depth, in.clip_position.xy);
 
+    let local_light = gl_eval_local_lights(in.world_position, n, v, diff_col, f0, roughness, ndotv);
     var direct = gl_eval_ggx_direct(n, v, l_dir, diff_col, f0, roughness, ndotv) * sun_col * shadow;
-    direct += gl_eval_local_lights(in.world_position, n, v, diff_col, f0, roughness, ndotv);
+    direct += local_light;
 
     // PROSPECT-D foliar transmittance + restrained cuticular wax sheen (SHD-11).
     if (foliage_mask > 0.0) {
@@ -744,7 +890,21 @@ fn fragment_main(in: VertexOutput) -> @location(0) vec4<f32> {
         + ibl_spec * spec_fresnel * ibl_spec_gain * spec_occ * (1.0 - 0.88 * foliage_mask))
         * ao * max(observer.epistemic_q, 0.1);
 
-    var color = direct + ambient + emissive;
+    var color = vec3<f32>(0.0);
+    if (material.flags.x == 1u) {
+        let stylized = webgl2_stylized_ramp_eval(ndotl);
+        let facing = clamp(abs(n.z), 0.0, 1.0);
+        let rim = pow(max(1.0 - facing, 1.0e-6), 3.0);
+        let stylized_amb = base.rgb * (amb_i * ao) * stylized.rgb;
+        let stylized_indirect = mix(stylized_amb, diff_col * eff_irr * ao, select(0.0, 0.35, has_ibl && amb_i > 1e-4));
+        color = stylized_indirect
+            + base.rgb * gl_planck_solar_chromaticity(sun_elev) * (stylized.a * sun_i * 2.0 * shadow) * stylized.rgb
+            + local_light * stylized.rgb
+            + emissive
+            + base.rgb * rim * 0.12;
+    } else {
+        color = direct + ambient + emissive;
+    }
     if (atmosphere.height.w > 0.5 && atmosphere.fog_color_density.w > 0.0) {
         let to_frag = in.world_position - camera._padding0.yzw;
         let view_ray = to_frag / max(dist, 1e-4);
@@ -752,7 +912,7 @@ fn fragment_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let h_dens = atmosphere.fog_color_density.w * exp(-atmosphere.height.y * mean_h);
         let fog_a = clamp(1.0 - exp(-h_dens * dist), 0.0, atmosphere.height.z);
         let sun_align = max(dot(view_ray, l_dir), 0.0);
-        let mie_glow = vec3<f32>(1.18, 0.92, 0.66) * (pow(sun_align, 6.0) * 0.45);
+        let mie_glow = vec3<f32>(1.18, 0.92, 0.66) * (pow(max(sun_align, 1.0e-6), 6.0) * 0.45);
         color = mix(color, atmosphere.fog_color_density.rgb + mie_glow, fog_a);
     }
 
@@ -767,7 +927,7 @@ fn fragment_main(in: VertexOutput) -> @location(0) vec4<f32> {
 fn picking_fragment_main(in: VertexOutput) -> @location(0) u32 {
     let use_vc = material.flags.y != 0u;
     let va = select(1.0, in.color.a, use_vc);
-    let bs = select(vec4<f32>(1.0), textureSample(base_color_map, base_color_sampler, gl_mat_uv(in.uv0, 0u)), material.texture_flags.x != 0u);
+    let bs = select(vec4<f32>(1.0), textureSample(material_array_map, material_array_sampler, gl_mat_uv(in.uv0, 0u), 0), material.texture_flags.x != 0u);
     let alpha = material.base_color.a * va * bs.a;
     if (material.coverage.x == 1u && alpha < material.factors.w) {
         discard;

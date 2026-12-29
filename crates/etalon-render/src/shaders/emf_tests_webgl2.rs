@@ -94,7 +94,7 @@ fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> @location(0) vec4<f32> {
             ("holographic_standalone", super::HOLOGRAPHIC_STANDALONE_WGSL),
             ("ambient", super::AMBIENT_WGSL),
             ("projector", super::PROJECTOR_WGSL),
-            ("mesh", super::MESH_WGSL),
+            ("mesh_webgl2_fast", super::MESH_WEBGL2_FAST_WGSL),
             ("sun_shadow", super::SUN_SHADOW_WGSL),
             ("ao_prepass", super::AO_PREPASS_WGSL),
             ("ao_generate", super::AO_GENERATE_WGSL),
@@ -416,7 +416,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         // Confirm H0 WebGL2 ES 3.00 compilation stays within <= 14 TUs from the exact same mesh.wgsl source.
         let fs = crate::prism_webgl2::bridge::compile_wgsl_to_glsl_es300(
-            super::MESH_WGSL,
+            super::MESH_WEBGL2_FAST_WGSL,
             "fragment_main",
             prism::ShaderStage::Fragment,
         )

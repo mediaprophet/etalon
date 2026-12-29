@@ -112,6 +112,8 @@ pub mod observer_lenses;
 pub mod post_optics;
 pub mod prism_webgl2;
 pub mod readback_pool;
+pub mod seeded_noise;
+pub mod shader_contracts;
 pub mod shaders;
 pub mod skeletal;
 pub mod spatial_math;
@@ -155,6 +157,7 @@ pub use froxel_fog::{
     FROXEL_FLAG_WIND_PLUME_ENABLED, FROXEL_KNOWN_FLAGS, FROXEL_VOLUMETRIC_FOG_WGSL,
     REFRACTION_GLASS_WGSL, SKY_SYNC_MIE_G,
 };
+pub use shaders::BILATERAL_UPSAMPLE_WGSL;
 #[cfg(feature = "gpu")]
 pub use gpu_timestamp_profiler::GpuTimestampProfiler;
 pub use gpu_timestamp_profiler::{

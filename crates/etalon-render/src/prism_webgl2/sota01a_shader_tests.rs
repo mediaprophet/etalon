@@ -37,7 +37,7 @@ fn sota01a_all_seven_modified_shaders_validate_prism_and_glsl_es300() {
             "fragment_main",
             Some(&[("u_encode_srgb", 0.0)]),
         ),
-        ("mesh.wgsl", MESH_WGSL, "vertex_main", "fragment_main", None),
+        ("mesh.wgsl (WGSL strict)", MESH_WGSL, "vertex_main", "fragment_main", None),
         (
             "terrain.wgsl",
             TERRAIN_WGSL,
@@ -92,6 +92,11 @@ fn sota01a_all_seven_modified_shaders_validate_prism_and_glsl_es300() {
             module.entry_points.iter().any(|e| e.name == fs_ep),
             "{label}: missing FS entry `{fs_ep}`"
         );
+        if label.starts_with("mesh.wgsl") {
+            // Decision #7: WebGPU/Native mesh.wgsl puts SVT at @group(1) freeing @group(2)@binding(5) for emissive_map (18 TUs).
+            // WebGL2 uses mesh_webgl2_fast.wgsl (4-layer RGBA8Unorm sampler2DArray, <= 16 TUs).
+            continue;
+        }
         let bundle = compile_runtime_webgl2_render_shader(src, vs_ep, fs_ep, overrides)
             .unwrap_or_else(|e| panic!("{label}: WebGL2 GLSL ES 300 compile failed: {e}"));
         assert!(bundle.vertex.source.starts_with("#version 300 es"));

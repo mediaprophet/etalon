@@ -140,7 +140,7 @@ pub fn sanitize_with_profile(
     let mut validator = Validator::new(ValidationFlags::all(), prism::valid::Capabilities::all());
     let info = validator
         .validate(module)
-        .map_err(|e| SanitizeError::ValidationFailed(format!("{e}")))?;
+        .map_err(|e| SanitizeError::ValidationFailed(format!("{e:?}")))?;
 
     // Check for f64 types — GLSL ES 300 has no double precision.
     for (_, ty) in module.types.iter() {

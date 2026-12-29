@@ -1,5 +1,6 @@
+// Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 // ============================================================================
-// QUALIA-CORE-DB — GPU-Driven Indirect Culling, 2-Phase HZB Occlusion & 4-Tier LOD
+// QUALIA-CORE-DB -- GPU-Driven Indirect Culling, 2-Phase HZB Occlusion & 4-Tier LOD
 //
 // Evaluates:
 //   1. PGA Motor Transform of instance bounding sphere: p' = R p ~R + 2 (d ~R)_vec
@@ -101,6 +102,18 @@ const REP_HOLOGRAPHIC_SDF_PROXY: u32 = 2u;
 const REP_GAUSSIAN_SURFEL_CLOUD: u32 = 3u;
 const REP_OCTAHEDRAL_IMPOSTOR: u32 = 4u;
 
+const VIEW_MAIN_CAMERA: u32 = 0u;
+const VIEW_SHADOW_CASCADE: u32 = 1u;
+const VIEW_PLANAR_REFLECTION: u32 = 2u;
+
+fn unpack_view_type(flags_w: u32) -> u32 {
+    let tag = flags_w & 0x3u;
+    if (tag == VIEW_SHADOW_CASCADE || tag == VIEW_PLANAR_REFLECTION) {
+        return tag;
+    }
+    return VIEW_MAIN_CAMERA;
+}
+
 @group(0) @binding(0) var<uniform> u_cull: CullUniforms;
 @group(0) @binding(1) var<storage, read> instances: array<InstanceCullDescriptorGpu>;
 @group(0) @binding(2) var<storage, read> assets: array<ResidentAssetEntryGpu>;
@@ -128,6 +141,23 @@ fn pga_transform_point_local(r: vec4<f32>, d: vec4<f32>, p: vec3<f32>) -> vec3<f
     let p_rot = p + rw * t_rot + cross(rv, t_rot);
     let translation = 2.0 * (rw * dv - dw * rv + cross(dv, rv));
     return p_rot + translation;
+}
+
+fn is_chunk_aabb_visible(
+    min_p: vec3<f32>,
+    max_p: vec3<f32>,
+    planes: array<vec4<f32>, 6>,
+) -> bool {
+    for (var i: u32 = 0u; i < 6u; i = i + 1u) {
+        let p = planes[i];
+        let px = select(min_p.x, max_p.x, p.x >= 0.0);
+        let py = select(min_p.y, max_p.y, p.y >= 0.0);
+        let pz = select(min_p.z, max_p.z, p.z >= 0.0);
+        if (dot(p.xyz, vec3<f32>(px, py, pz)) + p.w < 0.0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn sphere_passes_frustum(center: vec3<f32>, radius: f32) -> bool {
@@ -181,7 +211,7 @@ fn sphere_passes_hzb(world_center: vec3<f32>, radius: f32) -> bool {
     // Right-handed view space: camera looks down -Z, or +Z depending on convention.
     let dist_z = length(world_center - u_cull.camera_pos_and_focal_px.xyz);
     if (dist_z <= radius + 0.25) {
-        // Camera is inside or near the bounding sphere — never occlude.
+        // Camera is inside or near the bounding sphere -- never occlude.
         return true;
     }
     let clip = u_cull.view_proj * vec4<f32>(world_center, 1.0);
@@ -263,7 +293,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let world_radius = max(inst.scale_radius.w * max_scale, 0.001);
     let world_center = pga_transform_origin(inst.r, inst.d);
 
-    // 1. 6-Plane Frustum Culling
+    let view_type = unpack_view_type(u_cull.counts_and_flags.w);
+
+    // 1. Coarse AABB + tight 6-plane frustum culling against active view frustum
+    let radius_vec = vec3<f32>(world_radius);
+    if (!is_chunk_aabb_visible(world_center - radius_vec, world_center + radius_vec, u_cull.frustum_planes)) {
+        return;
+    }
     if (!sphere_passes_frustum(world_center, world_radius)) {
         return;
     }
@@ -280,8 +316,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // 3. 2-Phase HZB Depth-Pyramid Occlusion Culling
-    if (!sphere_passes_hzb(world_center, world_radius)) {
+    // 3. 2-Phase HZB Depth-Pyramid Occlusion Culling (main camera only; shadow/reflection views are independent)
+    if (view_type == VIEW_MAIN_CAMERA && !sphere_passes_hzb(world_center, world_radius)) {
         atomicAdd(&counters.occluded_count, 1u);
         return;
     }

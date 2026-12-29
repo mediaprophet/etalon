@@ -10,6 +10,10 @@
 
 const PI: f32 = 3.14159265359;
 const MAX_HALF_RADIANCE: f32 = 65000.0;
+const FROXEL_FLAG_SHADOW: u32 = 1u;
+const FROXEL_FLAG_WIND_PLUME: u32 = 2u;
+const FROXEL_FLAG_LOCAL_EMISSIVE: u32 = 4u;
+const EMISSIVE_ROLE_APPEARANCE_ONLY: u32 = 0u;
 
 struct FroxelFogUniform {
     inv_view_proj: mat4x4<f32>,
@@ -22,12 +26,23 @@ struct FroxelFogUniform {
     wind_vel_time: vec4<f32>,     // xyz: wind velocity (m/s), w: sim time (s)
     wind_origin_inv: vec4<f32>,   // xyz: wind domain origin (m), w: inverse domain extent (1/m)
     csm_splits_bias: vec4<f32>,   // x: cascade 0 split (m), y: cascade 1 split (m), z: shadow strength, w: bias
-    grid_dims_flags: vec4<u32>,   // x: nx, y: ny, z: nz, w: flags (bit 0 shadow, bit 1 wind plume)
+    grid_dims_flags: vec4<u32>,   // x: nx, y: ny, z: nz, w: flags (bit 0 shadow, bit 1 wind plume, bit 2 local emissive glow)
 };
 
 struct SunShadowCascade {
     light_view_proj: mat4x4<f32>,
     params: vec4<f32>, // x: enabled (>0.5), y: inv_size, z: receiver_bias, w: ambient_floor
+};
+
+struct FroxelLocalEmitter {
+    pos_radius: vec4<f32>,      // xyz: world pos (m), w: radius (m)
+    color_intensity: vec4<f32>, // rgb: linear color, w: intensity
+    role_and_shape: vec4<u32>,  // x: EmissiveRole (0=appearance_only), y: shape, z/w: reserved
+};
+
+struct FroxelLocalEmitterUniform {
+    counts_and_pad: vec4<u32>, // x: active emitter count (<= 8)
+    emitters: array<FroxelLocalEmitter, 8>,
 };
 
 @group(0) @binding(0) var<uniform> fog: FroxelFogUniform;
@@ -37,6 +52,7 @@ struct SunShadowCascade {
 @group(0) @binding(4) var wind_plume_grid: texture_3d<f32>;
 @group(0) @binding(5) var wind_sampler: sampler;
 @group(0) @binding(6) var froxel_volume: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(7) var<uniform> local_emitters: FroxelLocalEmitterUniform;
 
 fn safe_normalize_v3(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let m2 = dot(v, v);
@@ -120,6 +136,75 @@ fn sample_wind_buoyancy_plume(world_pos: vec3<f32>) -> f32 {
     return select(0.0, plume_density, inside);
 }
 
+// Bounded analytical inverse-square + Henyey-Greenstein local/emissive fog scatter.
+// Strictly skips any emitter marked appearance_only (role_flags == 0u) or non-positive intensity.
+fn eval_local_emissive_fog_scatter(
+    world_pos: vec3<f32>,
+    ray_dir: vec3<f32>,
+    emitter_pos_radius: vec4<f32>,
+    emitter_color_intensity: vec4<f32>,
+    role_flags: u32,
+    mie_g: f32,
+    sigma_s: vec3<f32>,
+) -> vec3<f32> {
+    if (role_flags == EMISSIVE_ROLE_APPEARANCE_ONLY || emitter_color_intensity.w <= 0.0 || emitter_pos_radius.w <= 0.05) {
+        return vec3<f32>(0.0);
+    }
+    let to_emitter = emitter_pos_radius.xyz - world_pos;
+    let dist_sq = dot(to_emitter, to_emitter);
+    let radius = emitter_pos_radius.w;
+    if (dist_sq >= radius * radius) {
+        return vec3<f32>(0.0);
+    }
+    let dist = sqrt(max(dist_sq, 1.0e-8));
+    let l_dir = to_emitter / dist;
+    let ratio = dist / radius;
+    let r2 = ratio * ratio;
+    let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
+    let atten = (window * window) / (dist_sq + 0.15);
+    let phase = henyey_greenstein_phase(clamp(dot(ray_dir, l_dir), -1.0, 1.0), mie_g);
+    let radiance = max(emitter_color_intensity.rgb, vec3<f32>(0.0)) * (emitter_color_intensity.w * atten * phase);
+    return min(sigma_s * radiance, vec3<f32>(MAX_HALF_RADIANCE));
+}
+
+// Area-emitter regularized local emissive scatter (prevents near-field fog spikes on panels/tubes).
+fn eval_local_emissive_fog_area_scatter(
+    world_pos: vec3<f32>,
+    ray_dir: vec3<f32>,
+    emitter_pos_radius: vec4<f32>,
+    emitter_color_intensity: vec4<f32>,
+    emitter_normal: vec3<f32>,
+    emitter_eff_radius: f32,
+    role_flags: u32,
+    mie_g: f32,
+    sigma_s: vec3<f32>,
+) -> vec3<f32> {
+    if (role_flags == EMISSIVE_ROLE_APPEARANCE_ONLY || emitter_color_intensity.w <= 0.0 || emitter_pos_radius.w <= 0.05) {
+        return vec3<f32>(0.0);
+    }
+    let to_emitter = emitter_pos_radius.xyz - world_pos;
+    let dist_sq = dot(to_emitter, to_emitter);
+    let radius = emitter_pos_radius.w;
+    if (dist_sq >= radius * radius) {
+        return vec3<f32>(0.0);
+    }
+    let dist = sqrt(max(dist_sq, 1.0e-8));
+    let l_dir = to_emitter / dist;
+    let ln = safe_normalize_v3(emitter_normal, -l_dir);
+    let emit_cos = max(dot(-l_dir, ln), 0.0);
+    if (emit_cos <= 1.0e-4) {
+        return vec3<f32>(0.0);
+    }
+    let r_eff = max(emitter_eff_radius, 0.02);
+    let ratio = max(dist - r_eff, 0.0) / radius;
+    let r2 = ratio * ratio;
+    let window = clamp(1.0 - r2 * r2, 0.0, 1.0);
+    let atten = (window * window) * emit_cos / (dist_sq + r_eff * r_eff + 0.15);
+    let phase = henyey_greenstein_phase(clamp(dot(ray_dir, l_dir), -1.0, 1.0), mie_g);
+    let radiance = max(emitter_color_intensity.rgb, vec3<f32>(0.0)) * (emitter_color_intensity.w * atten * phase);
+    return min(sigma_s * radiance, vec3<f32>(MAX_HALF_RADIANCE));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn integrate_froxel_volume(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = fog.grid_dims_flags.xyz;
@@ -176,7 +261,25 @@ fn integrate_froxel_volume(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let direct_scatter = (sigma_r * p_rayleigh + sigma_m * p_mie) * (sun_rad * sun_vis);
         let ambient_scatter = sigma_s * ambient_sky * (1.0 / (4.0 * PI));
-        let in_scatter = max(direct_scatter + ambient_scatter, vec3<f32>(0.0));
+        var local_emissive_scatter = vec3<f32>(0.0);
+        // Guarded by grid_dims_flags.w bit 2 (FROXEL_FLAG_LOCAL_EMISSIVE) and bound @binding(7) uniform.
+        let local_emissive_active = (fog.grid_dims_flags.w & FROXEL_FLAG_LOCAL_EMISSIVE) != 0u;
+        if (local_emissive_active) {
+            let emitter_count = min(local_emitters.counts_and_pad.x, 8u);
+            for (var ei: u32 = 0u; ei < emitter_count; ei = ei + 1u) {
+                let em = local_emitters.emitters[ei];
+                local_emissive_scatter += eval_local_emissive_fog_scatter(
+                    world_pos,
+                    ray_dir,
+                    em.pos_radius,
+                    em.color_intensity,
+                    em.role_and_shape.x,
+                    fog.rayleigh_coeff_g.w,
+                    sigma_s,
+                );
+            }
+        }
+        let in_scatter = max(direct_scatter + ambient_scatter + local_emissive_scatter, vec3<f32>(0.0));
 
         let step_trans = exp(-min(sigma_t * dz, 40.0));
         let slice_integ = select(

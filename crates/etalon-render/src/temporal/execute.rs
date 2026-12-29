@@ -40,6 +40,28 @@ impl<R> TemporalResolveGpu<R> {
         near_plane: f32,
         far_plane: f32,
     ) -> bool {
+        self.record_linear_depth_producer_with_mode(
+            device,
+            queue,
+            encoder,
+            scene_depth,
+            near_plane,
+            far_plane,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_linear_depth_producer_with_mode(
+        &mut self,
+        device: &etalon::Device,
+        queue: &etalon::Queue,
+        encoder: &mut etalon::CommandEncoder,
+        scene_depth: &etalon::TextureView,
+        near_plane: f32,
+        far_plane: f32,
+        reverse_z_infinite: bool,
+    ) -> bool {
         if !near_plane.is_finite()
             || !far_plane.is_finite()
             || near_plane <= 0.0
@@ -47,11 +69,12 @@ impl<R> TemporalResolveGpu<R> {
         {
             return false;
         }
+        let inv_h = 1.0 / self.height as f32;
         let params = DepthProducerParams {
             near_plane,
             far_plane,
             inv_width: 1.0 / self.width as f32,
-            inv_height: 1.0 / self.height as f32,
+            inv_height: if reverse_z_infinite { -inv_h } else { inv_h },
         };
         queue.write_buffer(
             &self.depth_producer_params_buf,

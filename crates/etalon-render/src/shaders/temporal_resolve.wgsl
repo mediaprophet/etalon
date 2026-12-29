@@ -151,7 +151,10 @@ fn temporal_fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
 
     let current_depth = textureLoad(current_linear_depth, current_pixel, 0).r;
     let motion = textureLoad(motion_vectors, current_pixel, 0).xy;
-    let reactive = textureLoad(reactive_mask, current_pixel, 0).r;
+    let reactive_sample = textureLoad(reactive_mask, current_pixel, 0);
+    let reactive = reactive_sample.r;
+    let diegetic_iso = reactive_sample.g;
+    let reactive_disocclusion = reactive_sample.b;
 
     let ctrl_bits = u32(max(temporal.controls.w, 0.0) + 0.5);
     let history_valid = (ctrl_bits & 1u) != 0u;
@@ -176,19 +179,24 @@ fn temporal_fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
     let history_depth = textureLoad(history_linear_depth, history_pixel, 0).r;
     let reactive_valid = finite(reactive);
     let safe_reactive = select(1.0, clamp(reactive, 0.0, 1.0), reactive_valid);
+    let safe_diegetic = select(0.0, clamp(diegetic_iso, 0.0, 1.0), finite(diegetic_iso));
+    let is_diegetic_isolated = safe_diegetic >= 0.5;
+    let safe_disocclusion = select(0.0, clamp(reactive_disocclusion, 0.0, 1.0), finite(reactive_disocclusion));
     let motion_length = length(safe_motion);
     let motion_confidence = 1.0 - clamp(
         motion_length / max(temporal.controls.y, 0.0001),
         0.0,
         1.0
     );
-    let history_weight = clamp(
+    let raw_history_weight = clamp(
         (1.0 - safe_reactive)
+            * (1.0 - safe_disocclusion)
             * motion_confidence
             * temporal.controls.z,
         0.0,
         temporal.controls.z
     );
+    let history_weight = select(raw_history_weight, 0.0, is_diegetic_isolated);
 
     // Accumulate strictly in linear CIE 1931 XYZ (never gamma sRGB).
     let cur_xyz = select(linear_srgb_to_cie_xyz_tr(current.rgb), current.rgb, scene_is_cie_xyz);
@@ -238,6 +246,7 @@ fn temporal_fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
 
     let accept_history = history_valid
         && !reset_history
+        && !is_diegetic_isolated
         && history_in_bounds
         && depth_valid
         && reactive_valid
