@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 //! Formal ABI & bind-group audit table for all 22 unwired/partially audited WGSL shaders
-//! enumerated in `RENDERING-PLAYER-AND-VIBESCRIPT-EFFECTS-PLAN.md` Section 2.2.
+//! enumerated in `RENDERING-PLAYER-AND-VIBESCRIPT-EFFECTS-PLAN.md` §2.2.
 
 use crate::anvil_runtime::AnvilRuntimeProfile;
 use crate::shaders;

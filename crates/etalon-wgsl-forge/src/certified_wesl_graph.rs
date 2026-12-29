@@ -127,7 +127,7 @@ fn validate_graph_name(name: &str) -> Result<(), WeslGraphRejectReason> {
     let Some(first) = chars.next() else {
         return Err(WeslGraphRejectReason::ForbiddenConstruct { detail: "graph name must not be empty".into() });
     };
-    if !(first.is_ascii_alphabetic() || first == '_') || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if !(first.is_alphabetic() || first == '_') || !chars.all(|c| c.is_alphanumeric() || c == '_') {
         return Err(WeslGraphRejectReason::ForbiddenConstruct { detail: format!("invalid graph name `{name}`") });
     }
     if RESERVED_KEYWORDS.contains(&name) {
@@ -451,5 +451,18 @@ mod tests {
         };
         let c = certify_and_emit_wesl_graph(&g).expect("smoothstep graph must certify");
         assert!(c.wgsl.contains("max(hi1 - lo1, 1.0e-6)") && c.wgsl.contains("select(p1, 1.0 - p1, n0 > n0)"));
+    }
+
+    #[test]
+    fn unicode_international_graph_name_certifies() {
+        let mut g = fresnel_emissive_graph();
+        g.name = "水面_フレネル_glow".into();
+        let c = certify_and_emit_wesl_graph(&g).expect("Unicode UTF-8 WESL graph name must certify");
+        assert_eq!(c.name, "水面_フレネル_glow");
+        #[cfg(feature = "prism-validate")]
+        {
+            assert!(c.prism_validated);
+            assert!(c.glsl_es300.as_deref().unwrap_or("").contains("#version 300 es"));
+        }
     }
 }
