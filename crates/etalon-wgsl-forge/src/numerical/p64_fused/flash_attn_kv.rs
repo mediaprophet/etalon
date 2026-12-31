@@ -4,9 +4,7 @@
 use crate::anvil_profile::AnvilCapabilityProfile;
 use crate::numerical::ForgeError;
 
-use super::{
-    estimate_telemetry, validate_p64_wgsl, SubgroupMatrixDescriptor, SynthesizedP64Kernel,
-};
+use super::{estimate_telemetry, validate_p64_wgsl, SynthesizedP64Kernel};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct FlashAttnKvConfig {
@@ -251,41 +249,26 @@ fn flash_attn_kv_gather(
     );
 
     let validation = validate_p64_wgsl(&wgsl_source, profile)?;
-    let (coopmat_tile_wgsl, coopmat_validation) = if profile.has_coopmat {
-        let src = if use_f16 {
-            crate::emit::matmul_tc_f16_16x16_wgsl()
-        } else {
-            crate::emit::matmul_tc_wgsl()
-        };
-        let rep = validate_p64_wgsl(&src, profile)?;
-        (Some(src), Some(rep))
-    } else {
-        (None, None)
-    };
-    let subgroup_matrix_descriptor = profile.has_subgroup_matrix.then_some(SubgroupMatrixDescriptor {
-        extension: if profile.has_coopmat {
-            "etalon_cooperative_matrix"
-        } else {
-            "chromium_experimental_subgroup_matrix"
-        },
-        intrinsic: "subgroupMatrixMultiplyAccumulate",
-        m: if use_f16 { 16 } else { 8 },
-        n: if use_f16 { 16 } else { 8 },
-        k: if use_f16 { 16 } else { 8 },
-        lhs_dtype: if use_f16 { "f16" } else { "f32" },
-        rhs_dtype: if use_f16 { "f16" } else { "f32" },
-        acc_dtype: "f32",
-        subgroup_width: profile.subgroup_width,
-        slm_bytes_used,
-    });
+    let coop_shape = super::coopmat_shape_for(1, config.head_dim, config.seq_len, use_f16);
+    let (coopmat_tile_wgsl, coopmat_validation, subgroup_matrix_descriptor) =
+        super::maybe_emit_coopmat_tile(profile, &coop_shape, slm_bytes_used)?;
+    let used_coopmat = coopmat_tile_wgsl.is_some();
 
     let h = u64::from(config.num_heads);
     let hk = u64::from(config.num_kv_heads);
     let d = u64::from(config.head_dim);
     let s = u64::from(config.seq_len);
-    let flops = 4 * h * s * d + 5 * h * s;
-    let bytes = (h * d * 2 + hk * s * d * 2) * 4;
-    let telemetry = estimate_telemetry(flops, bytes, profile);
+    let flops = 4u64
+        .saturating_mul(h)
+        .saturating_mul(s)
+        .saturating_mul(d)
+        .saturating_add(5u64.saturating_mul(h).saturating_mul(s));
+    let bytes = h
+        .saturating_mul(d)
+        .saturating_mul(2)
+        .saturating_add(hk.saturating_mul(s).saturating_mul(d).saturating_mul(2))
+        .saturating_mul(4);
+    let telemetry = estimate_telemetry(flops, bytes, profile, use_f16, use_subgroups, used_coopmat);
 
     Ok(SynthesizedP64Kernel {
         name: "p64_flash_attn_kv_gather",

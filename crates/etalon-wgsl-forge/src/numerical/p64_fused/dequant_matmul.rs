@@ -4,9 +4,7 @@
 use crate::anvil_profile::AnvilCapabilityProfile;
 use crate::numerical::ForgeError;
 
-use super::{
-    estimate_telemetry, validate_p64_wgsl, SubgroupMatrixDescriptor, SynthesizedP64Kernel,
-};
+use super::{estimate_telemetry, validate_p64_wgsl, SynthesizedP64Kernel};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum QuantFormat {
@@ -339,43 +337,29 @@ fn {entry}(
     );
 
     let validation = validate_p64_wgsl(&wgsl_source, profile)?;
-    let (coopmat_tile_wgsl, coopmat_validation) = if profile.has_coopmat {
-        let src = if use_f16 {
-            crate::emit::matmul_tc_f16_16x16_wgsl()
-        } else {
-            crate::emit::matmul_tc_wgsl()
-        };
-        let rep = validate_p64_wgsl(&src, profile)?;
-        (Some(src), Some(rep))
-    } else {
-        (None, None)
-    };
-    let subgroup_matrix_descriptor = profile.has_subgroup_matrix.then_some(SubgroupMatrixDescriptor {
-        extension: if profile.has_coopmat {
-            "etalon_cooperative_matrix"
-        } else {
-            "chromium_experimental_subgroup_matrix"
-        },
-        intrinsic: "subgroupMatrixMultiplyAccumulate",
-        m: if use_f16 { 16 } else { 8 },
-        n: if use_f16 { 16 } else { 8 },
-        k: if use_f16 { 16 } else { 8 },
-        lhs_dtype: if use_f16 { "f16" } else { "f32" },
-        rhs_dtype: config.format.name(),
-        acc_dtype: "f32",
-        subgroup_width: profile.subgroup_width,
-        slm_bytes_used,
-    });
+    let coop_shape = super::coopmat_shape_for(config.m, config.n, config.k, use_f16);
+    let (coopmat_tile_wgsl, coopmat_validation, subgroup_matrix_descriptor) =
+        super::maybe_emit_coopmat_tile(profile, &coop_shape, slm_bytes_used)?;
+    let used_coopmat = coopmat_tile_wgsl.is_some();
 
     let m = u64::from(config.m);
     let n = u64::from(config.n);
     let k = u64::from(config.k);
-    let flops = 2 * m * n * k;
-    let w_bytes = ((n * k) as f64 * config.format.bytes_per_elem()) as u64;
-    let scale_bytes = (n * (k / u64::from(config.group_size))) * 4;
-    let x_bytes = m * k * 4;
-    let out_bytes = m * n * 4;
-    let telemetry = estimate_telemetry(flops, w_bytes + scale_bytes + x_bytes + out_bytes, profile);
+    let flops = 2u64.saturating_mul(m).saturating_mul(n).saturating_mul(k);
+    let w_bytes = match config.format {
+        QuantFormat::Int4 => n.saturating_mul(k).div_ceil(2),
+        QuantFormat::Int8 | QuantFormat::Fp8E4M3 => n.saturating_mul(k),
+    };
+    let scale_bytes = n
+        .saturating_mul(k / u64::from(config.group_size))
+        .saturating_mul(4);
+    let x_bytes = m.saturating_mul(k).saturating_mul(4);
+    let out_bytes = m.saturating_mul(n).saturating_mul(4);
+    let bytes = w_bytes
+        .saturating_add(scale_bytes)
+        .saturating_add(x_bytes)
+        .saturating_add(out_bytes);
+    let telemetry = estimate_telemetry(flops, bytes, profile, use_f16, use_subgroups, used_coopmat);
 
     Ok(SynthesizedP64Kernel {
         name: match config.format {

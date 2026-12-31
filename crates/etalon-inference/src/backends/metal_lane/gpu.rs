@@ -1,5 +1,7 @@
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
 use super::*;
+#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
+use std::cell::RefCell;
 
 #[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
 const MIN_LOGITS_POOL_BYTES: u64 = 4096;
@@ -10,18 +12,25 @@ const ARGMAX_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 
 #[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
 #[inline]
-fn next_logits_capacity(current: u64, needed: u64) -> Option<u64> {
+fn next_logits_capacity(current: u64, needed: u64, max_bytes: u64) -> Option<u64> {
     let min_needed = needed.max(4);
-    if current >= min_needed {
+    if min_needed > max_bytes || max_bytes < 4 {
+        return None;
+    }
+    if current >= min_needed && current <= max_bytes {
         return Some(current);
     }
-    let target = min_needed.max(MIN_LOGITS_POOL_BYTES);
-    target.checked_next_power_of_two()
+    let target = min_needed.max(MIN_LOGITS_POOL_BYTES).min(max_bytes);
+    match target.checked_next_power_of_two() {
+        Some(pow2) if pow2 <= max_bytes => Some(pow2),
+        _ => Some(max_bytes),
+    }
 }
 
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 struct MetalMegaGpuPipeline {
-    device: wgpu::Device,
+    // Keyed by a weak core-device reference so the pool never retains a strong `wgpu::Device`.
+    owner: std::sync::Weak<wgpu::wgc::device::Device>,
     pipeline: wgpu::ComputePipeline,
     bgl: wgpu::BindGroupLayout,
     logits_buf: wgpu::Buffer,
@@ -32,8 +41,25 @@ struct MetalMegaGpuPipeline {
     bind_group: wgpu::BindGroup,
 }
 
+#[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
+#[inline]
+fn weak_owner_matches<T>(owner: &std::sync::Weak<T>, current: &std::sync::Arc<T>) -> bool {
+    owner
+        .upgrade()
+        .is_some_and(|prev| std::sync::Arc::ptr_eq(&prev, current))
+}
+
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
-static METAL_ARGMAX_POOL: OnceLock<Mutex<Option<MetalMegaGpuPipeline>>> = OnceLock::new();
+impl MetalMegaGpuPipeline {
+    fn matches_device(&self, core: &std::sync::Arc<wgpu::wgc::device::Device>) -> bool {
+        weak_owner_matches(&self.owner, core) && core.is_valid()
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
+thread_local! {
+    static METAL_ARGMAX_POOL: RefCell<Option<MetalMegaGpuPipeline>> = const { RefCell::new(None) };
+}
 
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 fn create_bind_group(
@@ -64,7 +90,12 @@ fn create_bind_group(
 }
 
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
-fn init_argmax_pool(device: &wgpu::Device, needed_bytes: u64) -> Option<MetalMegaGpuPipeline> {
+fn init_argmax_pool(
+    device: &wgpu::Device,
+    core: &std::sync::Arc<wgpu::wgc::device::Device>,
+    needed_bytes: u64,
+    max_bytes: u64,
+) -> Option<MetalMegaGpuPipeline> {
     const SHADER: &str = r#"
         struct ArgmaxParams {
             len: u32,
@@ -159,7 +190,7 @@ fn init_argmax_pool(device: &wgpu::Device, needed_bytes: u64) -> Option<MetalMeg
         compilation_options: Default::default(),
         cache: None,
     });
-    let logits_capacity = next_logits_capacity(0, needed_bytes)?;
+    let logits_capacity = next_logits_capacity(0, needed_bytes, max_bytes)?;
     let mk_buf = |label, size, usage| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -190,7 +221,7 @@ fn init_argmax_pool(device: &wgpu::Device, needed_bytes: u64) -> Option<MetalMeg
     );
     let bind_group = create_bind_group(device, &bgl, &logits_buf, &out_buf, &params_buf);
     Some(MetalMegaGpuPipeline {
-        device: device.clone(),
+        owner: std::sync::Arc::downgrade(core),
         pipeline,
         bgl,
         logits_buf,
@@ -207,99 +238,115 @@ pub(super) fn try_gpu_single_fence_argmax(logits: &[f32]) -> Option<u32> {
     if logits.is_empty() || logits.len() > u32::MAX as usize {
         return None;
     }
+    let needed = (logits.len() as u64).checked_mul(std::mem::size_of::<f32>() as u64)?;
     let ctx = device_source::get()?;
+    let core = ctx.device.as_core()?;
+    if !core.is_valid() {
+        METAL_ARGMAX_POOL.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+        return None;
+    }
+    let limits = ctx.device.limits();
+    let max_logits_bytes = limits
+        .max_buffer_size
+        .min(limits.max_storage_buffer_binding_size);
+    if needed > max_logits_bytes || max_logits_bytes < 4 {
+        return None;
+    }
     let logits_bytes: &[u8] = bytemuck::cast_slice(logits);
-    let needed = logits_bytes.len() as u64;
-    let pool_mutex = METAL_ARGMAX_POOL.get_or_init(|| Mutex::new(None));
-    let mut guard = pool_mutex.lock().ok()?;
-    let needs_init = guard.as_ref().is_none_or(|p| p.device != ctx.device);
-    if needs_init {
-        *guard = init_argmax_pool(&ctx.device, needed);
-    }
-    let pool = guard.as_mut()?;
-    if needed > pool.logits_capacity {
-        let new_cap = next_logits_capacity(pool.logits_capacity, needed)?;
-        pool.logits_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("metal_logits"),
-            size: new_cap,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        pool.logits_capacity = new_cap;
-        pool.bind_group = create_bind_group(
-            &ctx.device,
-            &pool.bgl,
-            &pool.logits_buf,
-            &pool.out_buf,
-            &pool.params_buf,
-        );
-    }
-    let params = [logits.len() as u32, 0u32, 0u32, 0u32];
-    ctx.queue.write_buffer(&pool.logits_buf, 0, logits_bytes);
-    ctx.queue
-        .write_buffer(&pool.params_buf, 0, bytemuck::cast_slice(&params));
 
-    let mut encoder = ctx
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("metal_mega_enc"),
-        });
-    {
-        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("metal_mega_pass"),
-            timestamp_writes: None,
-        });
-        cpass.set_pipeline(&pool.pipeline);
-        cpass.set_bind_group(0, &pool.bind_group, &[]);
-        cpass.dispatch_workgroups(1, 1, 1);
-    }
-    encoder.copy_buffer_to_buffer(&pool.out_buf, 0, &pool.read_buf, 0, 4);
-    let submission = ctx.queue.submit(Some(encoder.finish()));
+    METAL_ARGMAX_POOL.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let needs_init = slot.as_ref().is_none_or(|p| !p.matches_device(&core));
+        if needs_init {
+            *slot = init_argmax_pool(&ctx.device, &core, needed, max_logits_bytes);
+        }
+        let pool = slot.as_mut()?;
+        if needed > pool.logits_capacity || pool.logits_capacity > max_logits_bytes {
+            let new_cap = next_logits_capacity(pool.logits_capacity, needed, max_logits_bytes)?;
+            pool.logits_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("metal_logits"),
+                size: new_cap,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            pool.logits_capacity = new_cap;
+            pool.bind_group = create_bind_group(
+                &ctx.device,
+                &pool.bgl,
+                &pool.logits_buf,
+                &pool.out_buf,
+                &pool.params_buf,
+            );
+        }
+        let params = [logits.len() as u32, 0u32, 0u32, 0u32];
+        ctx.queue.write_buffer(&pool.logits_buf, 0, logits_bytes);
+        ctx.queue
+            .write_buffer(&pool.params_buf, 0, bytemuck::cast_slice(&params));
 
-    let slice = pool.read_buf.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
-    });
-    let _ = ctx.device.poll(wgpu::PollType::Poll);
-    let map_res = match rx.try_recv() {
-        Ok(res) => Some(res),
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
-        Err(std::sync::mpsc::TryRecvError::Empty) => {
-            let start = std::time::Instant::now();
-            loop {
-                let elapsed = start.elapsed();
-                if elapsed >= ARGMAX_POLL_TIMEOUT {
-                    break None;
-                }
-                let wait = ARGMAX_POLL_SLICE.min(ARGMAX_POLL_TIMEOUT - elapsed);
-                let _ = ctx.device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission.clone()),
-                    timeout: Some(wait),
-                });
-                match rx.try_recv() {
-                    Ok(res) => break Some(res),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => continue,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break None,
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("metal_mega_enc"),
+            });
+        {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("metal_mega_pass"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&pool.pipeline);
+            cpass.set_bind_group(0, &pool.bind_group, &[]);
+            cpass.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&pool.out_buf, 0, &pool.read_buf, 0, 4);
+        let submission = ctx.queue.submit(Some(encoder.finish()));
+
+        let slice = pool.read_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = ctx.device.poll(wgpu::PollType::Poll);
+        let map_res = match rx.try_recv() {
+            Ok(res) => Some(res),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                let start = std::time::Instant::now();
+                loop {
+                    let elapsed = start.elapsed();
+                    if elapsed >= ARGMAX_POLL_TIMEOUT {
+                        break None;
+                    }
+                    let wait = ARGMAX_POLL_SLICE.min(ARGMAX_POLL_TIMEOUT - elapsed);
+                    let _ = ctx.device.poll(wgpu::PollType::Wait {
+                        submission_index: submission.clone(),
+                        timeout: Some(wait),
+                    });
+                    match rx.try_recv() {
+                        Ok(res) => break Some(res),
+                        Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break None,
+                    }
                 }
             }
-        }
-    };
-    let Some(Ok(())) = map_res else {
-        pool.read_buf.unmap();
-        return None;
-    };
-    let mapped = match slice.get_mapped_range() {
-        Ok(view) => view,
-        Err(_) => {
+        };
+        let Some(Ok(())) = map_res else {
             pool.read_buf.unmap();
             return None;
-        }
-    };
-    let token = u32::from_le_bytes([mapped[0], mapped[1], mapped[2], mapped[3]]);
-    drop(mapped);
-    pool.read_buf.unmap();
-    Some(token)
+        };
+        let mapped = match slice.get_mapped_range() {
+            Ok(view) => view,
+            Err(_) => {
+                pool.read_buf.unmap();
+                return None;
+            }
+        };
+        let token = u32::from_le_bytes([mapped[0], mapped[1], mapped[2], mapped[3]]);
+        drop(mapped);
+        pool.read_buf.unmap();
+        Some(token)
+    })
 }
 
 #[cfg(test)]
@@ -307,14 +354,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn logits_capacity_grows_by_power_of_two_and_reuses() {
-        assert_eq!(next_logits_capacity(0, 16), Some(MIN_LOGITS_POOL_BYTES));
+    fn next_logits_capacity_clamps_and_rejects_over_limit() {
+        let limit = 128 * 1024 * 1024u64;
+        assert_eq!(next_logits_capacity(0, 16, limit), Some(MIN_LOGITS_POOL_BYTES));
         assert_eq!(
-            next_logits_capacity(MIN_LOGITS_POOL_BYTES, 1024),
+            next_logits_capacity(MIN_LOGITS_POOL_BYTES, 1024, limit),
             Some(MIN_LOGITS_POOL_BYTES)
         );
-        assert_eq!(next_logits_capacity(4096, 4097), Some(8192));
-        assert_eq!(next_logits_capacity(8192, 8192), Some(8192));
-        assert_eq!(next_logits_capacity(0, u64::MAX), None);
+        assert_eq!(next_logits_capacity(4096, 4097, limit), Some(8192));
+        assert_eq!(next_logits_capacity(8192, 8192, limit), Some(8192));
+        assert_eq!(next_logits_capacity(0, 129 * 1024 * 1024, limit), None);
+        let non_pow2 = 120 * 1024 * 1024u64;
+        assert_eq!(
+            next_logits_capacity(0, 100 * 1024 * 1024, non_pow2),
+            Some(non_pow2)
+        );
+        assert_eq!(next_logits_capacity(0, 16, 1024), Some(1024));
+        assert_eq!(next_logits_capacity(0, 16, 2), None);
+        assert_eq!(next_logits_capacity(0, u64::MAX, limit), None);
+    }
+
+    #[test]
+    fn weak_owner_pruning_drops_dead_and_mismatched_owners() {
+        let first = std::sync::Arc::new(1u8);
+        let second = std::sync::Arc::new(2u8);
+        let weak = std::sync::Arc::downgrade(&first);
+        assert!(weak_owner_matches(&weak, &first));
+        assert!(!weak_owner_matches(&weak, &second));
+        drop(first);
+        assert!(!weak_owner_matches(&weak, &second));
+        assert!(weak.upgrade().is_none());
     }
 }

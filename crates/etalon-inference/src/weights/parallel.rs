@@ -85,7 +85,7 @@ pub(super) fn fused_dot_row(
     let x = &input[..width];
     match kind {
         GGML_TYPE_F32 => {
-            if raw.len() < width * 4 {
+            if width.checked_mul(4).is_none_or(|need| raw.len() < need) {
                 return Err(TrunkNvmeError::Dequantization);
             }
             let mut acc = [0.0f32; 8];
@@ -108,7 +108,7 @@ pub(super) fn fused_dot_row(
             Ok(sum)
         }
         GGML_TYPE_F16 => {
-            if raw.len() < width * 2 {
+            if width.checked_mul(2).is_none_or(|need| raw.len() < need) {
                 return Err(TrunkNvmeError::Dequantization);
             }
             let mut sum = 0.0f32;
@@ -118,7 +118,7 @@ pub(super) fn fused_dot_row(
             Ok(sum)
         }
         GGML_TYPE_BF16 => {
-            if raw.len() < width * 2 {
+            if width.checked_mul(2).is_none_or(|need| raw.len() < need) {
                 return Err(TrunkNvmeError::Dequantization);
             }
             let mut sum = 0.0f32;
@@ -817,7 +817,7 @@ mod tests {
             let row_bytes = etalon_model::ggml::ggml_row_bytes(kind, width).unwrap();
             let mut raw = vec![0u8; row_bytes];
             for (i, byte) in raw.iter_mut().enumerate() {
-                *byte = ((i * 37 + 13) & 0x7F) as u8;
+                *byte = (i.wrapping_mul(37).wrapping_add(13)) as u8;
             }
             let scale = half::f16::from_f32(0.125).to_le_bytes();
             match kind {

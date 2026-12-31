@@ -103,36 +103,16 @@ impl P64FusedKernelSuite {
         profile: AnvilCapabilityProfile,
         cfg: &P64SuiteConfig,
     ) -> Result<Self, ForgeError> {
-        let dequant_int4 = emit_dequant_matmul(
-            &DequantMatmulConfig {
-                m: cfg.m,
-                n: cfg.n,
-                k: cfg.k,
-                group_size: cfg.group_size,
-                format: QuantFormat::Int4,
-            },
-            &profile,
-        )?;
-        let dequant_int8 = emit_dequant_matmul(
-            &DequantMatmulConfig {
-                m: cfg.m,
-                n: cfg.n,
-                k: cfg.k,
-                group_size: cfg.group_size,
-                format: QuantFormat::Int8,
-            },
-            &profile,
-        )?;
-        let dequant_fp8 = emit_dequant_matmul(
-            &DequantMatmulConfig {
-                m: cfg.m,
-                n: cfg.n,
-                k: cfg.k,
-                group_size: cfg.group_size,
-                format: QuantFormat::Fp8E4M3,
-            },
-            &profile,
-        )?;
+        let mk_dq = |format| DequantMatmulConfig {
+            m: cfg.m,
+            n: cfg.n,
+            k: cfg.k,
+            group_size: cfg.group_size,
+            format,
+        };
+        let dequant_int4 = emit_dequant_matmul(&mk_dq(QuantFormat::Int4), &profile)?;
+        let dequant_int8 = emit_dequant_matmul(&mk_dq(QuantFormat::Int8), &profile)?;
+        let dequant_fp8 = emit_dequant_matmul(&mk_dq(QuantFormat::Fp8E4M3), &profile)?;
         let flash_attn_kv = emit_flash_attn_kv(
             &FlashAttnKvConfig {
                 num_heads: cfg.num_heads,
@@ -155,7 +135,6 @@ impl P64FusedKernelSuite {
             },
             &profile,
         )?;
-
         let parts = [
             &dequant_int4.telemetry,
             &dequant_int8.telemetry,
@@ -164,11 +143,11 @@ impl P64FusedKernelSuite {
             &fused_olora.telemetry,
         ];
         let total_telemetry = TelemetryEstimate {
-            estimated_cycles: parts.iter().map(|t| t.estimated_cycles).sum(),
-            estimated_bytes: parts.iter().map(|t| t.estimated_bytes).sum(),
+            estimated_cycles: parts.iter().fold(0u64, |a, t| a.saturating_add(t.estimated_cycles)),
+            estimated_bytes: parts.iter().fold(0u64, |a, t| a.saturating_add(t.estimated_bytes)),
             est_joules_per_token: parts.iter().map(|t| t.est_joules_per_token).sum(),
-            used_subgroup_matrix: profile.has_subgroup_matrix,
-            used_f16: profile.has_f16,
+            used_subgroup_matrix: parts.iter().any(|t| t.used_subgroup_matrix),
+            used_f16: parts.iter().any(|t| t.used_f16),
         };
         Ok(Self {
             profile,
@@ -180,6 +159,45 @@ impl P64FusedKernelSuite {
             total_telemetry,
         })
     }
+}
+
+pub(super) fn coopmat_shape_for(m: u32, n: u32, k: u32, use_f16: bool) -> crate::emit::CoopMatShape {
+    if use_f16 {
+        crate::emit::CoopMatShape::f16_16x16x16(m, n, k)
+    } else {
+        crate::emit::CoopMatShape::f32_8x8x8(m, n, k)
+    }
+}
+
+pub(super) fn maybe_emit_coopmat_tile(
+    profile: &AnvilCapabilityProfile,
+    shape: &crate::emit::CoopMatShape,
+    slm_bytes_used: u32,
+) -> Result<(Option<String>, Option<ValidationReport>, Option<SubgroupMatrixDescriptor>), ForgeError> {
+    if !profile.has_coopmat || !crate::emit::should_use_coopmat(shape) {
+        return Ok((None, None, None));
+    }
+    let use_f16 = matches!(shape.a_type, crate::ir::DType::F16);
+    let src = if use_f16 {
+        crate::emit::matmul_tc_f16_16x16_wgsl()
+    } else {
+        crate::emit::matmul_tc_wgsl()
+    };
+    let rep = validate_p64_wgsl(&src, profile)?;
+    let dtype_name = if use_f16 { "f16" } else { "f32" };
+    let desc = SubgroupMatrixDescriptor {
+        extension: "etalon_cooperative_matrix",
+        intrinsic: "coopMultiplyAdd",
+        m: shape.tile_m,
+        n: shape.tile_n,
+        k: shape.tile_k,
+        lhs_dtype: dtype_name,
+        rhs_dtype: dtype_name,
+        acc_dtype: "f32",
+        subgroup_width: profile.subgroup_width,
+        slm_bytes_used,
+    };
+    Ok((Some(src), Some(rep), Some(desc)))
 }
 
 pub fn validate_p64_wgsl(
@@ -204,11 +222,7 @@ pub fn validate_p64_wgsl(
         .map_err(|err| ForgeError::WgslValidation(format!("{err:?}")))?;
     let mut entry_points: Vec<String> = module.entry_points.iter().map(|e| e.name.clone()).collect();
     entry_points.sort();
-    let binding_count = module
-        .global_variables
-        .iter()
-        .filter(|(_, v)| v.binding.is_some())
-        .count();
+    let binding_count = module.global_variables.iter().filter(|(_, v)| v.binding.is_some()).count();
     Ok(ValidationReport {
         source_hash: blake3::hash(source.as_bytes()).to_hex().to_string(),
         entry_points,
@@ -222,38 +236,35 @@ pub(super) fn estimate_telemetry(
     flops: u64,
     bytes: u64,
     profile: &AnvilCapabilityProfile,
+    used_f16: bool,
+    used_subgroups: bool,
+    used_coopmat: bool,
 ) -> TelemetryEstimate {
-    let used_f16 = profile.has_f16;
-    let used_subgroup_matrix = profile.has_subgroup_matrix;
-    let flops_per_cycle: f64 = match (used_subgroup_matrix, used_f16) {
-        (true, true) => 256.0,
-        (true, false) => 128.0,
-        (false, true) => 64.0,
-        (false, false) => 32.0,
+    let flops_per_cycle: f64 = match (used_coopmat, used_f16, used_subgroups) {
+        (true, true, _) => 256.0,
+        (true, false, _) => 128.0,
+        (false, true, true) => 96.0,
+        (false, true, false) => 64.0,
+        (false, false, _) => 32.0,
     };
-    let bytes_per_cycle: f64 = (profile.subgroup_width.max(16) as f64) * 2.0;
+    let bytes_per_cycle = (profile.subgroup_width.max(16) as f64) * 2.0;
     let compute_cycles = (flops as f64 / flops_per_cycle).ceil() as u64;
     let mem_cycles = (bytes as f64 / bytes_per_cycle).ceil() as u64;
-    let estimated_cycles = compute_cycles.max(mem_cycles).max(1);
-    let pj_per_flop = if used_subgroup_matrix {
+    let pj_per_flop = if used_coopmat {
         0.4
+    } else if used_f16 && used_subgroups {
+        0.7
     } else if used_f16 {
         0.9
     } else {
         1.8
     };
-    let pj_per_byte = if profile.tbdr_tile_budget > 0 {
-        5.5
-    } else {
-        8.0
-    };
-    let est_joules_per_token =
-        (flops as f64 * pj_per_flop + bytes as f64 * pj_per_byte) * 1.0e-12;
+    let pj_per_byte = if profile.tbdr_tile_budget > 0 { 5.5 } else { 8.0 };
     TelemetryEstimate {
-        estimated_cycles,
+        estimated_cycles: compute_cycles.max(mem_cycles).max(1),
         estimated_bytes: bytes,
-        est_joules_per_token,
-        used_subgroup_matrix,
+        est_joules_per_token: (flops as f64 * pj_per_flop + bytes as f64 * pj_per_byte) * 1.0e-12,
+        used_subgroup_matrix: used_coopmat,
         used_f16,
     }
 }
@@ -264,7 +275,7 @@ mod tests {
 
     #[test]
     fn synthesizes_and_prism_validates_all_profiles() {
-        let cfg = P64SuiteConfig::default();
+        let decode_cfg = P64SuiteConfig::default();
         let profiles = [
             AnvilCapabilityProfile::webgpu_baseline(),
             AnvilCapabilityProfile::adreno_tbdr(),
@@ -273,7 +284,7 @@ mod tests {
         ];
         let mut suites = Vec::new();
         for profile in profiles {
-            let suite = P64FusedKernelSuite::synthesize(profile, &cfg).unwrap();
+            let suite = P64FusedKernelSuite::synthesize(profile, &decode_cfg).unwrap();
             let kernels = [
                 &suite.dequant_int4,
                 &suite.dequant_int8,
@@ -285,19 +296,11 @@ mod tests {
                 assert!(k.validation.prism_validated, "{} failed validation", k.name);
                 assert!(k.slm_bytes_used <= profile.slm_bytes, "{} exceeded SLM", k.name);
                 assert_eq!(k.telemetry.used_f16, profile.has_f16);
-                assert_eq!(k.telemetry.used_subgroup_matrix, profile.has_subgroup_matrix);
-                if profile.has_subgroup_matrix {
-                    assert!(k.subgroup_matrix_descriptor.is_some());
-                } else {
-                    assert!(k.subgroup_matrix_descriptor.is_none());
-                }
-                if profile.has_coopmat {
-                    assert!(k.coopmat_tile_wgsl.is_some());
-                    assert!(k.coopmat_validation.as_ref().unwrap().prism_validated);
-                } else {
-                    assert!(k.coopmat_tile_wgsl.is_none());
-                }
+                assert!(!k.telemetry.used_subgroup_matrix);
+                assert!(k.coopmat_tile_wgsl.is_none());
+                assert!(k.subgroup_matrix_descriptor.is_none());
             }
+            assert!(!suite.total_telemetry.used_subgroup_matrix);
             suites.push(suite);
         }
 
@@ -310,73 +313,84 @@ mod tests {
         assert!(rdna.flash_attn_kv.wgsl_source.contains("subgroupBroadcast"));
         assert!(rdna.fused_olora.wgsl_source.contains("subgroupAdd"));
         assert!(rdna.total_telemetry.estimated_cycles < base.total_telemetry.estimated_cycles);
+        assert!(rdna.total_telemetry.est_joules_per_token < base.total_telemetry.est_joules_per_token);
+
+        let m4 = P64FusedKernelSuite::synthesize(
+            AnvilCapabilityProfile::rdna_class(),
+            &P64SuiteConfig { m: 4, ..decode_cfg },
+        )
+        .unwrap();
+        assert!(!m4.dequant_int4.telemetry.used_subgroup_matrix);
+        assert!(m4.dequant_int4.coopmat_tile_wgsl.is_none());
+
+        let prefill_cfg = P64SuiteConfig { m: 16, ..decode_cfg };
+        let prefill_rdna =
+            P64FusedKernelSuite::synthesize(AnvilCapabilityProfile::rdna_class(), &prefill_cfg)
+                .unwrap();
+        let coop_src = prefill_rdna.dequant_int4.coopmat_tile_wgsl.as_deref().unwrap();
+        let desc = prefill_rdna.dequant_int4.subgroup_matrix_descriptor.as_ref().unwrap();
+        assert!(prefill_rdna.dequant_int4.telemetry.used_subgroup_matrix);
+        assert!(prefill_rdna.dequant_int4.coopmat_validation.as_ref().unwrap().prism_validated);
+        assert!(coop_src.contains(desc.extension));
+        assert!(coop_src.contains(desc.intrinsic));
+        assert!(coop_src.contains(desc.lhs_dtype));
+        assert!(coop_src.contains(desc.rhs_dtype));
+        assert!(coop_src.contains(desc.acc_dtype));
+        assert_eq!((desc.extension, desc.intrinsic), ("etalon_cooperative_matrix", "coopMultiplyAdd"));
+        assert_eq!((desc.lhs_dtype, desc.rhs_dtype, desc.acc_dtype), ("f16", "f16", "f32"));
+        assert!(!prefill_rdna.flash_attn_kv.telemetry.used_subgroup_matrix);
+        assert!(prefill_rdna.fused_olora.telemetry.used_subgroup_matrix);
+
+        let prefill_apple =
+            P64FusedKernelSuite::synthesize(AnvilCapabilityProfile::apple_class(), &prefill_cfg)
+                .unwrap();
+        assert!(!prefill_apple.dequant_int4.telemetry.used_subgroup_matrix);
+        assert!(prefill_apple.dequant_int4.coopmat_tile_wgsl.is_none());
         assert!(
-            rdna.total_telemetry.est_joules_per_token < base.total_telemetry.est_joules_per_token
+            prefill_rdna.dequant_int4.telemetry.estimated_cycles
+                < prefill_apple.dequant_int4.telemetry.estimated_cycles
         );
     }
 
     #[test]
     fn dequant_matmul_oracles_match_unfused_references() {
         let (m, n, k, gs) = (3u32, 7u32, 64u32, 32u32);
-        let activations: Vec<f32> = (0..(m * k) as usize)
-            .map(|i| ((i as f32) * 0.13).sin() * 1.5)
-            .collect();
-        let scales: Vec<f32> = (0..(n * (k / gs)) as usize)
-            .map(|i| 0.05 + (i % 5) as f32 * 0.03)
-            .collect();
+        let activations: Vec<f32> = (0..(m * k) as usize).map(|i| (i as f32 * 0.13).sin() * 1.5).collect();
+        let scales: Vec<f32> = (0..(n * (k / gs)) as usize).map(|i| 0.05 + (i % 5) as f32 * 0.03).collect();
 
-        let int4_vals: Vec<i8> = (0..(n * k) as usize)
-            .map(|i| ((i as i32 * 7) % 16 - 8) as i8)
-            .collect();
+        let int4_vals: Vec<i8> = (0..(n * k) as usize).map(|i| ((i as i32 * 7) % 16 - 8) as i8).collect();
         let int4_packed = pack_int4_weights(&int4_vals).unwrap();
-        let cfg4 = DequantMatmulConfig {
-            m,
-            n,
-            k,
-            group_size: gs,
-            format: QuantFormat::Int4,
-        };
-        let o4 = cpu_dequant_matmul_oracle(&cfg4, &activations, &int4_packed, &scales).unwrap();
-        let r4 = cpu_dequant_matmul_unfused_ref(&cfg4, &activations, &int4_packed, &scales).unwrap();
-        for (a, b) in o4.iter().zip(&r4) {
+        let cfg4 = DequantMatmulConfig { m, n, k, group_size: gs, format: QuantFormat::Int4 };
+        for (a, b) in cpu_dequant_matmul_oracle(&cfg4, &activations, &int4_packed, &scales)
+            .unwrap()
+            .iter()
+            .zip(cpu_dequant_matmul_unfused_ref(&cfg4, &activations, &int4_packed, &scales).unwrap())
+        {
             assert!((a - b).abs() < 1e-4, "int4 mismatch: {a} vs {b}");
         }
 
-        let int8_vals: Vec<i8> = (0..(n * k) as usize)
-            .map(|i| ((i as i32 * 29) % 255 - 127) as i8)
-            .collect();
+        let int8_vals: Vec<i8> = (0..(n * k) as usize).map(|i| ((i as i32 * 29) % 255 - 127) as i8).collect();
         let int8_packed = pack_int8_weights(&int8_vals).unwrap();
-        let cfg8 = DequantMatmulConfig {
-            m,
-            n,
-            k,
-            group_size: gs,
-            format: QuantFormat::Int8,
-        };
-        let o8 = cpu_dequant_matmul_oracle(&cfg8, &activations, &int8_packed, &scales).unwrap();
-        let r8 = cpu_dequant_matmul_unfused_ref(&cfg8, &activations, &int8_packed, &scales).unwrap();
-        for (a, b) in o8.iter().zip(&r8) {
+        let cfg8 = DequantMatmulConfig { m, n, k, group_size: gs, format: QuantFormat::Int8 };
+        for (a, b) in cpu_dequant_matmul_oracle(&cfg8, &activations, &int8_packed, &scales)
+            .unwrap()
+            .iter()
+            .zip(cpu_dequant_matmul_unfused_ref(&cfg8, &activations, &int8_packed, &scales).unwrap())
+        {
             assert!((a - b).abs() < 1e-3, "int8 mismatch: {a} vs {b}");
         }
 
-        let fp8_bytes: Vec<u8> = (0..(n * k) as usize)
-            .map(|i| ((i * 37) & 0xFF) as u8)
-            .collect();
+        let fp8_bytes: Vec<u8> = (0..(n * k) as usize).map(|i| (i * 37) as u8).collect();
         let fp8_packed = pack_fp8_e4m3_weights(&fp8_bytes).unwrap();
-        let cfgf = DequantMatmulConfig {
-            m,
-            n,
-            k,
-            group_size: gs,
-            format: QuantFormat::Fp8E4M3,
-        };
-        let of = cpu_dequant_matmul_oracle(&cfgf, &activations, &fp8_packed, &scales).unwrap();
-        let rf = cpu_dequant_matmul_unfused_ref(&cfgf, &activations, &fp8_packed, &scales).unwrap();
-        for (a, b) in of.iter().zip(&rf) {
+        let cfgf = DequantMatmulConfig { m, n, k, group_size: gs, format: QuantFormat::Fp8E4M3 };
+        for (a, b) in cpu_dequant_matmul_oracle(&cfgf, &activations, &fp8_packed, &scales)
+            .unwrap()
+            .iter()
+            .zip(cpu_dequant_matmul_unfused_ref(&cfgf, &activations, &fp8_packed, &scales).unwrap())
+        {
             assert!((a - b).abs() < 1e-2, "fp8 mismatch: {a} vs {b}");
         }
-        assert_eq!(fp8_e4m3_to_f32(0x7F), 0.0);
-        assert_eq!(fp8_e4m3_to_f32(0xFF), 0.0);
+        assert_eq!((fp8_e4m3_to_f32(0x7F), fp8_e4m3_to_f32(0xFF)), (0.0, 0.0));
     }
 
     #[test]
@@ -390,23 +404,18 @@ mod tests {
             causal: true,
         };
         let q: Vec<f32> = (0..(cfg.num_heads * cfg.head_dim) as usize)
-            .map(|i| ((i as f32) * 0.31).cos() * 4.0)
+            .map(|i| (i as f32 * 0.31).cos() * 4.0)
             .collect();
         let mut k = vec![0.0f32; (cfg.num_kv_heads * cfg.seq_len * cfg.head_dim) as usize];
-        let mut v = vec![0.0f32; k.len()];
+        let v: Vec<f32> = (0..k.len()).map(|i| (i as f32 * 0.07).cos() * 3.0).collect();
         for (i, slot) in k.iter_mut().enumerate() {
-            let spike = if i % 97 == 0 { 20.0 } else { 0.0 };
-            *slot = ((i as f32) * 0.17).sin() * 2.0 + spike;
-        }
-        for (i, slot) in v.iter_mut().enumerate() {
-            *slot = ((i as f32) * 0.07).cos() * 3.0;
+            *slot = (i as f32 * 0.17).sin() * 2.0 + if i % 97 == 0 { 20.0 } else { 0.0 };
         }
         let scale = 1.0 / (cfg.head_dim as f32).sqrt();
         let online = cpu_flash_attn_kv_oracle(&cfg, &q, &k, &v, scale).unwrap();
         let naive = cpu_flash_attn_kv_naive_ref(&cfg, &q, &k, &v, scale).unwrap();
         for (a, b) in online.iter().zip(&naive) {
-            assert!(a.is_finite());
-            assert!((f64::from(*a) - b).abs() < 1e-4, "attn mismatch: {a} vs {b}");
+            assert!(a.is_finite() && (f64::from(*a) - b).abs() < 1e-4, "attn mismatch: {a} vs {b}");
         }
     }
 
@@ -420,42 +429,16 @@ mod tests {
             base_format: QuantFormat::Int4,
             group_size: 32,
         };
-        let activations: Vec<f32> = (0..(cfg.m * cfg.k) as usize)
-            .map(|i| ((i as f32) * 0.19).sin())
-            .collect();
-        let w_vals: Vec<i8> = (0..(cfg.n * cfg.k) as usize)
-            .map(|i| ((i as i32 * 5) % 16 - 8) as i8)
-            .collect();
+        let activations: Vec<f32> = (0..(cfg.m * cfg.k) as usize).map(|i| (i as f32 * 0.19).sin()).collect();
+        let w_vals: Vec<i8> = (0..(cfg.n * cfg.k) as usize).map(|i| ((i as i32 * 5) % 16 - 8) as i8).collect();
         let w_packed = pack_int4_weights(&w_vals).unwrap();
         let scales: Vec<f32> = (0..(cfg.n * (cfg.k / cfg.group_size)) as usize)
             .map(|i| 0.04 + (i % 4) as f32 * 0.02)
             .collect();
-        let lora_a: Vec<f32> = (0..(cfg.rank * cfg.k) as usize)
-            .map(|i| ((i as f32) * 0.11).cos() * 0.25)
-            .collect();
-        let lora_b: Vec<f32> = (0..(cfg.n * cfg.rank) as usize)
-            .map(|i| ((i as f32) * 0.23).sin() * 0.25)
-            .collect();
-        let fused = cpu_fused_olora_oracle(
-            &cfg,
-            &activations,
-            &w_packed,
-            &scales,
-            &lora_a,
-            &lora_b,
-            0.5,
-        )
-        .unwrap();
-        let unfused = cpu_unfused_olora_ref(
-            &cfg,
-            &activations,
-            &w_packed,
-            &scales,
-            &lora_a,
-            &lora_b,
-            0.5,
-        )
-        .unwrap();
+        let lora_a: Vec<f32> = (0..(cfg.rank * cfg.k) as usize).map(|i| (i as f32 * 0.11).cos() * 0.25).collect();
+        let lora_b: Vec<f32> = (0..(cfg.n * cfg.rank) as usize).map(|i| (i as f32 * 0.23).sin() * 0.25).collect();
+        let fused = cpu_fused_olora_oracle(&cfg, &activations, &w_packed, &scales, &lora_a, &lora_b, 0.5).unwrap();
+        let unfused = cpu_unfused_olora_ref(&cfg, &activations, &w_packed, &scales, &lora_a, &lora_b, 0.5).unwrap();
         for (a, b) in fused.iter().zip(&unfused) {
             assert!((a - b).abs() < 1e-4, "olora mismatch: {a} vs {b}");
         }
