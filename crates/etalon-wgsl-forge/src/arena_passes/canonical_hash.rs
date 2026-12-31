@@ -169,7 +169,7 @@ impl<'m> CanonicalEncoder<'m> {
         self.u32(block.len() as u32);
         for stmt in block.iter() {
             match stmt {
-                prism::Statement::Emit(r) => { self.tag(1); for h in r.clone() { self.encode_local_expr(h, func, locals, exprs); } }
+                prism::Statement::Emit(r) => { self.tag(1); self.u32(r.clone().count() as u32); for h in r.clone() { self.encode_local_expr(h, func, locals, exprs); } }
                 prism::Statement::Block(b) => { self.tag(2); self.encode_block(b, func, locals, exprs); }
                 prism::Statement::If { condition, accept, reject } => { self.tag(3); self.encode_local_expr(*condition, func, locals, exprs); self.encode_block(accept, func, locals, exprs); self.encode_block(reject, func, locals, exprs); }
                 prism::Statement::Switch { selector, cases } => {
@@ -327,7 +327,17 @@ impl<'m> CanonicalEncoder<'m> {
 
 #[cfg(feature = "prism-validate")]
 fn stage_ord(stage: prism::ShaderStage) -> u8 {
-    match stage { prism::ShaderStage::Vertex => 0, prism::ShaderStage::Fragment => 1, prism::ShaderStage::Compute => 2, prism::ShaderStage::Task => 3, prism::ShaderStage::Mesh => 4, _ => 5 }
+    match stage {
+        prism::ShaderStage::Vertex => 0,
+        prism::ShaderStage::Fragment => 1,
+        prism::ShaderStage::Compute => 2,
+        prism::ShaderStage::Task => 3,
+        prism::ShaderStage::Mesh => 4,
+        prism::ShaderStage::RayGeneration => 5,
+        prism::ShaderStage::Miss => 6,
+        prism::ShaderStage::AnyHit => 7,
+        prism::ShaderStage::ClosestHit => 8,
+    }
 }
 
 #[cfg(feature = "prism-validate")]
@@ -384,5 +394,40 @@ mod tests {
         let k_le = compute_canonical_cache_key(&mc, b"p");
         assert_ne!(k_none, k_ge);
         assert_ne!(k_ge, k_le);
+
+        let rt_stages = [
+            prism::ShaderStage::RayGeneration,
+            prism::ShaderStage::Miss,
+            prism::ShaderStage::AnyHit,
+            prism::ShaderStage::ClosestHit,
+        ];
+        let mut keys = Vec::new();
+        for st in rt_stages {
+            let mut m = prism::Module::default();
+            m.entry_points.push(prism::EntryPoint {
+                name: "rt".into(), stage: st, function: prism::Function::default(),
+                workgroup_size: [0; 3], workgroup_size_overrides: None, early_depth_test: None,
+                mesh_info: None, task_payload: None, incoming_ray_payload: None,
+            });
+            keys.push(compute_canonical_cache_key(&m, b"p"));
+        }
+        for i in 0..keys.len() { for j in (i + 1)..keys.len() { assert_ne!(keys[i], keys[j]); } }
+
+        let mut m1 = prism::Module::default();
+        let mut f1 = prism::Function::default();
+        let lit1 = f1.expressions.append(prism::Expression::Literal(prism::Literal::U32(1)), prism::Span::UNDEFINED);
+        f1.body.push(prism::Statement::Emit(prism::Range::new_from_bounds(lit1, lit1)), prism::Span::UNDEFINED);
+        m1.entry_points.push(prism::EntryPoint {
+            name: "e".into(), stage: prism::ShaderStage::Compute, function: f1,
+            workgroup_size: [1; 3], workgroup_size_overrides: None, early_depth_test: None,
+            mesh_info: None, task_payload: None, incoming_ray_payload: None,
+        });
+        let mut m2 = m1.clone();
+        let empty = prism::Range::from_index_range(0..0, &m2.entry_points[0].function.expressions);
+        let mut new_body = prism::Block::new();
+        new_body.push(prism::Statement::Emit(empty), prism::Span::UNDEFINED);
+        new_body.extend_block(std::mem::take(&mut m2.entry_points[0].function.body));
+        m2.entry_points[0].function.body = new_body;
+        assert_ne!(compute_canonical_cache_key(&m1, b"p"), compute_canonical_cache_key(&m2, b"p"));
     }
 }

@@ -108,8 +108,15 @@ fn visit_block_roots(block: &prism::Block, stack: &mut Vec<prism::Handle<prism::
                 stack.extend(arguments.iter().copied());
             }
             prism::Statement::SubgroupBallot { predicate: Some(p), .. } => stack.push(*p),
-            prism::Statement::SubgroupGather { argument, .. }
-            | prism::Statement::SubgroupCollectiveOperation { argument, .. } => stack.push(*argument),
+            prism::Statement::SubgroupGather { mode, argument, .. } => {
+                if let prism::GatherMode::Broadcast(h) | prism::GatherMode::Shuffle(h)
+                | prism::GatherMode::ShuffleDown(h) | prism::GatherMode::ShuffleUp(h)
+                | prism::GatherMode::ShuffleXor(h) | prism::GatherMode::QuadBroadcast(h) = mode {
+                    stack.push(*h);
+                }
+                stack.push(*argument);
+            }
+            prism::Statement::SubgroupCollectiveOperation { argument, .. } => stack.push(*argument),
             prism::Statement::RayQuery { query, fun } => {
                 stack.push(*query);
                 match fun {
@@ -425,5 +432,37 @@ mod tests {
         assert_eq!(pair[1].format, PackedInterpolatorFormat::Vec2F16);
         assert!(plans[0].saved_bytes_per_vertex > 0);
         prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&module).unwrap();
+    }
+
+    #[cfg(feature = "prism-validate")]
+    #[test]
+    fn subgroup_gather_mode_operand_keeps_interpolator_live() {
+        let mut module = prism::Module::default();
+        let f32_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Scalar(prism::Scalar::F32) }, prism::Span::UNDEFINED);
+        let u32_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Scalar(prism::Scalar::U32) }, prism::Span::UNDEFINED);
+        let vec4_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Vector { size: prism::VectorSize::Quad, scalar: prism::Scalar::F32 } }, prism::Span::UNDEFINED);
+        let mut func = prism::Function {
+            name: Some("fs_main".into()),
+            arguments: vec![
+                prism::FunctionArgument { name: Some("val".into()), ty: f32_ty, binding: Some(prism::Binding::Location { location: 0, interpolation: Some(prism::Interpolation::Perspective), sampling: None, blend_src: None, per_primitive: false }) },
+                prism::FunctionArgument { name: Some("lane".into()), ty: u32_ty, binding: Some(prism::Binding::Location { location: 1, interpolation: Some(prism::Interpolation::Flat), sampling: None, blend_src: None, per_primitive: false }) },
+            ],
+            result: Some(prism::FunctionResult { ty: vec4_ty, binding: Some(prism::Binding::Location { location: 0, interpolation: None, sampling: None, blend_src: None, per_primitive: false }) }),
+            ..Default::default()
+        };
+        let val_e = func.expressions.append(prism::Expression::FunctionArgument(0), prism::Span::UNDEFINED);
+        let lane_e = func.expressions.append(prism::Expression::FunctionArgument(1), prism::Span::UNDEFINED);
+        let res_e = func.expressions.append(prism::Expression::SubgroupOperationResult { ty: f32_ty }, prism::Span::UNDEFINED);
+        let out_e = func.expressions.append(prism::Expression::Splat { size: prism::VectorSize::Quad, value: res_e }, prism::Span::UNDEFINED);
+        func.body.push(prism::Statement::SubgroupGather { mode: prism::GatherMode::Shuffle(lane_e), argument: val_e, result: res_e }, prism::Span::UNDEFINED);
+        func.body.push(prism::Statement::Emit(prism::Range::new_from_bounds(out_e, out_e)), prism::Span::UNDEFINED);
+        func.body.push(prism::Statement::Return { value: Some(out_e) }, prism::Span::UNDEFINED);
+        module.entry_points.push(prism::EntryPoint {
+            name: "fs_main".into(), stage: prism::ShaderStage::Fragment, function: func,
+            workgroup_size: [0; 3], workgroup_size_overrides: None, early_depth_test: None,
+            mesh_info: None, task_payload: None, incoming_ray_payload: None,
+        });
+        let plans = analyze_and_prune_interpolators(&mut module, InterpolatorPackOptions::default()).unwrap();
+        assert!(plans[0].pruned_locations.is_empty());
     }
 }

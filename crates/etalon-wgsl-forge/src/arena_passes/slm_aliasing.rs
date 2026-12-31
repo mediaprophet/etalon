@@ -123,6 +123,7 @@ struct LifetimeWalker<'m> {
     pinned_globals: BTreeSet<usize>,
     seq: u32,
     epoch: u32,
+    may_return_in_fn: bool,
     first_use: BTreeMap<usize, u32>,
     last_use: BTreeMap<usize, u32>,
     first_epoch: BTreeMap<usize, u32>,
@@ -133,7 +134,7 @@ struct LifetimeWalker<'m> {
 impl<'m> LifetimeWalker<'m> {
     fn new(module: &'m prism::Module, wg_globals: BTreeSet<usize>) -> Self {
         Self {
-            module, wg_globals, pinned_globals: BTreeSet::new(), seq: 0, epoch: 0,
+            module, wg_globals, pinned_globals: BTreeSet::new(), seq: 0, epoch: 0, may_return_in_fn: false,
             first_use: BTreeMap::new(), last_use: BTreeMap::new(),
             first_epoch: BTreeMap::new(), last_epoch: BTreeMap::new(),
         }
@@ -181,6 +182,15 @@ impl<'m> LifetimeWalker<'m> {
                 self.scan_expr(func, *arg, seen, t.as_deref_mut());
                 for opt in [arg1, arg2, arg3].into_iter().flatten() { self.scan_expr(func, *opt, seen, t.as_deref_mut()); }
             }
+            prism::Expression::CooperativeLoad { data, .. } => {
+                self.scan_expr(func, data.pointer, seen, t.as_deref_mut());
+                self.scan_expr(func, data.stride, seen, t.as_deref_mut());
+            }
+            prism::Expression::CooperativeMultiplyAdd { a, b, c } => {
+                self.scan_expr(func, *a, seen, t.as_deref_mut());
+                self.scan_expr(func, *b, seen, t.as_deref_mut());
+                self.scan_expr(func, *c, seen, t.as_deref_mut());
+            }
             prism::Expression::SubgroupBallotResult | prism::Expression::SubgroupOperationResult { .. } => {}
             _ => {}
         }
@@ -208,16 +218,18 @@ impl<'m> LifetimeWalker<'m> {
                 prism::Statement::If { condition, accept, reject } => {
                     let mut seen = BTreeSet::new();
                     self.scan_expr(func, *condition, &mut seen, Some(touched_out));
-                    let branch_start = self.epoch;
+                    let (branch_start, saved_ret) = (self.epoch, self.may_return_in_fn);
                     let (mut ta, mut tr) = (BTreeSet::new(), BTreeSet::new());
                     self.walk_block(func, accept, depth + 1, &mut ta)?;
-                    let accept_end = self.epoch;
+                    let (accept_end, ret_a) = (self.epoch, self.may_return_in_fn);
                     self.epoch = branch_start;
+                    self.may_return_in_fn = saved_ret;
                     self.walk_block(func, reject, depth + 1, &mut tr)?;
-                    let reject_end = self.epoch;
-                    let join_epoch = accept_end.min(reject_end);
+                    let (reject_end, ret_r) = (self.epoch, self.may_return_in_fn);
+                    let join_epoch = if ret_a || ret_r { branch_start } else { accept_end.min(reject_end) };
                     self.epoch = join_epoch;
-                    if accept_end != reject_end {
+                    self.may_return_in_fn = saved_ret || ret_a || ret_r;
+                    if accept_end != reject_end || ret_a || ret_r {
                         self.pin_arm_vars(&ta, branch_start, join_epoch);
                         self.pin_arm_vars(&tr, branch_start, join_epoch);
                     }
@@ -226,29 +238,30 @@ impl<'m> LifetimeWalker<'m> {
                 prism::Statement::Switch { selector, cases } => {
                     let mut seen = BTreeSet::new();
                     self.scan_expr(func, *selector, &mut seen, Some(touched_out));
-                    let branch_start = self.epoch;
-                    let mut min_epoch = u32::MAX;
-                    let mut max_epoch = branch_start;
+                    let (branch_start, saved_ret) = (self.epoch, self.may_return_in_fn);
+                    let (mut min_epoch, mut max_epoch, mut any_ret, mut has_default) = (u32::MAX, branch_start, false, false);
                     let mut arm_vars = Vec::with_capacity(cases.len());
-                    let mut has_default = false;
                     for case in cases {
                         if matches!(case.value, prism::SwitchValue::Default) { has_default = true; }
                         self.epoch = branch_start;
+                        self.may_return_in_fn = saved_ret;
                         let mut tc = BTreeSet::new();
                         self.walk_block(func, &case.body, depth + 1, &mut tc)?;
                         min_epoch = min_epoch.min(self.epoch);
                         max_epoch = max_epoch.max(self.epoch);
+                        any_ret |= self.may_return_in_fn;
                         arm_vars.push(tc);
                     }
-                    let join_epoch = if has_default && !cases.is_empty() { min_epoch } else { branch_start };
+                    let join_epoch = if !any_ret && has_default && !cases.is_empty() { min_epoch } else { branch_start };
                     self.epoch = join_epoch;
+                    self.may_return_in_fn = saved_ret || any_ret;
                     for tc in arm_vars {
-                        if max_epoch != join_epoch { self.pin_arm_vars(&tc, branch_start, join_epoch); }
+                        if max_epoch != join_epoch || any_ret { self.pin_arm_vars(&tc, branch_start, join_epoch); }
                         touched_out.extend(tc);
                     }
                 }
                 prism::Statement::Loop { body, continuing, break_if } => {
-                    let loop_start_epoch = self.epoch;
+                    let (loop_start_epoch, saved_ret) = (self.epoch, self.may_return_in_fn);
                     let mut loop_touched = BTreeSet::new();
                     self.walk_block(func, body, depth + 1, &mut loop_touched)?;
                     self.walk_block(func, continuing, depth + 1, &mut loop_touched)?;
@@ -257,34 +270,47 @@ impl<'m> LifetimeWalker<'m> {
                         self.scan_expr(func, *bi, &mut seen, Some(&mut loop_touched));
                     }
                     self.epoch = loop_start_epoch;
+                    self.may_return_in_fn = saved_ret || self.may_return_in_fn;
                     self.pin_arm_vars(&loop_touched, loop_start_epoch, loop_start_epoch);
                     touched_out.extend(loop_touched);
                 }
                 prism::Statement::ControlBarrier(flags) => {
-                    if flags.contains(prism::Barrier::WORK_GROUP) {
+                    if flags.contains(prism::Barrier::WORK_GROUP) && !self.may_return_in_fn {
                         self.epoch = self.epoch.saturating_add(1);
                     }
                 }
                 prism::Statement::WorkGroupUniformLoad { pointer, .. } => {
                     let mut seen = BTreeSet::new();
                     self.scan_expr(func, *pointer, &mut seen, Some(touched_out));
-                    self.epoch = self.epoch.saturating_add(1);
+                    if !self.may_return_in_fn {
+                        self.epoch = self.epoch.saturating_add(1);
+                    }
                 }
                 prism::Statement::Store { pointer, value } | prism::Statement::Atomic { pointer, value, .. } => {
                     let mut seen = BTreeSet::new();
                     self.scan_expr(func, *pointer, &mut seen, Some(touched_out));
                     self.scan_expr(func, *value, &mut seen, Some(touched_out));
                 }
-                prism::Statement::Return { value: Some(v) } => {
-                    let mut seen = BTreeSet::new();
-                    self.scan_expr(func, *v, &mut seen, Some(touched_out));
+                prism::Statement::Return { value } => {
+                    if let Some(v) = value {
+                        let mut seen = BTreeSet::new();
+                        self.scan_expr(func, *v, &mut seen, Some(touched_out));
+                    }
+                    self.may_return_in_fn = true;
                 }
-                prism::Statement::ImageStore { image, coordinate, array_index, value } => {
+                prism::Statement::ImageStore { image, coordinate, array_index, value }
+                | prism::Statement::ImageAtomic { image, coordinate, array_index, value, .. } => {
                     let mut seen = BTreeSet::new();
                     self.scan_expr(func, *image, &mut seen, Some(touched_out));
                     self.scan_expr(func, *coordinate, &mut seen, Some(touched_out));
                     if let Some(a) = array_index { self.scan_expr(func, *a, &mut seen, Some(touched_out)); }
                     self.scan_expr(func, *value, &mut seen, Some(touched_out));
+                }
+                prism::Statement::CooperativeStore { target, data } => {
+                    let mut seen = BTreeSet::new();
+                    self.scan_expr(func, *target, &mut seen, Some(touched_out));
+                    self.scan_expr(func, data.pointer, &mut seen, Some(touched_out));
+                    self.scan_expr(func, data.stride, &mut seen, Some(touched_out));
                 }
                 prism::Statement::Call { function, arguments, .. } => {
                     let mut seen = BTreeSet::new();
@@ -301,13 +327,29 @@ impl<'m> LifetimeWalker<'m> {
                         }
                     }
                     if let Ok(callee) = self.module.functions.try_get(*function) {
+                        let (saved_ret, saved_epoch) = (self.may_return_in_fn, self.epoch);
+                        self.may_return_in_fn = false;
                         let mut ct = BTreeSet::new();
                         self.walk_block(callee, &callee.body, depth + 1, &mut ct)?;
+                        if self.may_return_in_fn && self.epoch > saved_epoch {
+                            self.epoch = saved_epoch;
+                            self.pin_arm_vars(&ct, saved_epoch, saved_epoch);
+                        }
+                        self.may_return_in_fn = saved_ret;
                         touched_out.extend(ct);
                     }
                 }
-                prism::Statement::SubgroupCollectiveOperation { argument, .. } | prism::Statement::SubgroupGather { argument, .. } => {
+                prism::Statement::SubgroupCollectiveOperation { argument, .. } => {
                     let mut seen = BTreeSet::new();
+                    self.scan_expr(func, *argument, &mut seen, Some(touched_out));
+                }
+                prism::Statement::SubgroupGather { mode, argument, .. } => {
+                    let mut seen = BTreeSet::new();
+                    if let prism::GatherMode::Broadcast(h) | prism::GatherMode::Shuffle(h)
+                    | prism::GatherMode::ShuffleDown(h) | prism::GatherMode::ShuffleUp(h)
+                    | prism::GatherMode::ShuffleXor(h) | prism::GatherMode::QuadBroadcast(h) = mode {
+                        self.scan_expr(func, *h, &mut seen, Some(touched_out));
+                    }
                     self.scan_expr(func, *argument, &mut seen, Some(touched_out));
                 }
                 prism::Statement::SubgroupBallot { predicate: Some(p), .. } => {
@@ -427,6 +469,13 @@ mod tests {
     #[test]
     fn wg_ptr_param_callee_with_barrier_pins_global() {
         let src = "var<workgroup> a: array<f32, 1024>; var<workgroup> b: array<f32, 1024>; @group(0) @binding(0) var<storage, read_write> out_buf: array<f32>; fn helper(p: ptr<workgroup, array<f32, 1024>>, i: u32) { (*p)[i] = f32(i); workgroupBarrier(); } @compute @workgroup_size(64) fn main(@builtin(local_invocation_index) i: u32) { helper(&a, i); b[i] = 1.0; out_buf[i] = a[i] + b[i]; }";
+        let plan = plan_slm_aliasing(&prism::front::wgsl::parse_str(src).unwrap(), SLM_CAP_16KB).unwrap();
+        assert_eq!(plan.aliased_bytes, 8 * 1024); assert_ne!(plan.offset_of("a"), plan.offset_of("b"));
+    }
+    #[cfg(feature = "prism-validate")]
+    #[test]
+    fn maybe_barrier_early_return_does_not_alias() {
+        let src = "var<workgroup> a: array<f32, 1024>; var<workgroup> b: array<f32, 1024>; @group(0) @binding(0) var<uniform> flag: u32; @group(0) @binding(1) var<storage, read_write> out_buf: array<f32>; fn maybe_barrier() { if (flag == 0u) { return; } workgroupBarrier(); } @compute @workgroup_size(64) fn main(@builtin(local_invocation_index) i: u32) { a[i] = f32(i); maybe_barrier(); b[i] = a[i]; out_buf[i] = b[i]; }";
         let plan = plan_slm_aliasing(&prism::front::wgsl::parse_str(src).unwrap(), SLM_CAP_16KB).unwrap();
         assert_eq!(plan.aliased_bytes, 8 * 1024); assert_ne!(plan.offset_of("a"), plan.offset_of("b"));
     }
