@@ -18,6 +18,7 @@ pub mod graph_ops;
 pub mod ir;
 pub mod manifest;
 pub mod oracle;
+pub mod p64_fused;
 pub mod physics;
 pub mod profiling;
 pub mod roofline;
