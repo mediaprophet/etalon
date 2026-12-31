@@ -346,7 +346,7 @@ fn fragment_main(input: VertexOutput) -> HoloFragmentOut {
     var hit_dist = 1e6;
     var hit_p = vec3<f32>(0.0);
     var hit = false;
-    let max_steps = 42u;
+    let max_steps = 31u;
     let threshold = 0.003;
 
     for (var i = 0u; i < max_steps; i = i + 1u) {
@@ -383,8 +383,12 @@ fn fragment_main(input: VertexOutput) -> HoloFragmentOut {
     // N3Logic Wave interference pattern + PROC1 cellular Voronoi micro-relief
     let interference = evaluate_interference_field(hit_p, node, time);
     let constructive = max(0.0, interference);
-    let voronoi_f1 = proc_voronoi_f1_3d(hit_p, max(node.frequency_amplitude.x * 2.0, 1.0), 0.85);
-    let cellular_relief = mix(1.0, 0.85 + 0.30 * (1.0 - voronoi_f1), clamp(node.manifold_tensor.w, 0.0, 1.0));
+    let cw = clamp(node.manifold_tensor.w, 0.0, 1.0);
+    var cellular_relief = 1.0;
+    if (cw > 0.001) {
+        let voronoi_f1 = proc_voronoi_f1_3d(hit_p, max(node.frequency_amplitude.x * 2.0, 1.0), 0.85);
+        cellular_relief = mix(1.0, 0.85 + 0.30 * (1.0 - voronoi_f1), cw);
+    }
 
     // SVG-like procedural telemetry scanlines & latitude rings
     let scanline = 0.85 + 0.15 * sin(hit_p.y * 55.0 - time * 6.0);

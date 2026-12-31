@@ -49,7 +49,6 @@ pub fn generate_rgba8_mip_chain_alpha_coverage(
         .chunks_exact(4)
         .filter(|px| f32::from(px[3]) / 255.0 >= cutoff)
         .count();
-    let base_coverage = base_covered as f64 / base_pixels as f64;
 
     let max_dim = width.max(height);
     let est_levels = (32 - max_dim.leading_zeros()) as usize;
@@ -69,114 +68,34 @@ pub fn generate_rgba8_mip_chain_alpha_coverage(
         };
         let mut next_rgba = vec![0u8; next_bytes];
         let prev_rgba = &chain[chain.len() - 1].2;
-        if crate::texture_codec::cpu_mips::downsample_rgba8_level_into(
-            prev_rgba,
-            cur_w,
-            cur_h,
-            crate::texture_codec::cpu_mips::CpuTextureMipSemantic::Color,
-            &mut next_rgba,
-        )
-        .is_err()
-        {
+        let res = if cutoff > 0.0 && base_covered > 0 {
+            crate::texture_codec::cpu_mips::downsample_alpha_mask_level_retaining_coverage_into(
+                base_rgba,
+                width,
+                height,
+                prev_rgba,
+                cur_w,
+                cur_h,
+                cutoff,
+                &mut next_rgba,
+            )
+        } else {
+            crate::texture_codec::cpu_mips::downsample_rgba8_level_into(
+                prev_rgba,
+                cur_w,
+                cur_h,
+                crate::texture_codec::cpu_mips::CpuTextureMipSemantic::Color,
+                &mut next_rgba,
+            )
+        };
+        if res.is_err() {
             break;
-        }
-        if cutoff > 0.0 && base_covered > 0 {
-            let raw_alpha = area_filter_alpha(prev_rgba, cur_w, cur_h, next_w, next_h);
-            let max_raw = raw_alpha.iter().copied().fold(0.0_f32, f32::max);
-            if max_raw > 0.0 {
-                let target_covered = (base_coverage * next_pixels as f64).max(1.0);
-                let mut low = 0.0_f32;
-                let mut high = raw_alpha
-                    .iter()
-                    .copied()
-                    .filter(|&a| a > 0.0)
-                    .map(|a| cutoff / a)
-                    .fold(1.0_f32, f32::max)
-                    .min(1.0e6);
-                let count_at = |scale: f32| -> usize {
-                    raw_alpha
-                        .iter()
-                        .filter(|&&a| {
-                            let q = ((a * scale).clamp(0.0, 1.0) * 255.0).round() as u8;
-                            f32::from(q) / 255.0 >= cutoff
-                        })
-                        .count()
-                };
-                for _ in 0..24 {
-                    let mid = (low + high) * 0.5;
-                    if (count_at(mid) as f64) > target_covered {
-                        high = mid;
-                    } else {
-                        low = mid;
-                    }
-                }
-                let low_cov = count_at(low);
-                let high_cov = count_at(high);
-                let scale = if low_cov == 0 && high_cov > 0 {
-                    high
-                } else {
-                    let low_err = (low_cov as f64 - target_covered).abs();
-                    let high_err = (high_cov as f64 - target_covered).abs();
-                    if low_err < high_err {
-                        low
-                    } else if high_err < low_err {
-                        high
-                    } else if (low - 1.0).abs() <= (high - 1.0).abs() {
-                        low
-                    } else {
-                        high
-                    }
-                };
-                for (i, &a) in raw_alpha.iter().enumerate() {
-                    next_rgba[i * 4 + 3] = ((a * scale).clamp(0.0, 1.0) * 255.0).round() as u8;
-                }
-            }
         }
         chain.push((next_w, next_h, next_rgba));
         cur_w = next_w;
         cur_h = next_h;
     }
     chain
-}
-
-fn area_filter_alpha(
-    source_rgba: &[u8],
-    src_w: u32,
-    src_h: u32,
-    dst_w: u32,
-    dst_h: u32,
-) -> Vec<f32> {
-    let mut out = Vec::with_capacity((dst_w as usize) * (dst_h as usize));
-    let scale_x = src_w as f32 / dst_w as f32;
-    let scale_y = src_h as f32 / dst_h as f32;
-    for dy in 0..dst_h {
-        for dx in 0..dst_w {
-            let begin_x = dx as f32 * scale_x;
-            let end_x = (dx + 1) as f32 * scale_x;
-            let begin_y = dy as f32 * scale_y;
-            let end_y = (dy + 1) as f32 * scale_y;
-            let mut sum = 0.0_f32;
-            let mut weight_sum = 0.0_f32;
-            let y_end = (end_y.ceil() as u32).min(src_h);
-            let x_end = (end_x.ceil() as u32).min(src_w);
-            for sy in (begin_y.floor() as u32)..y_end {
-                for sx in (begin_x.floor() as u32)..x_end {
-                    let ox = (end_x.min((sx + 1) as f32) - begin_x.max(sx as f32)).max(0.0);
-                    let oy = (end_y.min((sy + 1) as f32) - begin_y.max(sy as f32)).max(0.0);
-                    let w = ox * oy;
-                    let idx = ((sy as usize * src_w as usize) + sx as usize) * 4 + 3;
-                    sum += (f32::from(source_rgba[idx]) / 255.0) * w;
-                    weight_sum += w;
-                }
-            }
-            out.push(if weight_sum > 0.0 {
-                sum / weight_sum
-            } else {
-                0.0
-            });
-        }
-    }
-    out
 }
 
 /// Bounded prediction for cutoff coverage after RGBA8 quantization of each generated mip.

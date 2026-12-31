@@ -224,3 +224,33 @@ fn compressed_decode_is_bounded_and_keeps_output_unchanged_on_failure() {
     );
     assert_eq!(out, [0xA5; 8]);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn ruzstd_wasm_path_decodes_exact_length_and_rejects_trailing_bytes() {
+    let texels = [11, 22, 33, 44, 55, 66, 77, 88];
+    let payload = zstd::bulk::compress(&texels, 1).unwrap();
+    let mut out = [0u8; 8];
+    assert_eq!(decompress_zstd_ruzstd(&payload, &mut out), Ok(8));
+    assert_eq!(out, texels);
+
+    let mut short_out = [0u8; 7];
+    assert_eq!(
+        decompress_zstd_ruzstd(&payload, &mut short_out),
+        Err(Rgba8Ktx2Error::InvalidCompressedLevel)
+    );
+
+    let mut truncated = payload.clone();
+    truncated.pop();
+    assert_eq!(
+        decompress_zstd_ruzstd(&truncated, &mut out),
+        Err(Rgba8Ktx2Error::InvalidCompressedLevel)
+    );
+
+    let mut extra_frame = payload.clone();
+    extra_frame.extend_from_slice(&zstd::bulk::compress(&[99u8], 1).unwrap());
+    assert_eq!(
+        decompress_zstd_ruzstd(&extra_frame, &mut out),
+        Err(Rgba8Ktx2Error::InvalidCompressedLevel)
+    );
+}

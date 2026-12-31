@@ -184,7 +184,7 @@ fn resize_bitvec<B: bit_vec::BitBlock>(vec: &mut BitVec<B>, size: usize) {
 
 /// Produces an iterator that yields the indexes of all bits that are set in the bitvec.
 ///
-/// Will skip entire usize's worth of bits if they are all false.
+/// Uses `trailing_zeros` + `word &= word - 1` to skip clear bits in O(set bits).
 fn iterate_bitvec_indices(ownership: &BitVec<usize>) -> impl Iterator<Item = usize> + '_ {
     const BITS_PER_BLOCK: usize = usize::BITS as usize;
 
@@ -193,16 +193,26 @@ fn iterate_bitvec_indices(ownership: &BitVec<usize>) -> impl Iterator<Item = usi
     ownership
         .blocks()
         .enumerate()
-        .filter(|&(_, word)| word != 0)
         .flat_map(move |(word_index, mut word)| {
             let bit_start = word_index * BITS_PER_BLOCK;
-            let bit_end = (bit_start + BITS_PER_BLOCK).min(size);
+            let valid_bits = size.saturating_sub(bit_start).min(BITS_PER_BLOCK);
+            if valid_bits < BITS_PER_BLOCK {
+                let mask = if valid_bits == 0 {
+                    0
+                } else {
+                    (1usize << valid_bits) - 1
+                };
+                word &= mask;
+            }
 
-            (bit_start..bit_end).filter(move |_| {
-                let active = word & 0b1 != 0;
-                word >>= 1;
-
-                active
+            core::iter::from_fn(move || {
+                if word == 0 {
+                    None
+                } else {
+                    let tz = word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    Some(bit_start + tz)
+                }
             })
         })
 }

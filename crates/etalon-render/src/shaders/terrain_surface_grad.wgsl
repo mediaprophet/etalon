@@ -194,15 +194,16 @@ fn eval_gravity_wetness(
     let flatness = smoothstep(0.84, 0.985, gn_y);
     let vertical_face = clamp(1.0 - abs(geo_n.y) * 0.65, 0.25, 1.0);
     let shore_band = 1.0 - smoothstep(-0.05, 0.95, h_above);
+    let rain_wet = clamp((wet - 1.0) * 2.0, 0.0, 1.0);
 
-    let capillary = clamp(max(shore_band, wet * 0.55 * vertical_face) * wet, 0.0, 1.0);
+    let capillary = clamp(max(shore_band, rain_wet * 0.55 * vertical_face) * min(wet, 1.0), 0.0, 1.0);
     let film = clamp(
-        smoothstep(0.28, 0.85, max(shore_band, wet * (0.45 + 0.55 * flatness))) * wet,
+        smoothstep(0.28, 0.85, max(shore_band, rain_wet * (0.45 + 0.55 * flatness))) * min(wet, 1.0),
         0.0,
         1.0,
     );
-    let shore_pool = (1.0 - smoothstep(-0.02, 0.14, h_above)) * flatness * wet;
-    let mask_pool = clamp(puddle_mask, 0.0, 1.0) * flatness * wet;
+    let shore_pool = (1.0 - smoothstep(-0.02, 0.14, h_above)) * flatness * min(wet, 1.0);
+    let mask_pool = clamp(puddle_mask, 0.0, 1.0) * flatness * rain_wet;
     let puddle = smoothstep(0.18, 0.62, max(mask_pool, shore_pool));
 
     var albedo_scale = mix(1.0, 0.52, capillary);

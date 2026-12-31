@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0 (SPDX-License-Identifier: CC-BY-NC-ND-4.0)
 //! Caller-buffered decoder for a deliberately small KTX2 subset.
 //!
 //! Supports only 2D, non-array, single-face, RGBA8 UNORM/SRGB images. The container parser owns
@@ -194,13 +195,36 @@ fn decompress_level(
     }
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
+fn decompress_zstd_ruzstd(compressed: &[u8], output: &mut [u8]) -> Result<usize, Rgba8Ktx2Error> {
+    use std::io::Read;
+    let mut reader = compressed;
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(&mut reader)
+        .map_err(|_| Rgba8Ktx2Error::InvalidCompressedLevel)?;
+    decoder
+        .read_exact(output)
+        .map_err(|_| Rgba8Ktx2Error::InvalidCompressedLevel)?;
+    let mut extra = [0u8; 1];
+    let trailing = decoder
+        .read(&mut extra)
+        .map_err(|_| Rgba8Ktx2Error::InvalidCompressedLevel)?;
+    drop(decoder);
+    if trailing != 0 || !reader.is_empty() {
+        return Err(Rgba8Ktx2Error::InvalidCompressedLevel);
+    }
+    Ok(output.len())
+}
+
 #[cfg(target_arch = "wasm32")]
 fn decompress_level(
-    _scheme: Ktx2Supercompression,
-    _compressed: &[u8],
-    _output: &mut [u8],
+    scheme: Ktx2Supercompression,
+    compressed: &[u8],
+    output: &mut [u8],
 ) -> Result<usize, Rgba8Ktx2Error> {
-    Err(Rgba8Ktx2Error::UnsupportedSupercompression)
+    match scheme {
+        Ktx2Supercompression::Zstd => decompress_zstd_ruzstd(compressed, output),
+        _ => Err(Rgba8Ktx2Error::UnsupportedSupercompression),
+    }
 }
 
 #[cfg(test)]

@@ -13,6 +13,24 @@ fn odd_dimensions_area_filter_all_source_texels_and_floor_dimensions() {
     );
     // Floor-halved 3x3 is 1x1 and area filtering covers the full source extent.
     assert_eq!(&out[..4], &[120, 120, 120, 120]);
+}
+
+#[test]
+fn alpha_mask_weights_rgb_by_alpha_to_prevent_dark_halo_bleed() {
+    let source = [
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        120, 180, 90, 255,
+    ];
+    let mut out = [0u8; 4];
+    downsample_alpha_mask_level_into(&source, 2, 2, &source, 2, 2, 0.4, &mut out).unwrap();
+    assert_eq!(&out[..3], &[120, 180, 90]);
+    assert!(out[3] > 0);
+}
+
+#[test]
+fn odd_dimensions_rectangular_area_filter() {
 
     let source = [42u8; 5 * 2 * 4];
     let mut out = [0u8; 2 * 1 * 4];

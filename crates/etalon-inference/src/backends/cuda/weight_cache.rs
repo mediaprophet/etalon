@@ -7,7 +7,7 @@
 
 use std::alloc::Layout;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use etalon_wgsl_forge::numerical::dispatch::{ensure_cuda_runtime_path, gemm_f32_tc_reduced};
 
@@ -35,11 +35,11 @@ unsafe impl Send for HugePageF32 {}
 unsafe impl Sync for HugePageF32 {}
 
 impl HugePageF32 {
-    fn new(len: usize) -> Self {
+    fn new_zeroed(len: usize) -> Self {
         let byte_len = len * std::mem::size_of::<f32>();
-        let cap_bytes = byte_len;
+        let cap_bytes = byte_len.max(std::mem::size_of::<f32>());
         let layout = Layout::from_size_align(cap_bytes, HUGE_PAGE_ALIGN).expect("huge-page layout");
-        let ptr = unsafe { std::alloc::alloc(layout) as *mut f32 };
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) as *mut f32 };
         if ptr.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
@@ -67,16 +67,6 @@ impl HugePageF32 {
     }
 }
 
-impl Clone for HugePageF32 {
-    fn clone(&self) -> Self {
-        let buf = Self::new(self.len);
-        unsafe {
-            std::ptr::copy_nonoverlapping(self.ptr, buf.ptr, self.len);
-        }
-        buf
-    }
-}
-
 impl Drop for HugePageF32 {
     fn drop(&mut self) {
         let layout =
@@ -87,12 +77,11 @@ impl Drop for HugePageF32 {
     }
 }
 
-#[derive(Clone)]
 struct WeightEntry {
     n_in: usize,
     n_out: usize,
-    /// Dense f32 row-major [n_out × n_in] (GGML convention: rows = out).
-    data: HugePageF32,
+    /// Pre-padded and pre-transposed f32 matrix [pad16(n_in) × pad16(n_out)] shared via Arc.
+    data_t: Arc<HugePageF32>,
     last_use: u64,
 }
 
@@ -133,22 +122,28 @@ pub fn dense_weight_cached(key: u64) -> bool {
         .unwrap_or(false)
 }
 
-/// Insert or refresh a dense weight matrix (row-major n_out × n_in).
-pub fn cache_dense_weight(key: u64, n_in: usize, n_out: usize, data: Vec<f32>) {
-    if data.len() != n_in.saturating_mul(n_out) {
-        return;
+/// Build a zero-padded transposed `B[pad16(n_in) × pad16(n_out)]` matrix once at insertion
+/// so cached GEMV hits perform zero deep copies and zero per-call transposes.
+fn transpose_pad16_into_huge_page(weight: &[f32], n_in: usize, n_out: usize) -> HugePageF32 {
+    let k = pad16(n_in);
+    let n = pad16(n_out);
+    let mut bmat = HugePageF32::new_zeroed(k * n);
+    let dst = bmat.as_mut_slice();
+    for j in 0..n_out {
+        let src_row = &weight[j * n_in..j * n_in + n_in];
+        for (i, &val) in src_row.iter().enumerate() {
+            dst[i * n + j] = val;
+        }
     }
-    let len = data.len();
-    let buf = HugePageF32::new(len);
-    unsafe {
-        std::ptr::copy_nonoverlapping(data.as_ptr(), buf.ptr, len);
-    }
+    bmat
+}
+
+fn insert_pretransposed_entry(key: u64, n_in: usize, n_out: usize, data_t: Arc<HugePageF32>) {
     let Ok(mut g) = cache().lock() else {
         return;
     };
     g.clock = g.clock.wrapping_add(1);
     if g.entries.len() >= MAX_WEIGHT_ENTRIES && !g.entries.contains_key(&key) {
-        // Evict oldest.
         if let Some(old_k) = g
             .entries
             .iter()
@@ -165,7 +160,7 @@ pub fn cache_dense_weight(key: u64, n_in: usize, n_out: usize, data: Vec<f32>) {
         WeightEntry {
             n_in,
             n_out,
-            data: buf,
+            data_t,
             last_use: clock,
         },
     );
@@ -173,9 +168,17 @@ pub fn cache_dense_weight(key: u64, n_in: usize, n_out: usize, data: Vec<f32>) {
     log::debug!("cuda_lane|weight_cache|key={key:#x}|n_in={n_in}|n_out={n_out}|entries={n_ent}");
 }
 
-/// Allocate a 2 MiB-aligned buffer and fill it via `fill` — skips the
-/// intermediate `Vec<f32>` that [`cache_dense_weight`] requires. The closure
-/// receives a row-major `n_out × n_in` slice to write into directly.
+/// Insert or refresh a dense weight matrix (row-major n_out × n_in).
+pub fn cache_dense_weight(key: u64, n_in: usize, n_out: usize, data: Vec<f32>) {
+    if data.len() != n_in.saturating_mul(n_out) || data.is_empty() {
+        return;
+    }
+    let data_t = Arc::new(transpose_pad16_into_huge_page(&data, n_in, n_out));
+    insert_pretransposed_entry(key, n_in, n_out, data_t);
+}
+
+/// Fill a dense row-major `n_out × n_in` weight via `fill`, then cache its
+/// pre-padded transposed `B[pad16(n_in) × pad16(n_out)]` behind `Arc`.
 pub fn cache_dense_weight_direct<F>(key: u64, n_in: usize, n_out: usize, fill: F) -> bool
 where
     F: FnOnce(&mut [f32]) -> bool,
@@ -184,45 +187,77 @@ where
     if total == 0 || total > MAX_DENSE_ELEMS {
         return false;
     }
-    let mut buf = HugePageF32::new(total);
-    let ok = fill(buf.as_mut_slice());
-    if !ok {
+    let mut row_major = vec![0.0f32; total];
+    if !fill(&mut row_major) {
         return false;
     }
-    let Ok(mut g) = cache().lock() else {
-        return false;
-    };
-    g.clock = g.clock.wrapping_add(1);
-    if g.entries.len() >= MAX_WEIGHT_ENTRIES && !g.entries.contains_key(&key) {
-        if let Some(old_k) = g
-            .entries
-            .iter()
-            .min_by_key(|(_, e)| e.last_use)
-            .map(|(k, _)| *k)
-        {
-            g.entries.remove(&old_k);
-            log::info!("cuda_lane|weight_evict|key={old_k:#x}");
-        }
-    }
-    let clock = g.clock;
-    g.entries.insert(
-        key,
-        WeightEntry {
-            n_in,
-            n_out,
-            data: buf,
-            last_use: clock,
-        },
-    );
-    let n_ent = g.entries.len();
-    log::debug!(
-        "cuda_lane|weight_cache_direct|key={key:#x}|n_in={n_in}|n_out={n_out}|entries={n_ent}"
-    );
+    let data_t = Arc::new(transpose_pad16_into_huge_page(&row_major, n_in, n_out));
+    drop(row_major);
+    insert_pretransposed_entry(key, n_in, n_out, data_t);
     true
 }
 
 fn pad16(x: usize) -> usize {
     ((x + 15) / 16) * 16
+}
+
+fn try_cuda_batch_gemv_pretransposed(
+    hidden: &[f32],
+    batch: usize,
+    n_in: usize,
+    n_out: usize,
+    bmat: &[f32],
+    out: &mut [f32],
+) -> bool {
+    if !crate::backends::cuda::policy::prefer_tensor_core_gemm() {
+        return false;
+    }
+    if batch == 0 || n_in == 0 || n_out == 0 {
+        return false;
+    }
+    let m = pad16(batch);
+    let k = pad16(n_in);
+    let n = pad16(n_out);
+    if hidden.len() < batch * n_in || bmat.len() < k * n || out.len() < batch * n_out {
+        return false;
+    }
+    ensure_cuda_runtime_path();
+
+    let mut a = vec![0.0f32; m * k];
+    for b in 0..batch {
+        a[b * k..b * k + n_in].copy_from_slice(&hidden[b * n_in..b * n_in + n_in]);
+    }
+
+    // Prefer f32-faithful TC/floor (`gemm_f32_tc`), not `gemm_f32_tc_reduced`.
+    // Reduced f16-WMMA on pad16 single-token decode was measured as incoherent garbage
+    // (2026-07-24). Lab may still force reduced via QUALIA_LLM_CUDA_TC_REDUCED=1.
+    let use_reduced = matches!(
+        crate::backends::cuda::policy::env_var("QUALIA_LLM_CUDA_TC_REDUCED")
+            .ok()
+            .as_deref(),
+        Some("1") | Some("true")
+    );
+    let c = if use_reduced {
+        match gemm_f32_tc_reduced(m, k, n, &a, bmat) {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("cuda_lane|batch_gemv|tc_reduced_fail|{e:?}");
+                return false;
+            }
+        }
+    } else {
+        match etalon_wgsl_forge::numerical::dispatch::gemm_f32_tc(m, k, n, &a, bmat) {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("cuda_lane|batch_gemv|tc_fail|{e:?}");
+                return false;
+            }
+        }
+    };
+    for b in 0..batch {
+        out[b * n_out..b * n_out + n_out].copy_from_slice(&c[b * n..b * n + n_out]);
+    }
+    true
 }
 
 /// Batch dense GEMM: for each of `batch` rows of hidden (n_in), compute out (n_out).
@@ -249,59 +284,11 @@ pub fn try_cuda_batch_gemv(
     if hidden.len() < batch * n_in || weight.len() < n_out * n_in || out.len() < batch * n_out {
         return false;
     }
-    ensure_cuda_runtime_path();
-
-    // C[m×n] = A[m×k] · B[k×n]  with m=batch, k=n_in, n=n_out
-    // weight is n_out × n_in rows → need B as k×n = n_in × n_out (transpose of weight rows).
-    let m = pad16(batch);
-    let k = pad16(n_in);
-    let n = pad16(n_out);
-
-    let mut a = vec![0.0f32; m * k];
-    for b in 0..batch {
-        a[b * k..b * k + n_in].copy_from_slice(&hidden[b * n_in..b * n_in + n_in]);
-    }
-    // B[k×n]: B[i,j] = weight[j, i]  (weight row j, col i)
-    let mut bmat = vec![0.0f32; k * n];
-    for j in 0..n_out {
-        for i in 0..n_in {
-            bmat[i * n + j] = weight[j * n_in + i];
-        }
-    }
-
-    // Prefer f32-faithful TC/floor (`gemm_f32_tc`), not `gemm_f32_tc_reduced`.
-    // Reduced f16-WMMA on pad16 single-token decode was measured as incoherent garbage
-    // (2026-07-24). Lab may still force reduced via QUALIA_LLM_CUDA_TC_REDUCED=1.
-    let use_reduced = matches!(
-        crate::backends::cuda::policy::env_var("QUALIA_LLM_CUDA_TC_REDUCED")
-            .ok()
-            .as_deref(),
-        Some("1") | Some("true")
-    );
-    let c = if use_reduced {
-        match gemm_f32_tc_reduced(m, k, n, &a, &bmat) {
-            Ok(v) => v,
-            Err(e) => {
-                log::warn!("cuda_lane|batch_gemv|tc_reduced_fail|{e:?}");
-                return false;
-            }
-        }
-    } else {
-        match etalon_wgsl_forge::numerical::dispatch::gemm_f32_tc(m, k, n, &a, &bmat) {
-            Ok(v) => v,
-            Err(e) => {
-                log::warn!("cuda_lane|batch_gemv|tc_fail|{e:?}");
-                return false;
-            }
-        }
-    };
-    for b in 0..batch {
-        out[b * n_out..b * n_out + n_out].copy_from_slice(&c[b * n..b * n + n_out]);
-    }
-    true
+    let bmat = transpose_pad16_into_huge_page(weight, n_in, n_out);
+    try_cuda_batch_gemv_pretransposed(hidden, batch, n_in, n_out, bmat.as_slice(), out)
 }
 
-/// Lookup-only: run GEMV if `key` is already densified in the cache.
+/// Lookup-only: run GEMV if `key` is already pre-transposed in the cache.
 pub fn try_cuda_batch_gemv_cached_only(
     key: u64,
     hidden: &[f32],
@@ -321,13 +308,13 @@ pub fn try_cuda_batch_gemv_cached_only(
     };
     e.last_use = clock;
     let (wi, wo) = (e.n_in, e.n_out);
-    let w = e.data.clone();
+    let bmat = Arc::clone(&e.data_t);
     drop(g);
-    try_cuda_batch_gemv(hidden, batch, wi, wo, w.as_slice(), out)
+    try_cuda_batch_gemv_pretransposed(hidden, batch, wi, wo, bmat.as_slice(), out)
 }
 
 /// Like [`try_cuda_batch_gemv`] but uses a cached weight by fingerprint if present;
-/// otherwise caches `weight` under `key` then multiplies.
+/// otherwise caches the pre-transposed weight under `key` then multiplies.
 pub fn try_cuda_batch_gemv_cached(
     key: u64,
     hidden: &[f32],
@@ -340,9 +327,17 @@ pub fn try_cuda_batch_gemv_cached(
     if try_cuda_batch_gemv_cached_only(key, hidden, batch, out) {
         return true;
     }
-    if weight.len() == n_in.saturating_mul(n_out) {
-        cache_dense_weight(key, n_in, n_out, weight.to_vec());
-        return try_cuda_batch_gemv(hidden, batch, n_in, n_out, weight, out);
+    if n_in > 0 && n_out > 0 && weight.len() == n_in.saturating_mul(n_out) {
+        let data_t = Arc::new(transpose_pad16_into_huge_page(weight, n_in, n_out));
+        insert_pretransposed_entry(key, n_in, n_out, Arc::clone(&data_t));
+        return try_cuda_batch_gemv_pretransposed(
+            hidden,
+            batch,
+            n_in,
+            n_out,
+            data_t.as_slice(),
+            out,
+        );
     }
     false
 }
@@ -357,5 +352,27 @@ pub fn clear_weight_cache() {
     if let Ok(mut g) = cache().lock() {
         g.entries.clear();
         g.clock = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transpose_pad16_layout_is_exact() {
+        // n_out = 2, n_in = 3 (row-major).
+        let weight = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let bmat = transpose_pad16_into_huge_page(&weight, 3, 2);
+        let s = bmat.as_slice();
+        assert_eq!(s.len(), 16 * 16);
+        assert_eq!(s[0], 1.0);
+        assert_eq!(s[1], 4.0);
+        assert_eq!(s[2], 0.0);
+        assert_eq!(s[16], 2.0);
+        assert_eq!(s[17], 5.0);
+        assert_eq!(s[32], 3.0);
+        assert_eq!(s[33], 6.0);
+        assert_eq!(s[48], 0.0);
     }
 }

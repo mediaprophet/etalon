@@ -54,14 +54,20 @@ fn extract_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let full = vec2<f32>(textureDimensions(tex_a));
     // Render target is half-res — scale UV to sample full HDR scene.
     let uv = pos.xy / (full * 0.5);
-    let c = max(textureSample(tex_a, samp, uv).rgb, vec3<f32>(0.0));
+    let raw = textureSample(tex_a, samp, uv).rgb;
+    let safe_raw = select(
+        vec3<f32>(0.0),
+        select(vec3<f32>(0.0), raw, raw == raw),
+        abs(raw) < vec3<f32>(65000.0),
+    );
+    let c = clamp(safe_raw, vec3<f32>(0.0), vec3<f32>(8.0));
     let pre_luma = luminance(c);
     let threshold = max(uniforms.bloom.threshold, 0.0);
     let knee = max(threshold * 0.25, 0.125);
     let weight = smoothstep(threshold, threshold + knee, pre_luma);
     let excess = max(pre_luma - threshold, 0.0) / max(pre_luma, 1.0e-5);
-    let bloom = c * excess * weight;
-    return vec4<f32>(bloom * uniforms.bloom.intensity, 1.0);
+    let bloom = clamp(c * excess * weight * uniforms.bloom.intensity, vec3<f32>(0.0), vec3<f32>(4.0));
+    return vec4<f32>(bloom, 1.0);
 }
 
 @vertex
@@ -80,7 +86,13 @@ fn kawase_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     sum += textureSample(tex_a, samp, uv + vec2<f32>(-o.x, o.y));
     sum += textureSample(tex_a, samp, uv + vec2<f32>(o.x, -o.y));
     sum += textureSample(tex_a, samp, uv + vec2<f32>(-o.x, -o.y));
-    return sum / 8.0;
+    let avg = sum.rgb / 8.0;
+    let safe_avg = select(
+        vec3<f32>(0.0),
+        select(vec3<f32>(0.0), avg, avg == avg),
+        abs(avg) < vec3<f32>(65000.0),
+    );
+    return vec4<f32>(clamp(safe_avg, vec3<f32>(0.0), vec3<f32>(8.0)), 1.0);
 }
 
 @vertex

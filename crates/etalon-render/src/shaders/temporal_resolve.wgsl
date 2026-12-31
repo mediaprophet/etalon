@@ -253,10 +253,13 @@ fn temporal_fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
         && motion_valid
         && finite3(hist_xyz);
     let resolved_xyz = select(cur_xyz, mix(cur_xyz, hist_xyz, history_weight), accept_history);
-    var out_rgb = max(
-        select(cie_xyz_to_linear_srgb_tr(resolved_xyz), resolved_xyz, scene_is_cie_xyz),
+    let raw_out = select(cie_xyz_to_linear_srgb_tr(resolved_xyz), resolved_xyz, scene_is_cie_xyz);
+    let safe_out = select(
         vec3<f32>(0.0),
+        select(vec3<f32>(0.0), raw_out, raw_out == raw_out),
+        abs(raw_out) < vec3<f32>(65000.0),
     );
+    var out_rgb = clamp(safe_out, vec3<f32>(0.0), vec3<f32>(64.0));
 
     // Single-pass AMD CAS sharpening in output linear color space (strictly bounded within
     // 5-tap neighborhood to prevent chromatic overshoot; gated 0 on H6 seam-safe).

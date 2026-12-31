@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 // WebGL2 GLSL ES 300 sanitizer and multi-frustum validation tests.
 
     #[test]
@@ -180,7 +181,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let portal_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../webizen-website/native/world-host/src");
         let tile_p = portal_root.join("shaders/etalon_tile_emf_v1_1.wgsl");
-        let holo_p = portal_root.join("runtime/plenum_holo_raymarch.wgsl");
+        let holo_p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../webizen-website/native/crates/webizen-plenum/src/plenum_render_governor/plenum_holo_raymarch.wgsl");
         if tile_p.exists() && holo_p.exists() {
             let tile_wgsl = std::fs::read_to_string(&tile_p).unwrap();
             let tile_vs =

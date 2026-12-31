@@ -312,7 +312,7 @@ fn fragment_main(input: VertexOut, @builtin(front_facing) front_facing: bool) ->
     let n = normalize(mix(n_base, vec3<f32>(0.0, 1.0, 0.0), 0.28));
 
     // Root-to-tip physiological chlorophyll gradient: rich humic root -> lush olive -> sunlit golden tip.
-    let root_col = input.blade_tint * vec3<f32>(0.42, 0.48, 0.34);
+    let root_col = input.blade_tint * vec3<f32>(0.68, 0.74, 0.58);
     let mid_col = input.blade_tint * vec3<f32>(0.96, 1.04, 0.84);
     let tip_col = input.blade_tint * vec3<f32>(1.28, 1.24, 0.82);
     let base = select(
@@ -321,7 +321,7 @@ fn fragment_main(input: VertexOut, @builtin(front_facing) front_facing: bool) ->
         t < 0.55
     );
     let roughness = mix(0.68, 0.42, t);
-    let root_ao = mix(0.32, 1.0, smoothstep(0.0, 0.65, t));
+    let root_ao = mix(0.62, 1.0, smoothstep(0.0, 0.65, t));
 
     var sun_dir = vec3<f32>(camera._padding1.w, camera._padding2.x, camera._padding2.y);
     if (dot(sun_dir, sun_dir) < 0.01) {

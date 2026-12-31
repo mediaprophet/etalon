@@ -79,7 +79,12 @@ fn oct_padded_to_interior(lx: u32, ly: u32, interior: u32) -> vec2<u32> {
     return vec2<u32>(lx - 1u, ly - 1u);
 }
 
-@compute @workgroup_size(10, 10, 1)
+var<workgroup> wg_rays: array<vec4<f32>, 64>;
+var<workgroup> wg_dirs: array<vec3<f32>, 64>;
+var<workgroup> wg_irr_tile: array<vec4<f32>, 64>;
+var<workgroup> wg_vis_tile: array<vec4<f32>, 256>;
+
+@compute @workgroup_size(8, 8, 1)
 fn cs_blend_irradiance(
     @builtin(workgroup_id) wg_id: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>
@@ -96,10 +101,11 @@ fn cs_blend_irradiance(
     let pz_grid = (probe_idx / gx) % gz;
     let py_grid = probe_idx / (gx * gz);
     let atlas_col = pz_grid * gx + px_grid;
-    let out_coord = vec2<i32>(i32(atlas_col * stride + lid.x), i32(py_grid * stride + lid.y));
+    let block_x0 = atlas_col * stride;
+    let block_y0 = py_grid * stride;
+    let local_idx = lid.y * 8u + lid.x;
 
-    let ic = oct_padded_to_interior(lid.x, lid.y, interior);
-    let oct_uv = ((vec2<f32>(f32(ic.x), f32(ic.y)) + vec2<f32>(0.5)) / f32(interior)) * 2.0 - vec2<f32>(1.0);
+    let oct_uv = ((vec2<f32>(f32(lid.x), f32(lid.y)) + vec2<f32>(0.5)) / f32(interior)) * 2.0 - vec2<f32>(1.0);
     let texel_dir = ddgi_oct_decode(oct_uv);
 
     let ray_count = trace_params.counts.z;
@@ -108,18 +114,28 @@ fn cs_blend_irradiance(
     var acc_rgb = vec3<f32>(0.0);
     var acc_w = 0.0;
     var backface_hits = 0u;
-    for (var r = 0u; r < ray_count; r += 1u) {
-        let res = ray_results[ray_base + r];
-        if (res.w < 0.0) {
-            backface_hits += 1u;
-            continue;
+    for (var batch_start = 0u; batch_start < ray_count; batch_start += 64u) {
+        let load_r = batch_start + local_idx;
+        if (load_r < ray_count) {
+            wg_rays[local_idx] = ray_results[ray_base + load_r];
+            wg_dirs[local_idx] = spherical_fibonacci_dir(load_r, ray_count, seed);
         }
-        let rdir = spherical_fibonacci_dir(r, ray_count, seed);
-        let w = max(dot(texel_dir, rdir), 0.0);
-        if (w > 1e-4) {
-            acc_rgb += res.rgb * w;
-            acc_w += w;
+        workgroupBarrier();
+        let batch_len = min(64u, ray_count - batch_start);
+        for (var k = 0u; k < batch_len; k += 1u) {
+            let res = wg_rays[k];
+            if (res.w < 0.0) {
+                backface_hits += 1u;
+                continue;
+            }
+            let rdir = wg_dirs[k];
+            let w = max(dot(texel_dir, rdir), 0.0);
+            if (w > 1e-4) {
+                acc_rgb += res.rgb * w;
+                acc_w += w;
+            }
         }
+        workgroupBarrier();
     }
     let inside_solid = (backface_hits * 4u) > ray_count;
     let valid_alpha = select(1.0, 0.0, inside_solid);
@@ -137,16 +153,44 @@ fn cs_blend_irradiance(
     );
     let hyst = clamp(ddgi_vol.params.x, 0.0, 0.96);
     var final_enc = encoded_new;
+    let out_coord = vec2<i32>(i32(block_x0 + lid.x + 1u), i32(block_y0 + lid.y + 1u));
     if (!inside_solid && hyst > 0.001) {
         let prev = textureLoad(ddgi_atlas_prev, out_coord, 0);
         if (prev.a > 0.5) {
             final_enc = mix(encoded_new, prev.rgb, hyst);
         }
     }
-    textureStore(ddgi_atlas_out, out_coord, vec4<f32>(final_enc, valid_alpha));
+    let packed = vec4<f32>(final_enc, valid_alpha);
+    wg_irr_tile[local_idx] = packed;
+    textureStore(ddgi_atlas_out, out_coord, packed);
+    workgroupBarrier();
+
+    if (local_idx < 36u) {
+        var bx = 0u;
+        var by = 0u;
+        if (local_idx < 10u) {
+            bx = local_idx;
+            by = 0u;
+        } else if (local_idx < 20u) {
+            bx = local_idx - 10u;
+            by = 9u;
+        } else if (local_idx < 28u) {
+            bx = 0u;
+            by = local_idx - 19u;
+        } else {
+            bx = 9u;
+            by = local_idx - 27u;
+        }
+        let ic = oct_padded_to_interior(bx, by, interior);
+        textureStore(
+            ddgi_atlas_out,
+            vec2<i32>(i32(block_x0 + bx), i32(block_y0 + by)),
+            wg_irr_tile[ic.y * interior + ic.x]
+        );
+    }
 }
 
-@compute @workgroup_size(9, 9, 1)
+@compute @workgroup_size(8, 8, 1)
 fn cs_blend_visibility(
     @builtin(workgroup_id) wg_id: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>
@@ -164,6 +208,9 @@ fn cs_blend_visibility(
     let pz_grid = (probe_idx / gx) % gz;
     let py_grid = probe_idx / (gx * gz);
     let atlas_col = pz_grid * gx + px_grid;
+    let block_x0 = atlas_col * stride;
+    let block_y0 = irr_band_h + py_grid * stride;
+    let local_idx = lid.y * 8u + lid.x;
 
     let ray_count = trace_params.counts.z;
     let ray_base = probe_idx * ray_count;
@@ -172,47 +219,73 @@ fn cs_blend_visibility(
     let max_d = min(ddgi_vol.params.z, max(max_step * 1.5, 0.5));
     let hyst = clamp(ddgi_vol.params.x, 0.0, 0.96);
 
+    let ix0 = lid.x * 2u;
+    let iy0 = lid.y * 2u;
+    let dir00 = ddgi_oct_decode(((vec2<f32>(f32(ix0), f32(iy0)) + vec2<f32>(0.5)) / f32(interior)) * 2.0 - vec2<f32>(1.0));
+    let dir10 = ddgi_oct_decode(((vec2<f32>(f32(ix0 + 1u), f32(iy0)) + vec2<f32>(0.5)) / f32(interior)) * 2.0 - vec2<f32>(1.0));
+    let dir01 = ddgi_oct_decode(((vec2<f32>(f32(ix0), f32(iy0 + 1u)) + vec2<f32>(0.5)) / f32(interior)) * 2.0 - vec2<f32>(1.0));
+    let dir11 = ddgi_oct_decode(((vec2<f32>(f32(ix0 + 1u), f32(iy0 + 1u)) + vec2<f32>(0.5)) / f32(interior)) * 2.0 - vec2<f32>(1.0));
+
+    var acc00 = vec3<f32>(0.0);
+    var acc10 = vec3<f32>(0.0);
+    var acc01 = vec3<f32>(0.0);
+    var acc11 = vec3<f32>(0.0);
     var backface_hits = 0u;
-    for (var rb = 0u; rb < ray_count; rb += 1u) {
-        if (ray_results[ray_base + rb].w < 0.0) {
-            backface_hits += 1u;
+
+    for (var batch_start = 0u; batch_start < ray_count; batch_start += 64u) {
+        let load_r = batch_start + local_idx;
+        if (load_r < ray_count) {
+            wg_rays[local_idx] = ray_results[ray_base + load_r];
+            wg_dirs[local_idx] = spherical_fibonacci_dir(load_r, ray_count, seed);
         }
+        workgroupBarrier();
+        let batch_len = min(64u, ray_count - batch_start);
+        for (var k = 0u; k < batch_len; k += 1u) {
+            let res = wg_rays[k];
+            if (res.w < 0.0) {
+                backface_hits += 1u;
+            }
+            let d = clamp(abs(res.w), 0.0, max_d);
+            let d2 = d * d;
+            let rdir = wg_dirs[k];
+
+            let c00 = max(dot(dir00, rdir), 0.0);
+            let c00_2 = c00 * c00;
+            let w00 = c00_2 * c00_2 * c00_2;
+            if (w00 > 1e-5) { acc00 += vec3<f32>(d * w00, d2 * w00, w00); }
+
+            let c10 = max(dot(dir10, rdir), 0.0);
+            let c10_2 = c10 * c10;
+            let w10 = c10_2 * c10_2 * c10_2;
+            if (w10 > 1e-5) { acc10 += vec3<f32>(d * w10, d2 * w10, w10); }
+
+            let c01 = max(dot(dir01, rdir), 0.0);
+            let c01_2 = c01 * c01;
+            let w01 = c01_2 * c01_2 * c01_2;
+            if (w01 > 1e-5) { acc01 += vec3<f32>(d * w01, d2 * w01, w01); }
+
+            let c11 = max(dot(dir11, rdir), 0.0);
+            let c11_2 = c11 * c11;
+            let w11 = c11_2 * c11_2 * c11_2;
+            if (w11 > 1e-5) { acc11 += vec3<f32>(d * w11, d2 * w11, w11); }
+        }
+        workgroupBarrier();
     }
+
     let inside_solid = (backface_hits * 4u) > ray_count;
     let valid_alpha = select(1.0, 0.0, inside_solid);
+    let fallback = vec2<f32>(max_d, max_d * max_d);
 
-    // Each thread handles a 2x2 tile of the 18x18 padded visibility block (9x9 = 81 threads).
+    var accs = array<vec3<f32>, 4>(acc00, acc10, acc01, acc11);
     for (var dy = 0u; dy < 2u; dy += 1u) {
         for (var dx = 0u; dx < 2u; dx += 1u) {
-            let lx = lid.x * 2u + dx;
-            let ly = lid.y * 2u + dy;
-            let out_coord = vec2<i32>(
-                i32(atlas_col * stride + lx),
-                i32(irr_band_h + py_grid * stride + ly)
-            );
+            let ix = ix0 + dx;
+            let iy = iy0 + dy;
+            let out_coord = vec2<i32>(i32(block_x0 + ix + 1u), i32(block_y0 + iy + 1u));
             var moments = vec2<f32>(0.0, 0.0);
             if (!inside_solid) {
-                let ic = oct_padded_to_interior(lx, ly, interior);
-                let oct_uv = ((vec2<f32>(f32(ic.x), f32(ic.y)) + vec2<f32>(0.5)) / f32(interior)) * 2.0 - vec2<f32>(1.0);
-                let texel_dir = ddgi_oct_decode(oct_uv);
-
-                var acc_d = 0.0;
-                var acc_d2 = 0.0;
-                var acc_w = 0.0;
-                for (var r = 0u; r < ray_count; r += 1u) {
-                    let res = ray_results[ray_base + r];
-                    let d = clamp(abs(res.w), 0.0, max_d);
-                    let rdir = spherical_fibonacci_dir(r, ray_count, seed);
-                    let c = max(dot(texel_dir, rdir), 0.0);
-                    let c2 = c * c;
-                    let w = c2 * c2 * c2;
-                    if (w > 1e-5) {
-                        acc_d += d * w;
-                        acc_d2 += d * d * w;
-                        acc_w += w;
-                    }
-                }
-                moments = select(vec2<f32>(max_d, max_d * max_d), vec2<f32>(acc_d, acc_d2) / acc_w, acc_w > 1e-5);
+                let a = accs[dy * 2u + dx];
+                moments = select(fallback, a.xy / a.z, a.z > 1e-5);
             }
             var final_m = moments;
             if (!inside_solid && hyst > 0.001) {
@@ -221,7 +294,34 @@ fn cs_blend_visibility(
                     final_m = mix(moments, prev.rg, hyst);
                 }
             }
-            textureStore(ddgi_atlas_out, out_coord, vec4<f32>(final_m, 0.0, valid_alpha));
+            let packed = vec4<f32>(final_m, 0.0, valid_alpha);
+            wg_vis_tile[iy * interior + ix] = packed;
+            textureStore(ddgi_atlas_out, out_coord, packed);
         }
+    }
+    workgroupBarrier();
+
+    for (var bi = local_idx; bi < 68u; bi += 64u) {
+        var bx = 0u;
+        var by = 0u;
+        if (bi < 18u) {
+            bx = bi;
+            by = 0u;
+        } else if (bi < 36u) {
+            bx = bi - 18u;
+            by = 17u;
+        } else if (bi < 52u) {
+            bx = 0u;
+            by = bi - 35u;
+        } else {
+            bx = 17u;
+            by = bi - 51u;
+        }
+        let ic = oct_padded_to_interior(bx, by, interior);
+        textureStore(
+            ddgi_atlas_out,
+            vec2<i32>(i32(block_x0 + bx), i32(block_y0 + by)),
+            wg_vis_tile[ic.y * interior + ic.x]
+        );
     }
 }

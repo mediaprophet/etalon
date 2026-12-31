@@ -86,7 +86,7 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let depth0 = hzb_load_const_lod(coord, 0u);
-    if (depth0 >= 0.9999) {
+    if (depth0 >= 0.9999 || depth0 <= 1.0e-5) {
         textureStore(hdr_out, coord, base_hdr);
         return;
     }

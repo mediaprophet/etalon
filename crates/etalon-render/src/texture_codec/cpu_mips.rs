@@ -53,6 +53,56 @@ pub fn downsample_alpha_mask_level_into(
     cutoff: f32,
     out: &mut [u8],
 ) -> Result<(u32, u32), CpuTextureMipError> {
+    downsample_alpha_mask_inner(
+        authored_base_rgba,
+        base_width,
+        base_height,
+        source,
+        width,
+        height,
+        cutoff,
+        false,
+        out,
+    )
+}
+
+/// Same alpha-weighted RGB and coverage-preserving filter as [`downsample_alpha_mask_level_into`],
+/// but retains at least one covered texel on sparse masks when `base_covered > 0`.
+pub fn downsample_alpha_mask_level_retaining_coverage_into(
+    authored_base_rgba: &[u8],
+    base_width: u32,
+    base_height: u32,
+    source: &[u8],
+    width: u32,
+    height: u32,
+    cutoff: f32,
+    out: &mut [u8],
+) -> Result<(u32, u32), CpuTextureMipError> {
+    downsample_alpha_mask_inner(
+        authored_base_rgba,
+        base_width,
+        base_height,
+        source,
+        width,
+        height,
+        cutoff,
+        true,
+        out,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn downsample_alpha_mask_inner(
+    authored_base_rgba: &[u8],
+    base_width: u32,
+    base_height: u32,
+    source: &[u8],
+    width: u32,
+    height: u32,
+    cutoff: f32,
+    retain_min_one: bool,
+    out: &mut [u8],
+) -> Result<(u32, u32), CpuTextureMipError> {
     if width == 0 || height == 0 || base_width == 0 || base_height == 0 {
         return Err(CpuTextureMipError::ZeroDimension);
     }
@@ -91,8 +141,11 @@ pub fn downsample_alpha_mask_level_into(
         .chunks_exact(4)
         .filter(|pixel| f32::from(pixel[3]) / 255.0 >= cutoff)
         .count();
-    let target_covered = base_covered as f64 / base_pixel_count as f64
-        * (dest_width as usize * dest_height as usize) as f64;
+    let target_covered = {
+        let raw = base_covered as f64 / base_pixel_count as f64
+            * (dest_width as usize * dest_height as usize) as f64;
+        if retain_min_one && base_covered > 0 { raw.max(1.0) } else { raw }
+    };
 
     let scale_x = width as f32 / dest_width as f32;
     let scale_y = height as f32 / dest_height as f32;
@@ -107,23 +160,32 @@ pub fn downsample_alpha_mask_level_into(
             let y0 = begin_y.floor() as u32;
             let y1 = (end_y.ceil() as u32).min(height);
             let mut rgb_sum = [0.0f32; 3];
-            let mut weight_sum = 0.0f32;
+            let mut alpha_weight_sum = 0.0f32;
+            let mut geom_rgb_sum = [0.0f32; 3];
+            let mut geom_weight_sum = 0.0f32;
             for sy in y0..y1 {
                 for sx in x0..x1 {
                     let overlap_x = (end_x.min((sx + 1) as f32) - begin_x.max(sx as f32)).max(0.0);
                     let overlap_y = (end_y.min((sy + 1) as f32) - begin_y.max(sy as f32)).max(0.0);
                     let weight = overlap_x * overlap_y;
                     let src_i = ((sy as usize * width as usize) + sx as usize) * 4;
+                    let alpha_w = weight * (f32::from(source[src_i + 3]) / 255.0);
                     for channel in 0..3 {
-                        rgb_sum[channel] +=
-                            srgb_to_linear(f32::from(source[src_i + channel]) / 255.0) * weight;
+                        let lin = srgb_to_linear(f32::from(source[src_i + channel]) / 255.0);
+                        rgb_sum[channel] += lin * alpha_w;
+                        geom_rgb_sum[channel] += lin * weight;
                     }
-                    weight_sum += weight;
+                    alpha_weight_sum += alpha_w;
+                    geom_weight_sum += weight;
                 }
             }
             let dst_i = ((dy as usize * dest_width as usize) + dx as usize) * 4;
             for channel in 0..3 {
-                let linear = rgb_sum[channel] / weight_sum;
+                let linear = if alpha_weight_sum > 1.0e-5 {
+                    rgb_sum[channel] / alpha_weight_sum
+                } else {
+                    geom_rgb_sum[channel] / geom_weight_sum
+                };
                 out[dst_i + channel] =
                     (linear_to_srgb(linear).clamp(0.0, 1.0) * 255.0).round() as u8;
             }
@@ -158,7 +220,7 @@ pub fn downsample_alpha_mask_level_into(
             low = mid;
         }
     }
-    let low_error = (quantized_coverage_count(
+    let low_cov = quantized_coverage_count(
         source,
         width,
         height,
@@ -167,10 +229,8 @@ pub fn downsample_alpha_mask_level_into(
         low,
         planning_cutoff,
         bias,
-    ) as f64
-        - target_covered)
-        .abs();
-    let high_error = (quantized_coverage_count(
+    );
+    let high_cov = quantized_coverage_count(
         source,
         width,
         height,
@@ -179,17 +239,21 @@ pub fn downsample_alpha_mask_level_into(
         high,
         planning_cutoff,
         bias,
-    ) as f64
-        - target_covered)
-        .abs();
-    let scale = if low_error < high_error {
-        low
-    } else if high_error < low_error {
+    );
+    let scale = if retain_min_one && low_cov == 0 && high_cov > 0 {
         high
-    } else if (low - 1.0).abs() <= (high - 1.0).abs() {
-        low
     } else {
-        high
+        let low_error = (low_cov as f64 - target_covered).abs();
+        let high_error = (high_cov as f64 - target_covered).abs();
+        if low_error < high_error {
+            low
+        } else if high_error < low_error {
+            high
+        } else if (low - 1.0).abs() <= (high - 1.0).abs() {
+            low
+        } else {
+            high
+        }
     };
     for index in 0..pixel_count {
         let dst_i = index * 4 + 3;

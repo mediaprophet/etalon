@@ -79,11 +79,11 @@ fn slice_depth_m(z_idx: f32, nz_f: f32, near_m: f32, far_m: f32, power: f32) -> 
 
 fn reconstruct_ray_dir(uv: vec2<f32>) -> vec3<f32> {
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let clip_far = vec4<f32>(ndc, 1.0, 1.0);
-    let world_h = fog.inv_view_proj * clip_far;
+    let clip_probe = vec4<f32>(ndc, 0.5, 1.0);
+    let world_h = fog.inv_view_proj * clip_probe;
     let inv_w = select(1.0, 1.0 / world_h.w, abs(world_h.w) > 1.0e-6);
-    let world_far = world_h.xyz * inv_w;
-    return safe_normalize_v3(world_far - fog.camera_pos_near.xyz, vec3<f32>(0.0, 0.0, -1.0));
+    let world_probe = world_h.xyz * inv_w;
+    return safe_normalize_v3(world_probe - fog.camera_pos_near.xyz, vec3<f32>(0.0, 0.0, -1.0));
 }
 
 fn sample_sun_visibility(world_pos: vec3<f32>) -> f32 {

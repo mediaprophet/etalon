@@ -447,7 +447,7 @@ etalon = { path = "./etalon" }
 
 [profile.release]
 lto = "thin"
-debug = true
+debug = "line-tables-only"
 
 # Speed up image comparison even in debug builds
 [profile.dev.package."nv-flip-sys"]

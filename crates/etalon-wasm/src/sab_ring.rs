@@ -66,6 +66,9 @@ impl<'a> SharedArrayBufferRing<'a> {
         header: &'a SabRingHeader,
         payload_buffer: &'a mut [u8],
     ) -> Result<Self, &'static str> {
+        if header.capacity == 0 || !header.capacity.is_power_of_two() {
+            return Err("SAB ring capacity must be a non-zero power of two");
+        }
         let expected_bytes = (header.capacity as usize) * (header.slot_size as usize);
         if payload_buffer.len() < expected_bytes {
             return Err("Payload buffer is smaller than capacity * slot_size");
@@ -97,7 +100,7 @@ impl<'a> SharedArrayBufferRing<'a> {
         }
 
         let head = self.header.head.load(Ordering::Relaxed);
-        let slot_idx = (head % self.header.capacity) as usize;
+        let slot_idx = (head & self.header.mask()) as usize;
         let offset = slot_idx * slot_sz;
 
         self.payload_buffer[offset..offset + slot_data.len()].copy_from_slice(slot_data);
@@ -120,7 +123,7 @@ impl<'a> SharedArrayBufferRing<'a> {
         }
 
         let tail = self.header.tail.load(Ordering::Relaxed);
-        let slot_idx = (tail % self.header.capacity) as usize;
+        let slot_idx = (tail & self.header.mask()) as usize;
         let offset = slot_idx * slot_sz;
 
         out_slot[..slot_sz].copy_from_slice(&self.payload_buffer[offset..offset + slot_sz]);

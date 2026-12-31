@@ -97,16 +97,16 @@ const TWO_PI: f32 = 6.283185307;
 fn sigma_to_cie_xyz(sigma: f32) -> vec3<f32> {
     let s = fract(sigma);
     let lambda = 380.0 + (s * 370.0);
-    let x1 = 1.056 * exp(-0.5 * pow((lambda - 599.8) / 43.2, 2.0));
-    let x2 = 0.362 * exp(-0.5 * pow((lambda - 442.0) / 32.0, 2.0));
-    let x3 = -0.065 * exp(-0.5 * pow((lambda - 501.1) / 20.4, 2.0));
-    let X = x1 + x2 + x3;
-    let y1 = 0.821 * exp(-0.5 * pow((lambda - 568.8) / 46.9, 2.0));
-    let y2 = 0.286 * exp(-0.5 * pow((lambda - 530.9) / 16.3, 2.0));
-    let Y = y1 + y2;
-    let z1 = 1.217 * exp(-0.5 * pow((lambda - 437.0) / 11.8, 2.0));
-    let z2 = 0.681 * exp(-0.5 * pow((lambda - 459.0) / 26.0, 2.0));
-    let Z = z1 + z2;
+    let dx1 = (lambda - 599.8) * (1.0 / 43.2);
+    let dx2 = (lambda - 442.0) * (1.0 / 32.0);
+    let dx3 = (lambda - 501.1) * (1.0 / 20.4);
+    let X = 1.056 * exp(-0.5 * dx1 * dx1) + 0.362 * exp(-0.5 * dx2 * dx2) - 0.065 * exp(-0.5 * dx3 * dx3);
+    let dy1 = (lambda - 568.8) * (1.0 / 46.9);
+    let dy2 = (lambda - 530.9) * (1.0 / 16.3);
+    let Y = 0.821 * exp(-0.5 * dy1 * dy1) + 0.286 * exp(-0.5 * dy2 * dy2);
+    let dz1 = (lambda - 437.0) * (1.0 / 11.8);
+    let dz2 = (lambda - 459.0) * (1.0 / 26.0);
+    let Z = 1.217 * exp(-0.5 * dz1 * dz1) + 0.681 * exp(-0.5 * dz2 * dz2);
     return vec3<f32>(X, Y, Z);
 }
 
@@ -468,11 +468,11 @@ fn fragment_main(input: VertexOutput) -> HoloFragmentOut {
         discard;
     }
 
-    // Sphere-tracing ray march through the bounding volume (TDR guardrail: max_steps <= 32u)
+    // Sphere-tracing ray march through the bounding volume (TDR guardrail: max_steps < 32u)
     var t = t_near;
     var hit_p = vec3<f32>(0.0);
     var hit = false;
-    let max_steps = 32u;
+    let max_steps = 31u;
     let threshold = 0.003;
 
     for (var i = 0u; i < max_steps; i = i + 1u) {
@@ -514,8 +514,12 @@ fn fragment_main(input: VertexOutput) -> HoloFragmentOut {
     // N3Logic Wave interference pattern + PROC1 cellular Voronoi micro-relief
     let interference = evaluate_interference_field(hit_p, node, time);
     let constructive = max(0.0, interference);
-    let voronoi_f1 = proc_voronoi_f1_3d(hit_p, max(node.frequency_amplitude.x * 2.0, 1.0), 0.85);
-    let cellular_relief = mix(1.0, 0.85 + 0.30 * (1.0 - voronoi_f1), clamp(node.manifold_tensor.w, 0.0, 1.0));
+    let cw = clamp(node.manifold_tensor.w, 0.0, 1.0);
+    var cellular_relief = 1.0;
+    if (cw > 0.001) {
+        let voronoi_f1 = proc_voronoi_f1_3d(hit_p, max(node.frequency_amplitude.x * 2.0, 1.0), 0.85);
+        cellular_relief = mix(1.0, 0.85 + 0.30 * (1.0 - voronoi_f1), cw);
+    }
 
     // SVG-like procedural telemetry scanlines & latitude rings
     let scanline = 0.85 + 0.15 * sin(hit_p.y * 55.0 - time * 6.0);

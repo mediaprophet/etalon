@@ -14,15 +14,44 @@ pub(super) fn try_gpu_single_fence_argmax(logits: &[f32]) -> Option<u32> {
         const SHADER: &str = r#"
             @group(0) @binding(0) var<storage, read> logits: array<f32>;
             @group(0) @binding(1) var<storage, read_write> best_out: array<u32>;
-            @compute @workgroup_size(1)
-            fn main() {
+            var<workgroup> s_val: array<f32, 256>;
+            var<workgroup> s_idx: array<u32, 256>;
+            @compute @workgroup_size(256)
+            fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
                 let n = arrayLength(&logits);
-                var best_idx: u32 = 0u;
-                var best_val: f32 = logits[0];
-                for (var i: u32 = 1u; i < n; i = i + 1u) {
-                    if (logits[i] > best_val) { best_val = logits[i]; best_idx = i; }
+                let tid = lid.x;
+                var local_val: f32 = -3.402823466e+38;
+                var local_idx: u32 = 0u;
+                var i: u32 = tid;
+                while (i < n) {
+                    let v = logits[i];
+                    if (v > local_val || (v == local_val && i < local_idx)) {
+                        local_val = v;
+                        local_idx = i;
+                    }
+                    i = i + 256u;
                 }
-                best_out[0] = best_idx;
+                s_val[tid] = local_val;
+                s_idx[tid] = local_idx;
+                workgroupBarrier();
+                var stride: u32 = 128u;
+                while (stride > 0u) {
+                    if (tid < stride) {
+                        let rv = s_val[tid + stride];
+                        let ri = s_idx[tid + stride];
+                        let lv = s_val[tid];
+                        let li = s_idx[tid];
+                        if (rv > lv || (rv == lv && ri < li)) {
+                            s_val[tid] = rv;
+                            s_idx[tid] = ri;
+                        }
+                    }
+                    workgroupBarrier();
+                    stride = stride >> 1u;
+                }
+                if (tid == 0u) {
+                    best_out[0] = s_idx[0];
+                }
             }
         "#;
         let sm = ctx

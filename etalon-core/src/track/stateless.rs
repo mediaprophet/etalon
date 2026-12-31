@@ -21,6 +21,11 @@ impl<T> StatelessTracker<T> {
     /// Returns a reference to the newly inserted resource.
     /// (This allows avoiding a clone/reference count increase in many cases.)
     pub fn insert_single(&mut self, resource: Arc<T>) -> &Arc<T> {
+        if let Some(last) = self.resources.last() {
+            if Arc::ptr_eq(last, &resource) {
+                return unsafe { self.resources.last().unwrap_unchecked() };
+            }
+        }
         self.resources.push(resource);
         unsafe { self.resources.last().unwrap_unchecked() }
     }
