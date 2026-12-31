@@ -33,14 +33,27 @@ fn emit_rust_recursive(
                     let inner_layout = inner.compute_layout_in_space(layout.address_space)?;
                     emit_rust_recursive(inner, &inner_layout, emitted, out)?;
                 }
-                if matches!(layout.address_space, AbiAddressSpace::Uniform) {
-                    let (_, e_size) = elem.base_align_and_size(layout.address_space)?;
-                    let stride = field.elem_stride.unwrap_or_else(|| round_up(e_size, 16));
-                    if stride > e_size || !elem_is_16b_aligned(elem, layout.address_space)? {
-                        let wrap_name = uniform_array_wrapper_name(&layout.name, &field.name);
-                        if emitted.insert(wrap_name.clone()) {
-                            emit_rust_wrapper(&wrap_name, elem, e_size, stride, layout.address_space, out)?;
-                        }
+                let (e_align, e_size) = elem.base_align_and_size(layout.address_space)?;
+                let is_uniform = matches!(layout.address_space, AbiAddressSpace::Uniform);
+                let stride = field.elem_stride.unwrap_or_else(|| {
+                    if is_uniform {
+                        round_up(e_size, 16)
+                    } else {
+                        round_up(e_size, e_align)
+                    }
+                });
+                let needs_wrap = stride > e_size
+                    || e_size % e_align != 0
+                    || (is_uniform && !elem_is_16b_aligned(elem, layout.address_space)?);
+                if needs_wrap {
+                    let wrap_name = uniform_array_wrapper_name(&layout.name, &field.name);
+                    if emitted.insert(wrap_name.clone()) {
+                        let wrap_align = if is_uniform {
+                            round_up(e_align, 16)
+                        } else {
+                            e_align
+                        };
+                        emit_rust_wrapper(&wrap_name, elem, e_size, stride, wrap_align, out)?;
                     }
                 }
             }
@@ -52,7 +65,7 @@ fn emit_rust_recursive(
         return Ok(());
     }
 
-    let struct_align = layout.rust_align.max(16);
+    let struct_align = layout.rust_align;
     writeln!(out, "#[repr(C, align({struct_align}))]").unwrap();
     writeln!(
         out,
@@ -103,11 +116,11 @@ fn emit_rust_wrapper(
     elem: &AbiScalarOrVec,
     elem_size: usize,
     stride: usize,
-    space: AbiAddressSpace,
+    wrap_align: usize,
     out: &mut String,
 ) -> Result<(), AbiSynthesisError> {
     let inner_ty = rust_scalar_type(elem)?;
-    writeln!(out, "#[repr(C, align(16))]").unwrap();
+    writeln!(out, "#[repr(C, align({wrap_align}))]").unwrap();
     writeln!(
         out,
         "#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]"
@@ -120,7 +133,10 @@ fn emit_rust_wrapper(
         emit_rust_pad(stride - elem_size, &mut pad_idx, out)?;
     }
     writeln!(out, "}}").unwrap();
-    let _ = space;
+    writeln!(out, "const _: () = {{").unwrap();
+    writeln!(out, "    assert!(core::mem::size_of::<{wrap_name}>() == {stride});").unwrap();
+    writeln!(out, "    assert!(core::mem::align_of::<{wrap_name}>() == {wrap_align});").unwrap();
+    writeln!(out, "}};").unwrap();
     Ok(())
 }
 
@@ -162,12 +178,18 @@ fn rust_field_type(
 ) -> Result<String, AbiSynthesisError> {
     match ty {
         AbiScalarOrVec::Array { elem, len } => {
-            if matches!(space, AbiAddressSpace::Uniform) {
-                let (_, e_size) = elem.base_align_and_size(space)?;
-                if round_up(e_size, 16) > e_size || !elem_is_16b_aligned(elem, space)? {
-                    let wrap = uniform_array_wrapper_name(parent, field);
-                    return Ok(format!("[{wrap}; {len}]"));
-                }
+            let (e_align, e_size) = elem.base_align_and_size(space)?;
+            let is_uniform = matches!(space, AbiAddressSpace::Uniform);
+            let stride = if is_uniform {
+                round_up(e_size, 16)
+            } else {
+                round_up(e_size, e_align)
+            };
+            let needs_wrap =
+                stride > e_size || e_size % e_align != 0 || (is_uniform && !elem_is_16b_aligned(elem, space)?);
+            if needs_wrap {
+                let wrap = uniform_array_wrapper_name(parent, field);
+                return Ok(format!("[{wrap}; {len}]"));
             }
             let inner = rust_scalar_type(elem)?;
             Ok(format!("[{inner}; {len}]"))

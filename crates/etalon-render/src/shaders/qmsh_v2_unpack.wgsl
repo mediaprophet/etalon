@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Timothy Charles Holborn. Licensed under CC BY-NC-ND 4.0
 // QMSH v2 (b"QMS2") parallel meshlet compute unpack shader.
-// One workgroup of 16 invocations unpacks one meshlet independently:
-// - Lanes 0..15 run a 4-step Hillis-Steele shared-memory prefix sum/xor.
+// One workgroup of 64 invocations unpacks one meshlet as 4x16-lane sub-waves:
+// - Four 16-lane sub-waves run 4-step Hillis-Steele prefix sum/xor in parallel.
 // - Lane 0 decodes the FIFO/watermark triangle opcode stream (0x00..=0xF7).
 // - Reserved opcodes 0xF8..=0xFF abort without writing invalid indices.
 
@@ -65,21 +65,6 @@ fn read_packed_u32(byte_off: u32) -> u32 {
 fn zigzag_decode_u8(u: u32) -> u32 {
     let mask = 0u - (u & 1u);
     return ((u >> 1u) ^ mask) & 0xFFu;
-}
-
-fn store_unpacked_byte(byte_off: u32, byte_val: u32) {
-    let w_idx = byte_off >> 2u;
-    if (w_idx >= arrayLength(&unpacked_vert_words)) {
-        return;
-    }
-    let sub = byte_off & 3u;
-    if (sub == 0u) {
-        unpacked_vert_words[w_idx] = byte_val & 0xFFu;
-        return;
-    }
-    let lane_shift = sub * 8u;
-    let clear_mask = ~(0xFFu << lane_shift);
-    unpacked_vert_words[w_idx] = (unpacked_vert_words[w_idx] & clear_mask) | ((byte_val & 0xFFu) << lane_shift);
 }
 
 fn read_unpacked_byte(byte_off: u32) -> u32 {

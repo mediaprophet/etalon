@@ -222,4 +222,100 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn small_and_nested_storage_structs_match_exact_wgsl_size_and_align() {
+        let small = AbiStructSchema::storage(
+            "Small",
+            true,
+            vec![
+                AbiField::new("x", AbiScalarOrVec::F32),
+                AbiField::new("y", AbiScalarOrVec::F32),
+            ],
+        );
+        let small_bundle = synthesize_abi_bundle(&small, 0, ShaderStageFlags::COMPUTE).unwrap();
+        assert_eq!(small_bundle.layout.size, 8);
+        assert_eq!(small_bundle.layout.wgsl_align, 4);
+        assert_eq!(small_bundle.layout.rust_align, 4);
+        assert!(small_bundle.rust_src.contains("#[repr(C, align(4))]"));
+        assert!(small_bundle.rust_src.contains("size_of::<Small>() == 8"));
+        assert!(small_bundle.rust_src.contains("align_of::<Small>() == 4"));
+        verify_schema_with_prism(&small).unwrap();
+
+        let outer = AbiStructSchema::storage(
+            "OuterSmall",
+            true,
+            vec![
+                AbiField::new("inner", AbiScalarOrVec::nested(small.clone())),
+                AbiField::new("z", AbiScalarOrVec::F32),
+            ],
+        );
+        let outer_bundle = synthesize_abi_bundle(&outer, 1, ShaderStageFlags::COMPUTE).unwrap();
+        assert_eq!(outer_bundle.layout.size, 12);
+        assert_eq!(outer_bundle.layout.wgsl_align, 4);
+        assert_eq!(outer_bundle.layout.rust_align, 4);
+        assert_eq!(outer_bundle.layout.field_offset("inner"), Some(0));
+        assert_eq!(outer_bundle.layout.field_offset("z"), Some(8));
+        assert!(outer_bundle.rust_src.contains("#[repr(C, align(4))]"));
+        assert!(outer_bundle.rust_src.contains("size_of::<OuterSmall>() == 12"));
+        verify_schema_with_prism(&outer).unwrap();
+
+        let bad_align = small.with_host_align(16);
+        assert!(matches!(
+            bad_align.compute_layout(),
+            Err(AbiSynthesisError::InvalidAlignment { name, align: 16 }) if name == "Small"
+        ));
+    }
+
+    #[test]
+    fn storage_vec3_array_emits_padded_rust_wrapper_and_passes_prism() {
+        let schema = AbiStructSchema::storage(
+            "Vec3ArrayBuf",
+            false,
+            vec![AbiField::new(
+                "pts",
+                AbiScalarOrVec::array(AbiScalarOrVec::Vec3F32, 2),
+            )],
+        );
+        let bundle = synthesize_abi_bundle(&schema, 0, ShaderStageFlags::COMPUTE).unwrap();
+        assert_eq!(bundle.layout.size, 32);
+        assert_eq!(bundle.layout.wgsl_align, 16);
+        assert_eq!(bundle.layout.rust_align, 16);
+        assert!(bundle.wgsl_src.contains("array<vec3<f32>, 2>"));
+        assert!(bundle.rust_src.contains("pub struct Vec3ArrayBuf_pts_Elem"));
+        assert!(bundle.rust_src.contains("pub value: [f32; 3],"));
+        assert!(bundle.rust_src.contains("pub _pad0: u32,"));
+        assert!(bundle.rust_src.contains("pub pts: [Vec3ArrayBuf_pts_Elem; 2],"));
+        assert!(bundle.rust_src.contains("size_of::<Vec3ArrayBuf_pts_Elem>() == 16"));
+        assert!(bundle.rust_src.contains("size_of::<Vec3ArrayBuf>() == 32"));
+        verify_schema_with_prism(&schema).unwrap();
+    }
+
+    #[test]
+    fn nested_arrays_are_rejected_fail_closed() {
+        let nested_uniform = AbiStructSchema::uniform(
+            "BadNestedUniform",
+            vec![AbiField::new(
+                "m",
+                AbiScalarOrVec::array(AbiScalarOrVec::array(AbiScalarOrVec::F32, 2), 3),
+            )],
+        );
+        assert!(matches!(
+            nested_uniform.compute_layout(),
+            Err(AbiSynthesisError::InvalidSchema(_))
+        ));
+
+        let nested_storage = AbiStructSchema::storage(
+            "BadNestedStorage",
+            true,
+            vec![AbiField::new(
+                "m",
+                AbiScalarOrVec::array(AbiScalarOrVec::array(AbiScalarOrVec::F32, 2), 3),
+            )],
+        );
+        assert!(matches!(
+            nested_storage.compute_layout(),
+            Err(AbiSynthesisError::InvalidSchema(_))
+        ));
+    }
 }

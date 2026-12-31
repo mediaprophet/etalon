@@ -84,6 +84,12 @@ impl AbiScalarOrVec {
                 if *len == 0 {
                     return Err(AbiSynthesisError::ZeroLengthArray);
                 }
+                if matches!(elem.as_ref(), Self::Array { .. }) {
+                    return Err(AbiSynthesisError::InvalidSchema(
+                        "nested arrays are rejected in ABI schemas; wrap inner array in a struct"
+                            .to_string(),
+                    ));
+                }
                 let (e_align, e_size) = elem.base_align_and_size(space)?;
                 let (align, stride) = match space {
                     AbiAddressSpace::Uniform => (round_up(e_align, 16), round_up(e_size, 16)),
@@ -176,7 +182,7 @@ impl AbiStructSchema {
         Self {
             name: name.into(),
             address_space: AbiAddressSpace::Storage { read_only },
-            host_align: Some(16),
+            host_align: None,
             fields,
         }
     }
@@ -282,7 +288,12 @@ impl AbiStructSchema {
 
         let rust_align = match self.host_align {
             Some(a) => {
-                if a == 0 || !a.is_power_of_two() || a < wgsl_align || a % wgsl_align != 0 {
+                if a == 0
+                    || !a.is_power_of_two()
+                    || a < wgsl_align
+                    || a % wgsl_align != 0
+                    || round_up(total_size, a) != total_size
+                {
                     return Err(AbiSynthesisError::InvalidAlignment {
                         name: self.name.to_string(),
                         align: a,
@@ -290,7 +301,10 @@ impl AbiStructSchema {
                 }
                 a
             }
-            None => wgsl_align.max(16),
+            None => match space {
+                AbiAddressSpace::Uniform => wgsl_align.max(16),
+                AbiAddressSpace::Storage { .. } => wgsl_align,
+            },
         };
 
         Ok(ComputedStructLayout {
