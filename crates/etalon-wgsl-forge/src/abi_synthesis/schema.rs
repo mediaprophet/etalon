@@ -102,6 +102,15 @@ impl AbiScalarOrVec {
             }
             Self::NestedStruct(inner) => {
                 let inner_layout = inner.compute_layout_in_space(space)?;
+                if inner_layout.rust_align != inner_layout.wgsl_align {
+                    return Err(AbiSynthesisError::InvalidAlignment {
+                        name: format!(
+                            "nested struct `{}` (rust_align={} != wgsl_align={})",
+                            inner_layout.name, inner_layout.rust_align, inner_layout.wgsl_align
+                        ),
+                        align: inner_layout.rust_align,
+                    });
+                }
                 match space {
                     AbiAddressSpace::Uniform => Ok((
                         round_up(inner_layout.wgsl_align, 16),
@@ -223,16 +232,41 @@ impl AbiStructSchema {
                 });
             }
 
+            let nested_target = match &field.ty {
+                AbiScalarOrVec::NestedStruct(inner) => Some(inner.as_ref()),
+                AbiScalarOrVec::Array { elem, .. } => match elem.as_ref() {
+                    AbiScalarOrVec::NestedStruct(inner) => Some(inner.as_ref()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(inner) = nested_target {
+                let inner_layout = inner.compute_layout_in_space(space)?;
+                if inner_layout.rust_align != inner_layout.wgsl_align {
+                    return Err(AbiSynthesisError::InvalidAlignment {
+                        name: format!(
+                            "{}.{} -> {} (rust_align={} != wgsl_align={})",
+                            self.name,
+                            field.name,
+                            inner_layout.name,
+                            inner_layout.rust_align,
+                            inner_layout.wgsl_align
+                        ),
+                        align: inner_layout.rust_align,
+                    });
+                }
+            }
+
             let (base_align, size) = field.ty.base_align_and_size(space)?;
             let field_align = match field.explicit_align {
                 Some(a) => {
-                    if a == 0 || !a.is_power_of_two() {
+                    if a == 0 || !a.is_power_of_two() || a < base_align {
                         return Err(AbiSynthesisError::InvalidAlignment {
                             name: field.name.to_string(),
                             align: a,
                         });
                     }
-                    a.max(base_align)
+                    a
                 }
                 None => base_align,
             };

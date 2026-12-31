@@ -318,4 +318,120 @@ mod tests {
             Err(AbiSynthesisError::InvalidSchema(_))
         ));
     }
+
+    #[test]
+    fn nested_structs_with_overaligned_host_align_fail_closed() {
+        use crate::semantic_capsules::{cohort_descriptor_schema, matter64_record_schema};
+
+        let cohort_batch = AbiStructSchema::storage(
+            "CohortBatch",
+            true,
+            vec![
+                AbiField::new("count", AbiScalarOrVec::U32),
+                AbiField::new("head", AbiScalarOrVec::nested(cohort_descriptor_schema())),
+            ],
+        );
+        let err = cohort_batch.compute_layout().unwrap_err();
+        assert!(
+            matches!(&err, AbiSynthesisError::InvalidAlignment { name, align: 16 } if name.contains("head") && name.contains("CohortDescriptor")),
+            "unexpected error for CohortBatch: {err:?}"
+        );
+
+        let cohort_tail = AbiStructSchema::storage(
+            "CohortWithTail",
+            true,
+            vec![
+                AbiField::new("head", AbiScalarOrVec::nested(cohort_descriptor_schema())),
+                AbiField::new("tail", AbiScalarOrVec::U32),
+            ],
+        );
+        assert!(matches!(
+            cohort_tail.compute_layout(),
+            Err(AbiSynthesisError::InvalidAlignment { name, align: 16 })
+                if name.contains("head") && name.contains("CohortDescriptor")
+        ));
+
+        let cohort_arr = AbiStructSchema::storage(
+            "CohortArrBuf",
+            true,
+            vec![
+                AbiField::new("count", AbiScalarOrVec::U32),
+                AbiField::new(
+                    "items",
+                    AbiScalarOrVec::array(AbiScalarOrVec::nested(cohort_descriptor_schema()), 2),
+                ),
+            ],
+        );
+        assert!(matches!(
+            cohort_arr.compute_layout(),
+            Err(AbiSynthesisError::InvalidAlignment { name, align: 16 })
+                if name.contains("items") && name.contains("CohortDescriptor")
+        ));
+
+        let matter_node = AbiStructSchema::storage(
+            "MatterNode",
+            true,
+            vec![
+                AbiField::new("id", AbiScalarOrVec::U32),
+                AbiField::new("matter", AbiScalarOrVec::nested(matter64_record_schema())),
+            ],
+        );
+        assert!(matches!(
+            matter_node.compute_layout(),
+            Err(AbiSynthesisError::InvalidAlignment { name, align: 64 })
+                if name.contains("matter") && name.contains("Matter64Record")
+        ));
+
+        let inner_u32b = AbiStructSchema::uniform(
+            "InnerU32B",
+            vec![
+                AbiField::new("a", AbiScalarOrVec::Vec4F32),
+                AbiField::new("b", AbiScalarOrVec::Vec4F32),
+            ],
+        )
+        .with_host_align(32);
+        let outer_u = AbiStructSchema::uniform(
+            "OuterU",
+            vec![
+                AbiField::new("tag", AbiScalarOrVec::Vec4F32),
+                AbiField::new("inner", AbiScalarOrVec::nested(inner_u32b)),
+            ],
+        );
+        assert!(matches!(
+            outer_u.compute_layout(),
+            Err(AbiSynthesisError::InvalidAlignment { name, align: 32 })
+                if name.contains("inner") && name.contains("InnerU32B")
+        ));
+
+        let small = AbiStructSchema::storage(
+            "SmallHostAlignCheck",
+            true,
+            vec![
+                AbiField::new("x", AbiScalarOrVec::F32),
+                AbiField::new("y", AbiScalarOrVec::F32),
+            ],
+        );
+        assert!(matches!(
+            small.clone().with_host_align(2).compute_layout(),
+            Err(AbiSynthesisError::InvalidAlignment { align: 2, .. })
+        ));
+        assert!(matches!(
+            small.clone().with_host_align(3).compute_layout(),
+            Err(AbiSynthesisError::InvalidAlignment { align: 3, .. })
+        ));
+
+        let matched_outer = AbiStructSchema::storage(
+            "MatchedNestedBuf",
+            true,
+            vec![
+                AbiField::new("count", AbiScalarOrVec::U32),
+                AbiField::new("inner", AbiScalarOrVec::nested(small)),
+            ],
+        );
+        let bundle = synthesize_abi_bundle(&matched_outer, 0, ShaderStageFlags::COMPUTE).unwrap();
+        assert_eq!(bundle.layout.size, 12);
+        assert_eq!(bundle.layout.wgsl_align, 4);
+        assert_eq!(bundle.layout.rust_align, 4);
+        verify_schema_with_prism(&matched_outer).unwrap();
+    }
 }
