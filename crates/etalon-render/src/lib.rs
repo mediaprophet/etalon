@@ -126,6 +126,7 @@ pub mod token_crest;
 pub mod ui_canvas;
 pub mod vegetation;
 pub mod verification_telemetry;
+pub mod visibility_cohorts;
 pub mod water_surface;
 pub mod webizen_core;
 
