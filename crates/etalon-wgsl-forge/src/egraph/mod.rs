@@ -153,7 +153,8 @@ pub fn optimize_with_egraph(
 
     let budget = config
         .weight_budget
-        .unwrap_or_else(|| config.profile.instruction_weight_budget());
+        .unwrap_or_else(|| config.profile.instruction_weight_budget())
+        .clamped();
     let (dag, estimated_cost, weight_decision) =
         extract_optimal(&arena, root, &config.profile, &budget)?;
     let canonical_hash = dag.blake3_hash();
@@ -466,5 +467,28 @@ mod tests {
         with_reassoc.legality.fp_reassoc = true;
         let r_opt = optimize_with_egraph(&dag, &with_reassoc).unwrap();
         assert!(r_opt.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Normalize(_))));
+
+        for model in [ArithmeticModel::IntegerI32, ArithmeticModel::IntegerU32] {
+            let mut icfg = strict_cfg();
+            icfg.legality = RewriteLegality::strict(model);
+            let (mut bm, mut ba) = (DagBuilder::new(), DagBuilder::new());
+            let (mx, mc) = (bm.var(0), bm.push(ExtractedOp::Const(0x3f80_0000)));
+            let mi = bm.mul(mx, mc);
+            assert!(optimize_with_egraph(&bm.finish(mi), &icfg).unwrap().dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Mul(_, _))));
+            let (ax, ac) = (ba.var(0), ba.push(ExtractedOp::Const(0x8000_0000)));
+            let ai = ba.add(ax, ac);
+            assert!(optimize_with_egraph(&ba.finish(ai), &icfg).unwrap().dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Add(_, _))));
+        }
+        let raw: InstructionWeightBudget = serde_json::from_str(
+            r#"{"l1_icache_bytes":1048576,"max_weight_units":4294967295,"inline_limit_units":4294967295}"#,
+        ).unwrap();
+        let mut bl = DagBuilder::new();
+        let (lx, ly) = (bl.var(0), bl.var(1));
+        let lm = bl.mul(lx, ly);
+        let lr = bl.unrolled_loop(1, 9_000, lm);
+        let mut bcfg = strict_cfg();
+        bcfg.weight_budget = Some(raw);
+        let brep = optimize_with_egraph(&bl.finish(lr), &bcfg).unwrap();
+        assert!(brep.icache_guard_triggered && brep.weight_decision.max_weight_units == 65_536 / 8);
     }
 }

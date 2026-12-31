@@ -114,7 +114,7 @@ pub fn apply_algebra_rules(
         match node {
             ENode::Add(a, b) => {
                 if legality.allows_identities() {
-                    if is_neg_zero(arena, b)
+                    if (legality.allows_float_consts() && is_neg_zero(arena, b))
                         || (legality.allows_signed_zero_fold() && is_pos_zero(arena, b))
                     {
                         actions.push(AlgebraAction::UnionClass {
@@ -122,7 +122,7 @@ pub fn apply_algebra_rules(
                             target: a,
                         });
                     }
-                    if is_neg_zero(arena, a)
+                    if (legality.allows_float_consts() && is_neg_zero(arena, a))
                         || (legality.allows_signed_zero_fold() && is_pos_zero(arena, a))
                     {
                         actions.push(AlgebraAction::UnionClass {
@@ -146,7 +146,7 @@ pub fn apply_algebra_rules(
                 }
             }
             ENode::Mul(a, b) => {
-                if legality.allows_identities() {
+                if legality.allows_identities() && legality.allows_float_consts() {
                     if is_one(arena, b) {
                         actions.push(AlgebraAction::UnionClass {
                             class: cid,

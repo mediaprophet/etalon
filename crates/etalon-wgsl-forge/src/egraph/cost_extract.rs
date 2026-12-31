@@ -382,6 +382,7 @@ pub fn extract_optimal(
 
     let mut dag = CanonicalDag { nodes: builder_nodes, root: dag_root };
     let dag_iw = dag.instruction_weight();
+    let budget = budget.clamped();
     let decision = budget.evaluate(dag_iw.max(root_cost.instruction_weight));
 
     if decision.icache_guard_triggered {

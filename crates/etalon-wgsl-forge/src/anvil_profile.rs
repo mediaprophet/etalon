@@ -305,20 +305,29 @@ impl InstructionWeightBudget {
         }
     }
 
+    pub const fn clamped(self) -> Self {
+        Self::with_limits(
+            self.l1_icache_bytes,
+            self.max_weight_units,
+            self.inline_limit_units,
+        )
+    }
+
     pub const fn evaluate(&self, estimated_units: u32) -> InstructionWeightDecision {
-        if estimated_units > self.max_weight_units {
+        let this = self.clamped();
+        if estimated_units > this.max_weight_units {
             InstructionWeightDecision {
                 estimated_units,
-                max_weight_units: self.max_weight_units,
+                max_weight_units: this.max_weight_units,
                 allow_inlining: false,
                 preserve_subroutines: true,
                 icache_guard_triggered: true,
                 fallback: LoweringFallback::Tier2OverrideDynamicLoop,
             }
-        } else if estimated_units > self.inline_limit_units {
+        } else if estimated_units > this.inline_limit_units {
             InstructionWeightDecision {
                 estimated_units,
-                max_weight_units: self.max_weight_units,
+                max_weight_units: this.max_weight_units,
                 allow_inlining: false,
                 preserve_subroutines: true,
                 icache_guard_triggered: false,
@@ -327,7 +336,7 @@ impl InstructionWeightBudget {
         } else {
             InstructionWeightDecision {
                 estimated_units,
-                max_weight_units: self.max_weight_units,
+                max_weight_units: this.max_weight_units,
                 allow_inlining: true,
                 preserve_subroutines: false,
                 icache_guard_triggered: false,
