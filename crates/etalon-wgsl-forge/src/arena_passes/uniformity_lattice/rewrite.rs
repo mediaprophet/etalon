@@ -243,11 +243,11 @@ fn lower_nested_blk(
                 if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { cur = cur.join(t); }
             }
             prism::Statement::Loop { body, continuing, break_if } => {
-                let (hdr, cont_c, _) = loop_uniformity_header(body, continuing, *break_if, levels, cur, fn_kill);
+                let (hdr, cont_c, lex) = loop_uniformity_header(body, continuing, *break_if, levels, cur, fn_kill);
                 let ex = lower_nested_blk(body, func, levels, hdr, fn_idx, fn_kill, rewritten)
                     .join(lower_nested_blk(continuing, func, levels, cont_c, fn_idx, fn_kill, rewritten));
                 exit = exit.join(ex.without_loop());
-                if let Some(t) = join_opt(ex.non_loop_exit(), ex.brk) { cur = cur.join(t); }
+                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)) { cur = cur.join(t); }
             }
             prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); }
             prism::Statement::Kill => { exit.kill = join_opt(exit.kill, Some(cur)); }
