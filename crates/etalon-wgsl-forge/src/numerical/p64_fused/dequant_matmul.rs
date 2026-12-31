@@ -339,7 +339,7 @@ fn {entry}(
     let validation = validate_p64_wgsl(&wgsl_source, profile)?;
     let coop_shape = super::coopmat_shape_for(config.m, config.n, config.k, use_f16);
     let (coopmat_tile_wgsl, coopmat_validation, subgroup_matrix_descriptor) =
-        super::maybe_emit_coopmat_tile(profile, &coop_shape, slm_bytes_used)?;
+        super::maybe_emit_coopmat_tile(profile, &coop_shape)?;
     let used_coopmat = coopmat_tile_wgsl.is_some();
 
     let m = u64::from(config.m);

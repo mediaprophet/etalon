@@ -1,13 +1,14 @@
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
+#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 use super::*;
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 use std::cell::RefCell;
 
 #[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
 const MIN_LOGITS_POOL_BYTES: u64 = 4096;
-#[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
+#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 const ARGMAX_POLL_SLICE: std::time::Duration = std::time::Duration::from_millis(5);
-#[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
+#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 const ARGMAX_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
@@ -29,7 +30,8 @@ fn next_logits_capacity(current: u64, needed: u64, max_bytes: u64) -> Option<u64
 
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 struct MetalMegaGpuPipeline {
-    // Keyed by a weak core-device reference so the pool never retains a strong `wgpu::Device`.
+    // Weak core-device key detects replacement or destroy()-invalidation; cached GPU handles
+    // still retain internal Arc<Device> until clear_metal_argmax_pool() or thread exit.
     owner: std::sync::Weak<wgpu::wgc::device::Device>,
     pipeline: wgpu::ComputePipeline,
     bgl: wgpu::BindGroupLayout,
@@ -59,6 +61,13 @@ impl MetalMegaGpuPipeline {
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
 thread_local! {
     static METAL_ARGMAX_POOL: RefCell<Option<MetalMegaGpuPipeline>> = const { RefCell::new(None) };
+}
+
+#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
+pub fn clear_metal_argmax_pool() {
+    METAL_ARGMAX_POOL.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
 }
 
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
@@ -250,7 +259,8 @@ pub(super) fn try_gpu_single_fence_argmax(logits: &[f32]) -> Option<u32> {
     let limits = ctx.device.limits();
     let max_logits_bytes = limits
         .max_buffer_size
-        .min(limits.max_storage_buffer_binding_size);
+        .min(limits.max_storage_buffer_binding_size)
+        & !3u64;
     if needed > max_logits_bytes || max_logits_bytes < 4 {
         return None;
     }
@@ -307,7 +317,10 @@ pub(super) fn try_gpu_single_fence_argmax(logits: &[f32]) -> Option<u32> {
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        let _ = ctx.device.poll(wgpu::PollType::Poll);
+        if ctx.device.poll(wgpu::PollType::Poll).is_err() {
+            pool.read_buf.unmap();
+            return None;
+        }
         let map_res = match rx.try_recv() {
             Ok(res) => Some(res),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
@@ -319,10 +332,13 @@ pub(super) fn try_gpu_single_fence_argmax(logits: &[f32]) -> Option<u32> {
                         break None;
                     }
                     let wait = ARGMAX_POLL_SLICE.min(ARGMAX_POLL_TIMEOUT - elapsed);
-                    let _ = ctx.device.poll(wgpu::PollType::Wait {
+                    match ctx.device.poll(wgpu::PollType::Wait {
                         submission_index: submission.clone(),
                         timeout: Some(wait),
-                    });
+                    }) {
+                        Ok(_) | Err(wgpu::PollError::Timeout) => {}
+                        Err(_) => break None,
+                    }
                     match rx.try_recv() {
                         Ok(res) => break Some(res),
                         Err(std::sync::mpsc::TryRecvError::Empty) => continue,

@@ -690,6 +690,9 @@ impl ParallelScratch {
         out: &mut [StreamedArgmax],
     ) -> Result<bool, TrunkNvmeError> {
         let k = out.len();
+        if k == 0 || rows == 0 {
+            return Ok(true);
+        }
         let chunks = rows.div_ceil(ROWS_PER_CHUNK);
         if k > TOP_K || chunks > CHUNKS || self.worker_count == 0 {
             return Ok(false);
@@ -898,6 +901,10 @@ mod tests {
         assert!(scratch.prepare_for_width(256, sized - 1).is_err());
         scratch.prepare_for_width(256, sized).unwrap();
         assert_eq!(scratch.max_row_width, 256);
+        let mut empty_out: [StreamedArgmax; 0] = [];
+        assert_eq!(scratch.topk(&[], etalon_model::ggml::GGML_TYPE_F32, 4, 16, &[0.0; 4], 1, &mut empty_out), Ok(true));
+        let mut one_out = [empty()];
+        assert_eq!(scratch.topk(&[], etalon_model::ggml::GGML_TYPE_F32, 4, 16, &[0.0; 4], 0, &mut one_out), Ok(true));
     }
 }
 

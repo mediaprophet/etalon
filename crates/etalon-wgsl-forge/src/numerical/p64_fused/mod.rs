@@ -172,7 +172,6 @@ pub(super) fn coopmat_shape_for(m: u32, n: u32, k: u32, use_f16: bool) -> crate:
 pub(super) fn maybe_emit_coopmat_tile(
     profile: &AnvilCapabilityProfile,
     shape: &crate::emit::CoopMatShape,
-    slm_bytes_used: u32,
 ) -> Result<(Option<String>, Option<ValidationReport>, Option<SubgroupMatrixDescriptor>), ForgeError> {
     if !profile.has_coopmat || !crate::emit::should_use_coopmat(shape) {
         return Ok((None, None, None));
@@ -195,7 +194,7 @@ pub(super) fn maybe_emit_coopmat_tile(
         rhs_dtype: dtype_name,
         acc_dtype: "f32",
         subgroup_width: profile.subgroup_width,
-        slm_bytes_used,
+        slm_bytes_used: 0,
     };
     Ok((Some(src), Some(rep), Some(desc)))
 }
@@ -232,6 +231,7 @@ pub fn validate_p64_wgsl(
     })
 }
 
+// `used_coopmat` models the companion dense cooperative-matrix tile kernel rather than the scalar dequant loop.
 pub(super) fn estimate_telemetry(
     flops: u64,
     bytes: u64,
@@ -338,6 +338,7 @@ mod tests {
         assert!(coop_src.contains(desc.acc_dtype));
         assert_eq!((desc.extension, desc.intrinsic), ("etalon_cooperative_matrix", "coopMultiplyAdd"));
         assert_eq!((desc.lhs_dtype, desc.rhs_dtype, desc.acc_dtype), ("f16", "f16", "f32"));
+        assert_eq!(desc.slm_bytes_used, 0);
         assert!(!prefill_rdna.flash_attn_kv.telemetry.used_subgroup_matrix);
         assert!(prefill_rdna.fused_olora.telemetry.used_subgroup_matrix);
 

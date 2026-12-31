@@ -251,7 +251,7 @@ fn flash_attn_kv_gather(
     let validation = validate_p64_wgsl(&wgsl_source, profile)?;
     let coop_shape = super::coopmat_shape_for(1, config.head_dim, config.seq_len, use_f16);
     let (coopmat_tile_wgsl, coopmat_validation, subgroup_matrix_descriptor) =
-        super::maybe_emit_coopmat_tile(profile, &coop_shape, slm_bytes_used)?;
+        super::maybe_emit_coopmat_tile(profile, &coop_shape)?;
     let used_coopmat = coopmat_tile_wgsl.is_some();
 
     let h = u64::from(config.num_heads);
