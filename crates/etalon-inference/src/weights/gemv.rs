@@ -53,14 +53,19 @@ impl TrunkNvmeReader {
                 return Ok(());
             }
             for (row, slot) in output[..rows].iter_mut().enumerate() {
-                etalon_model::ggml::dequantize_row_into(
-                    &bytes[row * row_bytes..(row + 1) * row_bytes],
-                    info.ggml_type,
-                    width,
-                    &mut row_scratch[..width],
-                )
-                .map_err(|_| TrunkNvmeError::Dequantization)?;
-                *slot = dot_f32(&row_scratch[..width], input);
+                let slice = &bytes[row * row_bytes..(row + 1) * row_bytes];
+                if parallel::supports_fused_dot(info.ggml_type) {
+                    *slot = parallel::fused_dot_row(slice, info.ggml_type, width, input)?;
+                } else {
+                    etalon_model::ggml::dequantize_row_into(
+                        slice,
+                        info.ggml_type,
+                        width,
+                        &mut row_scratch[..width],
+                    )
+                    .map_err(|_| TrunkNvmeError::Dequantization)?;
+                    *slot = dot_f32(&row_scratch[..width], input);
+                }
             }
             return Ok(());
         }

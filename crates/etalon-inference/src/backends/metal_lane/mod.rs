@@ -141,6 +141,8 @@ pub fn clear_metal_kv_cache() {
         c.k.fill(0.0);
         c.v.fill(0.0);
     }
+    #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
+    clear_metal_argmax_pool();
 }
 
 /// Dequantize or unpack `weight_raw` (`f32`, `Q8_0`, or `Q4_K`) and project `x` (`in_dim -> out_dim`).
@@ -247,10 +249,12 @@ fn apply_rope(
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
+#[cfg(any(test, all(target_os = "macos", feature = "native-metal-gpu")))]
 mod gpu;
 #[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
-use gpu::*;
+pub use gpu::clear_metal_argmax_pool;
+#[cfg(all(target_os = "macos", feature = "native-metal-gpu"))]
+use gpu::try_gpu_single_fence_argmax;
 /// Core multi-layer transformer mega-pass execution (Attention + RoPE + GQA KV Cache + SwiGLU FFN + LM Head).
 #[allow(clippy::too_many_arguments)]
 pub fn execute_metal_mega_pass(

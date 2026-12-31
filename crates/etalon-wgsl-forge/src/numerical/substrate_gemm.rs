@@ -14,6 +14,17 @@
 use std::sync::mpsc;
 use std::sync::OnceLock;
 
+pub const TILE_SIZE: u32 = 16;
+
+#[inline]
+const fn workgroup_dims(m: usize, n: usize) -> (u32, u32, u32) {
+    (
+        (n as u32).div_ceil(TILE_SIZE),
+        (m as u32).div_ceil(TILE_SIZE),
+        1,
+    )
+}
+
 /// A ready-to-dispatch GEMM context: one device/queue/pipeline, built once.
 pub struct WgpuGemm {
     device: wgpu::Device,
@@ -49,6 +60,10 @@ impl WgpuGemm {
         }
         cand.sort_by_key(|(r, _, _)| *r);
         let (_, adapter, info) = cand.into_iter().next()?;
+        Self::from_adapter(adapter, info)
+    }
+
+    fn from_adapter(adapter: wgpu::Adapter, info: wgpu::AdapterInfo) -> Option<Self> {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
         let max_buffer_bytes = device.limits().max_storage_buffer_binding_size as u64;
@@ -155,7 +170,8 @@ impl WgpuGemm {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups((m as u32).div_ceil(8), (n as u32).div_ceil(8), 1);
+            let (wx, wy, wz) = workgroup_dims(m, n);
+            pass.dispatch_workgroups(wx, wy, wz);
         }
         enc.copy_buffer_to_buffer(&out, 0, &staging, 0, out_bytes);
         self.queue.submit(Some(enc.finish()))?;
@@ -205,24 +221,315 @@ mod tests {
         c
     }
 
+    fn test_context() -> Option<WgpuGemm> {
+        let instance = wgpu::Instance::default();
+        let mut adapters: Vec<(u8, u8, wgpu::Adapter, wgpu::AdapterInfo)> =
+            pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+                .into_iter()
+                .map(|adapter| {
+                    let info = adapter.get_info();
+                    let cpu_rank = u8::from(info.device_type == wgpu::DeviceType::Cpu);
+                    (cpu_rank, backend_rank(info.backend), adapter, info)
+                })
+                .collect();
+        adapters.sort_by_key(|(cpu_rank, br, _, _)| (*cpu_rank, *br));
+        for (_, _, adapter, info) in adapters {
+            if let Some(ctx) = WgpuGemm::from_adapter(adapter, info) {
+                return Some(ctx);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn workgroup_dims_map_cols_to_x_and_rows_to_y() {
+        assert_eq!(workgroup_dims(19, 23), (2, 2, 1));
+        assert_eq!(workgroup_dims(17, 33), (3, 2, 1));
+        assert_eq!(workgroup_dims(16, 16), (1, 1, 1));
+        assert_eq!(workgroup_dims(1, 32), (2, 1, 1));
+    }
+
+    #[cfg(feature = "prism-validate")]
+    fn assert_barriers_uniform(
+        func: &prism::Function,
+        block: &prism::Block,
+        fn_idx: usize,
+        mut ctrl: crate::arena_passes::UniformityLevel,
+        report: &crate::arena_passes::UniformityReport,
+        barrier_count: &mut usize,
+        cause: &mut Option<String>,
+    ) -> (
+        Option<crate::arena_passes::UniformityLevel>,
+        Option<crate::arena_passes::UniformityLevel>,
+        Option<crate::arena_passes::UniformityLevel>,
+    ) {
+        use crate::arena_passes::UniformityLevel;
+        let join_opt = |a: Option<UniformityLevel>, b: Option<UniformityLevel>| match (a, b) {
+            (Some(x), Some(y)) => Some(x.join(y)),
+            (Some(x), None) | (None, Some(x)) => Some(x),
+            (None, None) => None,
+        };
+        let level_of = |expr: prism::Handle<prism::Expression>| {
+            report
+                .expression_levels
+                .get(&(fn_idx, expr.index()))
+                .copied()
+                .unwrap_or(UniformityLevel::Varying)
+        };
+        let (mut ret, mut brk, mut cont) = (None, None, None);
+        for stmt in block.iter() {
+            match stmt {
+                prism::Statement::ControlBarrier(_) | prism::Statement::MemoryBarrier(_) => {
+                    assert!(
+                        ctrl.is_uniform(),
+                        "barrier reached under non-uniform control flow: {ctrl:?} (cause: {cause:?})"
+                    );
+                    *barrier_count += 1;
+                }
+                prism::Statement::Block(inner) => {
+                    let (er, eb, ec) = assert_barriers_uniform(
+                        func,
+                        inner,
+                        fn_idx,
+                        ctrl,
+                        report,
+                        barrier_count,
+                        cause,
+                    );
+                    ret = join_opt(ret, er);
+                    brk = join_opt(brk, eb);
+                    cont = join_opt(cont, ec);
+                    if let Some(t) = join_opt(er, join_opt(eb, ec)) {
+                        ctrl = ctrl.join(t);
+                    }
+                }
+                prism::Statement::If {
+                    condition,
+                    accept,
+                    reject,
+                } => {
+                    let cond_lvl = level_of(*condition);
+                    let prev_cause = cause.clone();
+                    if ctrl.is_uniform() && !cond_lvl.is_uniform() {
+                        *cause = Some(format!(
+                            "if cond {:?} ({cond_lvl:?})",
+                            func.expressions[*condition]
+                        ));
+                    }
+                    let next = ctrl.join(cond_lvl);
+                    let (ar, ab, ac) = assert_barriers_uniform(
+                        func,
+                        accept,
+                        fn_idx,
+                        next,
+                        report,
+                        barrier_count,
+                        cause,
+                    );
+                    let (rr, rb, rc) = assert_barriers_uniform(
+                        func,
+                        reject,
+                        fn_idx,
+                        next,
+                        report,
+                        barrier_count,
+                        cause,
+                    );
+                    *cause = prev_cause;
+                    let (er, eb, ec) = (join_opt(ar, rr), join_opt(ab, rb), join_opt(ac, rc));
+                    ret = join_opt(ret, er);
+                    brk = join_opt(brk, eb);
+                    cont = join_opt(cont, ec);
+                    if let Some(t) = join_opt(er, join_opt(eb, ec)) {
+                        if ctrl.is_uniform() && !t.is_uniform() {
+                            *cause = Some(format!(
+                                "if exit cond {:?} ({cond_lvl:?})",
+                                func.expressions[*condition]
+                            ));
+                        }
+                        ctrl = ctrl.join(t);
+                    }
+                }
+                prism::Statement::Loop {
+                    body,
+                    continuing,
+                    break_if,
+                } => {
+                    let bi_lvl = break_if.map(level_of);
+                    let next = break_if.map_or(ctrl, |expr| ctrl.join(level_of(expr)));
+                    let prev_cause = cause.clone();
+                    if ctrl.is_uniform() && !next.is_uniform() {
+                        *cause = Some(format!("loop break_if {break_if:?} ({bi_lvl:?})"));
+                    }
+                    let (br, bb, bc) = assert_barriers_uniform(
+                        func,
+                        body,
+                        fn_idx,
+                        next,
+                        report,
+                        barrier_count,
+                        cause,
+                    );
+                    let cont_ctrl = join_opt(br, join_opt(bb, bc)).map_or(next, |t| next.join(t));
+                    let (cr, cb, _) = assert_barriers_uniform(
+                        func,
+                        continuing,
+                        fn_idx,
+                        cont_ctrl,
+                        report,
+                        barrier_count,
+                        cause,
+                    );
+                    *cause = prev_cause;
+                    let er = join_opt(br, cr);
+                    let eb = join_opt(bb, cb);
+                    ret = join_opt(ret, er);
+                    if let Some(t) = join_opt(er, eb) {
+                        ctrl = ctrl.join(t);
+                    }
+                }
+                prism::Statement::Switch { selector, cases } => {
+                    let next = ctrl.join(level_of(*selector));
+                    let (mut er, mut ec) = (None, None);
+                    for case in cases {
+                        let (cr, _, cc) = assert_barriers_uniform(
+                            func,
+                            &case.body,
+                            fn_idx,
+                            next,
+                            report,
+                            barrier_count,
+                            cause,
+                        );
+                        er = join_opt(er, cr);
+                        ec = join_opt(ec, cc);
+                    }
+                    ret = join_opt(ret, er);
+                    cont = join_opt(cont, ec);
+                    if let Some(t) = join_opt(er, ec) {
+                        ctrl = ctrl.join(t);
+                    }
+                }
+                prism::Statement::Return { .. } | prism::Statement::Kill => {
+                    ret = join_opt(ret, Some(ctrl));
+                }
+                prism::Statement::Break => {
+                    brk = join_opt(brk, Some(ctrl));
+                }
+                prism::Statement::Continue => {
+                    cont = join_opt(cont, Some(ctrl));
+                }
+                _ => {}
+            }
+        }
+        (ret, brk, cont)
+    }
+
+    #[cfg(feature = "prism-validate")]
+    #[test]
+    fn gemm_substrate_wgsl_validates_uniform_tiling_and_coalesced_layout() {
+        use crate::arena_passes::uniformity_lattice::{
+            analyze_and_lower_uniformity, verify_no_nonuniform_implicit_samples, UniformityLevel,
+            UniformityStrategy,
+        };
+
+        let src = include_str!("assets/gemm_substrate.wgsl");
+        assert!(src.is_ascii(), "gemm_substrate.wgsl must be ASCII only");
+        assert!(src.contains("var<workgroup> tile_a: array<f32, 256>;"));
+        assert!(src.contains("var<workgroup> tile_b: array<f32, 256>;"));
+        assert!(src.contains("@workgroup_size(16, 16, 1)"));
+        assert!(src.contains("let row = gid.y;"));
+        assert!(src.contains("let col = gid.x;"));
+        assert!(src.contains("workgroupBarrier();"));
+        assert!(src.contains("fma("));
+        assert!(
+            !src.contains("return;"),
+            "gemm_substrate.wgsl must not early-return around workgroupBarrier()"
+        );
+
+        let mut module = prism::front::wgsl::parse_str(src).expect("WGSL parse failed");
+        prism::valid::Validator::new(
+            prism::valid::ValidationFlags::all(),
+            prism::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("prism validation failed");
+
+        let mut layouter = prism::proc::Layouter::default();
+        layouter.update(module.to_ctx()).expect("layouter failed");
+        let (dims_handle, dims_ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Dims"))
+            .expect("Dims struct missing");
+        let prism::TypeInner::Struct { members, span } = &dims_ty.inner else {
+            panic!("Dims is not a struct");
+        };
+        assert_eq!(*span, 16);
+        assert_eq!(layouter[dims_handle].alignment * 1u32, 4);
+        assert_eq!(members.len(), 4);
+        assert_eq!(members[0].offset, 0);
+        assert_eq!(members[1].offset, 4);
+        assert_eq!(members[2].offset, 8);
+        assert_eq!(members[3].offset, 12);
+
+        let ep = &module.entry_points[0];
+        assert_eq!(ep.name, "gemm");
+        assert_eq!(ep.workgroup_size, [16, 16, 1]);
+
+        let report = analyze_and_lower_uniformity(
+            &mut module,
+            UniformityStrategy::HoistDerivativesToSampleGrad,
+        )
+        .expect("uniformity analysis failed");
+        assert!(report.rewritten_samples.is_empty());
+        verify_no_nonuniform_implicit_samples(&module).expect("nonuniform sample check failed");
+        let mut barrier_count = 0usize;
+        let mut cause = None;
+        assert_barriers_uniform(
+            &module.entry_points[0].function,
+            &module.entry_points[0].function.body,
+            module.functions.len(),
+            UniformityLevel::Uniform,
+            &report,
+            &mut barrier_count,
+            &mut cause,
+        );
+        assert_eq!(
+            barrier_count, 2,
+            "expected two uniform workgroupBarrier calls"
+        );
+    }
+
     #[test]
     fn substrate_gemm_matches_cpu_reference_when_gpu_present() {
-        let Some(ctx) = shared() else {
-            eprintln!("[skip] no GPU adapter present — substrate GEMM runs on CPU fallback");
+        let Some(ctx) = test_context() else {
+            eprintln!("[skip] no GPU or software adapter present -- substrate GEMM runs on CPU");
             return;
         };
-        eprintln!("[substrate GEMM] GPU = {}", ctx.adapter_label);
-        // A non-square case to catch index bugs.
-        let (m, k, n) = (33usize, 17usize, 41usize);
-        let a: Vec<f32> = (0..m * k).map(|i| ((i % 13) as f32) * 0.1 - 0.5).collect();
-        let b: Vec<f32> = (0..k * n).map(|i| ((i % 7) as f32) * 0.2 - 0.3).collect();
-        let gpu = ctx.gemm(m, k, n, &a, &b).expect("job fits");
-        let cpu = cpu_gemm(m, k, n, &a, &b);
-        let max_err = gpu
-            .iter()
-            .zip(&cpu)
-            .map(|(g, c)| (g - c).abs())
-            .fold(0.0f32, f32::max);
-        assert!(max_err < 1e-3, "GPU vs CPU max abs err {max_err}");
+        eprintln!("[substrate GEMM] adapter = {}", ctx.adapter_label);
+        for (m, k, n) in [
+            (19usize, 37usize, 23usize),
+            (33, 17, 41),
+            (16, 16, 16),
+            (17, 32, 15),
+            (1, 33, 1),
+            (19, 0, 23),
+        ] {
+            let a: Vec<f32> = (0..m * k).map(|i| ((i % 13) as f32) * 0.1 - 0.5).collect();
+            let b: Vec<f32> = (0..k * n).map(|i| ((i % 7) as f32) * 0.2 - 0.3).collect();
+            let gpu = ctx.gemm(m, k, n, &a, &b).expect("job fits");
+            let cpu = cpu_gemm(m, k, n, &a, &b);
+            assert_eq!(gpu.len(), cpu.len(), "len mismatch for ({m}, {k}, {n})");
+            let max_err = gpu
+                .iter()
+                .zip(&cpu)
+                .map(|(g, c)| (g - c).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_err < 1e-3,
+                "GPU vs CPU max abs err {max_err} for ({m}, {k}, {n})"
+            );
+        }
     }
 }
