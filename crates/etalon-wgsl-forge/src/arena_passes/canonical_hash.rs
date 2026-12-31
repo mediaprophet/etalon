@@ -165,6 +165,18 @@ impl<'m> CanonicalEncoder<'m> {
     fn opt_le(&mut self, h: Option<prism::Handle<prism::Expression>>, f: &prism::Function, l: &mut BTreeMap<usize, u32>, e: &mut BTreeMap<usize, u32>) {
         if let Some(v) = h { self.tag(1); self.encode_local_expr(v, f, l, e); } else { self.tag(0); }
     }
+    fn encode_atomic_fn(&mut self, fun: prism::AtomicFunction, f: &prism::Function, l: &mut BTreeMap<usize, u32>, e: &mut BTreeMap<usize, u32>) {
+        match fun {
+            prism::AtomicFunction::Add => self.tag(0),
+            prism::AtomicFunction::Subtract => self.tag(1),
+            prism::AtomicFunction::And => self.tag(2),
+            prism::AtomicFunction::ExclusiveOr => self.tag(3),
+            prism::AtomicFunction::InclusiveOr => self.tag(4),
+            prism::AtomicFunction::Min => self.tag(5),
+            prism::AtomicFunction::Max => self.tag(6),
+            prism::AtomicFunction::Exchange { compare } => { self.tag(7); self.opt_le(compare, f, l, e); }
+        }
+    }
     fn encode_block(&mut self, block: &prism::Block, func: &prism::Function, locals: &mut BTreeMap<usize, u32>, exprs: &mut BTreeMap<usize, u32>) {
         self.u32(block.len() as u32);
         for stmt in block.iter() {
@@ -185,8 +197,8 @@ impl<'m> CanonicalEncoder<'m> {
                 prism::Statement::MemoryBarrier(b) => { self.tag(11); self.u32(b.bits()); }
                 prism::Statement::Store { pointer, value } => { self.tag(12); self.encode_local_expr(*pointer, func, locals, exprs); self.encode_local_expr(*value, func, locals, exprs); }
                 prism::Statement::ImageStore { image, coordinate, array_index, value } => { self.tag(13); self.encode_local_expr(*image, func, locals, exprs); self.encode_local_expr(*coordinate, func, locals, exprs); self.opt_le(*array_index, func, locals, exprs); self.encode_local_expr(*value, func, locals, exprs); }
-                prism::Statement::Atomic { pointer, fun, value, result } => { self.tag(14); self.encode_local_expr(*pointer, func, locals, exprs); self.str(&format!("{fun:?}")); self.encode_local_expr(*value, func, locals, exprs); self.opt_le(*result, func, locals, exprs); }
-                prism::Statement::ImageAtomic { image, coordinate, array_index, fun, value } => { self.tag(15); self.encode_local_expr(*image, func, locals, exprs); self.encode_local_expr(*coordinate, func, locals, exprs); self.opt_le(*array_index, func, locals, exprs); self.str(&format!("{fun:?}")); self.encode_local_expr(*value, func, locals, exprs); }
+                prism::Statement::Atomic { pointer, fun, value, result } => { self.tag(14); self.encode_local_expr(*pointer, func, locals, exprs); self.encode_atomic_fn(*fun, func, locals, exprs); self.encode_local_expr(*value, func, locals, exprs); self.opt_le(*result, func, locals, exprs); }
+                prism::Statement::ImageAtomic { image, coordinate, array_index, fun, value } => { self.tag(15); self.encode_local_expr(*image, func, locals, exprs); self.encode_local_expr(*coordinate, func, locals, exprs); self.opt_le(*array_index, func, locals, exprs); self.encode_atomic_fn(*fun, func, locals, exprs); self.encode_local_expr(*value, func, locals, exprs); }
                 prism::Statement::WorkGroupUniformLoad { pointer, result } => { self.tag(16); self.encode_local_expr(*pointer, func, locals, exprs); self.encode_local_expr(*result, func, locals, exprs); }
                 prism::Statement::Call { function, arguments, result } => { self.tag(17); self.encode_function_ref(*function); self.u32(arguments.len() as u32); for a in arguments { self.encode_local_expr(*a, func, locals, exprs); } self.opt_le(*result, func, locals, exprs); }
                 prism::Statement::RayQuery { query, fun } => {
@@ -429,5 +441,14 @@ mod tests {
         new_body.extend_block(std::mem::take(&mut m2.entry_points[0].function.body));
         m2.entry_points[0].function.body = new_body;
         assert_ne!(compute_canonical_cache_key(&m1, b"p"), compute_canonical_cache_key(&m2, b"p"));
+
+        let cas_a = "@group(0) @binding(0) var<storage, read_write> cell: atomic<u32>; @compute @workgroup_size(1) fn main() { let expected = 1u; _ = atomicCompareExchangeWeak(&cell, expected, 2u); }";
+        let cas_b = "@group(0) @binding(0) var<storage, read_write> slot: atomic<u32>; @compute @workgroup_size(1) fn main() { let prev_val = 1u; _ = atomicCompareExchangeWeak(&slot, prev_val, 2u); }";
+        let cas_c = "@group(0) @binding(0) var<storage, read_write> slot: atomic<u32>; @compute @workgroup_size(1) fn main() { let prev_val = 9u; _ = atomicCompareExchangeWeak(&slot, prev_val, 2u); }";
+        let ka = compute_canonical_cache_key(&prism::front::wgsl::parse_str(cas_a).unwrap(), b"p");
+        let kb = compute_canonical_cache_key(&prism::front::wgsl::parse_str(cas_b).unwrap(), b"p");
+        let kc = compute_canonical_cache_key(&prism::front::wgsl::parse_str(cas_c).unwrap(), b"p");
+        assert_eq!(ka, kb);
+        assert_ne!(ka, kc);
     }
 }

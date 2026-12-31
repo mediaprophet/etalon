@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
-    block_exit_uniformity, join_opt, ExitUniformity, ExprH, UniformityLevel, UniformityStrategy,
-    UniformityTransformKind,
+    block_exit_uniformity, join_opt, loop_uniformity_header, ExitUniformity, ExprH,
+    UniformityLevel, UniformityStrategy, UniformityTransformKind,
 };
 
 fn hoistable(f: &prism::Function, h: ExprH, u: &BTreeSet<usize>, mut_l: &BTreeSet<usize>, d: usize) -> bool {
@@ -79,9 +79,18 @@ fn map_stmt_handles(stmt: &mut prism::Statement, handles: &[ExprH], insert_at: u
         prism::Statement::Loop { body, continuing, break_if } => { rewrite_block(body, handles, insert_at, delta); rewrite_block(continuing, handles, insert_at, delta); if let Some(b) = break_if { shift(b); } }
         prism::Statement::Return { value: Some(v) } => shift(v),
         prism::Statement::Store { pointer, value } | prism::Statement::WorkGroupUniformLoad { pointer, result: value } => { shift(pointer); shift(value); }
-        prism::Statement::ImageStore { image, coordinate, array_index, value }
-        | prism::Statement::ImageAtomic { image, coordinate, array_index, value, .. } => { shift(image); shift(coordinate); if let Some(a) = array_index { shift(a); } shift(value); }
-        prism::Statement::Atomic { pointer, value, result, .. } => { shift(pointer); shift(value); if let Some(r) = result { shift(r); } }
+        prism::Statement::ImageStore { image, coordinate, array_index, value } => { shift(image); shift(coordinate); if let Some(a) = array_index { shift(a); } shift(value); }
+        prism::Statement::ImageAtomic { image, coordinate, array_index, fun, value } => {
+            shift(image); shift(coordinate); if let Some(a) = array_index { shift(a); }
+            if let prism::AtomicFunction::Exchange { compare: Some(cmp) } = fun { shift(cmp); }
+            shift(value);
+        }
+        prism::Statement::Atomic { pointer, fun, value, result } => {
+            shift(pointer);
+            if let prism::AtomicFunction::Exchange { compare: Some(cmp) } = fun { shift(cmp); }
+            shift(value);
+            if let Some(r) = result { shift(r); }
+        }
         prism::Statement::Call { arguments, result, .. } => { for a in arguments { shift(a); } if let Some(r) = result { shift(r); } }
         prism::Statement::DebugPrintf { arguments, .. } => for a in arguments { shift(a); },
         prism::Statement::SubgroupBallot { result, predicate } => { shift(result); if let Some(p) = predicate { shift(p); } }
@@ -224,15 +233,19 @@ fn lower_nested_blk(
             }
             prism::Statement::Switch { selector, cases } => {
                 let nc = cur.join(g(*selector));
-                let mut ex = ExitUniformity::default();
-                for c in cases { ex = ex.join(lower_nested_blk(&c.body, func, levels, nc, fn_idx, fn_kill, rewritten)); }
+                let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+                for c in cases {
+                    let ec = lower_nested_blk(&c.body, func, levels, nc.join(fall_taint), fn_idx, fn_kill, rewritten);
+                    ex = ex.join(ec);
+                    fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+                }
                 exit = exit.join(ExitUniformity { brk: None, ..ex });
                 if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { cur = cur.join(t); }
             }
             prism::Statement::Loop { body, continuing, break_if } => {
-                let nc = break_if.map_or(UniformityLevel::Varying, |bi| cur.join(g(bi)));
-                let ex = lower_nested_blk(body, func, levels, nc, fn_idx, fn_kill, rewritten)
-                    .join(lower_nested_blk(continuing, func, levels, nc, fn_idx, fn_kill, rewritten));
+                let (hdr, cont_c, _) = loop_uniformity_header(body, continuing, *break_if, levels, cur, fn_kill);
+                let ex = lower_nested_blk(body, func, levels, hdr, fn_idx, fn_kill, rewritten)
+                    .join(lower_nested_blk(continuing, func, levels, cont_c, fn_idx, fn_kill, rewritten));
                 exit = exit.join(ex.without_loop());
                 if let Some(t) = join_opt(ex.non_loop_exit(), ex.brk) { cur = cur.join(t); }
             }
@@ -288,14 +301,17 @@ pub(crate) fn rewrite_fn(
             }
             prism::Statement::Switch { selector, cases } => {
                 let nc = ctrl.join(g(*selector));
-                let mut ex = ExitUniformity::default();
-                for c in cases { ex = ex.join(block_exit_uniformity(&c.body, levels, nc, fn_kill)); }
+                let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+                for c in cases {
+                    let ec = block_exit_uniformity(&c.body, levels, nc.join(fall_taint), fn_kill);
+                    ex = ex.join(ec);
+                    fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+                }
                 (join_opt(ex.non_loop_exit(), ex.cont), nc)
             }
             prism::Statement::Loop { body, continuing, break_if } => {
-                let nc = break_if.map_or(UniformityLevel::Varying, |b| ctrl.join(g(b)));
-                let ex = block_exit_uniformity(body, levels, nc, fn_kill).join(block_exit_uniformity(continuing, levels, nc, fn_kill));
-                (join_opt(ex.non_loop_exit(), ex.brk), nc)
+                let (hdr, _, ex) = loop_uniformity_header(body, continuing, *break_if, levels, ctrl, fn_kill);
+                (join_opt(ex.non_loop_exit(), ex.brk), hdr)
             }
             _ => (None, ctrl),
         };

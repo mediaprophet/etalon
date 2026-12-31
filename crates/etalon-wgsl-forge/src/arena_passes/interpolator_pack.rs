@@ -98,10 +98,15 @@ fn visit_block_roots(block: &prism::Block, stack: &mut Vec<prism::Handle<prism::
                 stack.extend([*image, *coordinate, *value]);
                 if let Some(a) = array_index { stack.push(*a); }
             }
-            prism::Statement::Atomic { pointer, value, .. } => { stack.push(*pointer); stack.push(*value); }
-            prism::Statement::ImageAtomic { image, coordinate, array_index, value, .. } => {
+            prism::Statement::Atomic { pointer, fun, value, .. } => {
+                stack.push(*pointer);
+                if let prism::AtomicFunction::Exchange { compare: Some(cmp) } = fun { stack.push(*cmp); }
+                stack.push(*value);
+            }
+            prism::Statement::ImageAtomic { image, coordinate, array_index, fun, value } => {
                 stack.extend([*image, *coordinate, *value]);
                 if let Some(a) = array_index { stack.push(*a); }
+                if let prism::AtomicFunction::Exchange { compare: Some(cmp) } = fun { stack.push(*cmp); }
             }
             prism::Statement::WorkGroupUniformLoad { pointer, .. } => stack.push(*pointer),
             prism::Statement::Call { arguments, .. } | prism::Statement::DebugPrintf { arguments, .. } => {
@@ -464,5 +469,21 @@ mod tests {
         });
         let plans = analyze_and_prune_interpolators(&mut module, InterpolatorPackOptions::default()).unwrap();
         assert!(plans[0].pruned_locations.is_empty());
+    }
+
+    #[cfg(feature = "prism-validate")]
+    #[test]
+    fn atomic_compare_exchange_operand_keeps_interpolator_live() {
+        let mut module = prism::Module::default();
+        let u32_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Scalar(prism::Scalar::U32) }, prism::Span::UNDEFINED);
+        let at_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Atomic(prism::Scalar::U32) }, prism::Span::UNDEFINED);
+        let gv = module.global_variables.append(prism::GlobalVariable { name: Some("cell".into()), space: prism::AddressSpace::Storage { access: prism::StorageAccess::LOAD | prism::StorageAccess::STORE }, binding: Some(prism::ResourceBinding { group: 0, binding: 0 }), ty: at_ty, init: None, memory_decorations: prism::MemoryDecorations::empty() }, prism::Span::UNDEFINED);
+        let mut func = prism::Function { name: Some("fs_main".into()), arguments: vec![prism::FunctionArgument { name: Some("expected".into()), ty: u32_ty, binding: Some(prism::Binding::Location { location: 0, interpolation: Some(prism::Interpolation::Flat), sampling: None, blend_src: None, per_primitive: false }) }], ..Default::default() };
+        let ptr_e = func.expressions.append(prism::Expression::GlobalVariable(gv), prism::Span::UNDEFINED);
+        let cmp_e = func.expressions.append(prism::Expression::FunctionArgument(0), prism::Span::UNDEFINED);
+        let val_e = func.expressions.append(prism::Expression::Literal(prism::Literal::U32(1)), prism::Span::UNDEFINED);
+        func.body.push(prism::Statement::Atomic { pointer: ptr_e, fun: prism::AtomicFunction::Exchange { compare: Some(cmp_e) }, value: val_e, result: None }, prism::Span::UNDEFINED);
+        module.entry_points.push(prism::EntryPoint { name: "fs_main".into(), stage: prism::ShaderStage::Fragment, function: func, workgroup_size: [0; 3], workgroup_size_overrides: None, early_depth_test: None, mesh_info: None, task_payload: None, incoming_ray_payload: None });
+        assert!(analyze_and_prune_interpolators(&mut module, InterpolatorPackOptions::default()).unwrap()[0].pruned_locations.is_empty());
     }
 }

@@ -112,6 +112,21 @@ fn expr_level(m: &prism::Module, f: &prism::Function, lvls: &[UniformityLevel], 
 }
 
 #[cfg(feature = "prism-validate")]
+pub(crate) fn loop_uniformity_header(body: &prism::Block, continuing: &prism::Block, break_if: Option<ExprH>, lvls: &[UniformityLevel], ctrl: UniformityLevel, fn_kill: &BTreeMap<usize, UniformityLevel>) -> (UniformityLevel, UniformityLevel, ExitUniformity) {
+    let g = |x: ExprH| lvls.get(x.index()).copied().unwrap_or(UniformityLevel::Varying);
+    let (mut header, mut cont_ctrl, mut combined) = (break_if.map_or(UniformityLevel::Varying, |bi| ctrl.join(g(bi))), UniformityLevel::Uniform, ExitUniformity::default());
+    for _ in 0..2 {
+        let be = block_exit_uniformity(body, lvls, header, fn_kill);
+        cont_ctrl = join_opt(be.non_loop_exit(), join_opt(be.brk, be.cont)).map_or(header, |t| header.join(t));
+        combined = be.join(block_exit_uniformity(continuing, lvls, cont_ctrl, fn_kill));
+        let next = join_opt(combined.non_loop_exit(), join_opt(combined.brk, combined.cont)).map_or(header, |t| header.join(t));
+        if next == header { break; }
+        header = next;
+    }
+    (header, cont_ctrl, combined)
+}
+
+#[cfg(feature = "prism-validate")]
 pub(crate) fn block_exit_uniformity(b: &prism::Block, lvls: &[UniformityLevel], mut ctrl: UniformityLevel, fn_kill: &BTreeMap<usize, UniformityLevel>) -> ExitUniformity {
     let g = |x: ExprH| lvls.get(x.index()).copied().unwrap_or(UniformityLevel::Varying);
     let mut exit = ExitUniformity::default();
@@ -124,12 +139,16 @@ pub(crate) fn block_exit_uniformity(b: &prism::Block, lvls: &[UniformityLevel], 
         }
         prism::Statement::Switch { selector, cases } => {
             let nc = ctrl.join(g(*selector));
-            let ex = cases.iter().fold(ExitUniformity::default(), |a, c| a.join(block_exit_uniformity(&c.body, lvls, nc, fn_kill)));
+            let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+            for c in cases {
+                let ec = block_exit_uniformity(&c.body, lvls, nc.join(fall_taint), fn_kill);
+                ex = ex.join(ec);
+                fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+            }
             exit = exit.join(ExitUniformity { brk: None, ..ex }); if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { ctrl = ctrl.join(t); }
         }
         prism::Statement::Loop { body, continuing, break_if } => {
-            let nc = break_if.map_or(UniformityLevel::Varying, |bi| ctrl.join(g(bi)));
-            let ex = block_exit_uniformity(body, lvls, nc, fn_kill).join(block_exit_uniformity(continuing, lvls, nc, fn_kill));
+            let (_, _, ex) = loop_uniformity_header(body, continuing, *break_if, lvls, ctrl, fn_kill);
             exit = exit.join(ex.without_loop()); if let Some(t) = join_opt(ex.non_loop_exit(), ex.brk) { ctrl = ctrl.join(t); }
         }
         prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(ctrl)); }
@@ -212,16 +231,20 @@ pub(crate) fn solve_uniformity(
                 prism::Statement::Switch { selector, cases } => {
                     let nc = ctrl.join(g(*selector));
                     if !nc.is_uniform() { *div += 1; }
-                    let mut ex = ExitUniformity::default();
-                    for c in cases { ex = ex.join(walk(&c.body, nc, f, lvls, locs, div, fn_kill)); }
+                    let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+                    for c in cases {
+                        let ec = walk(&c.body, nc.join(fall_taint), f, lvls, locs, div, fn_kill);
+                        ex = ex.join(ec);
+                        fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+                    }
                     exit = exit.join(ExitUniformity { brk: None, ..ex });
                     if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { ctrl = ctrl.join(t); }
                 }
                 prism::Statement::Loop { body, continuing, break_if } => {
-                    let nc = break_if.map_or(UniformityLevel::Varying, |bi| ctrl.join(g(bi)));
-                    if !nc.is_uniform() { *div += 1; }
-                    let ex = walk(body, nc, f, lvls, locs, div, fn_kill)
-                        .join(walk(continuing, nc, f, lvls, locs, div, fn_kill));
+                    let (hdr, cont_c, _) = loop_uniformity_header(body, continuing, *break_if, lvls, ctrl, fn_kill);
+                    if !hdr.is_uniform() { *div += 1; }
+                    let ex = walk(body, hdr, f, lvls, locs, div, fn_kill)
+                        .join(walk(continuing, cont_c, f, lvls, locs, div, fn_kill));
                     exit = exit.join(ex.without_loop());
                     if let Some(t) = join_opt(ex.non_loop_exit(), ex.brk) { ctrl = ctrl.join(t); }
                 }
@@ -286,15 +309,19 @@ fn compute_transitive_fn_ctrl(
                 }
                 prism::Statement::Switch { selector, cases } => {
                     let nc = ctrl.join(g(*selector));
-                    let mut ex = ExitUniformity::default();
-                    for c in cases { let (ec, cc) = walk_calls(&c.body, nc, lvls, fn_kill, out); ch |= cc; ex = ex.join(ec); }
+                    let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+                    for c in cases {
+                        let (ec, cc) = walk_calls(&c.body, nc.join(fall_taint), lvls, fn_kill, out);
+                        ch |= cc; ex = ex.join(ec);
+                        fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+                    }
                     exit = exit.join(ExitUniformity { brk: None, ..ex });
                     if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { ctrl = ctrl.join(t); }
                 }
                 prism::Statement::Loop { body, continuing, break_if } => {
-                    let nc = break_if.map_or(UniformityLevel::Varying, |bi| ctrl.join(g(bi)));
-                    let (eb, cb) = walk_calls(body, nc, lvls, fn_kill, out);
-                    let (ec, cc) = walk_calls(continuing, nc, lvls, fn_kill, out);
+                    let (hdr, cont_c, _) = loop_uniformity_header(body, continuing, *break_if, lvls, ctrl, fn_kill);
+                    let (eb, cb) = walk_calls(body, hdr, lvls, fn_kill, out);
+                    let (ec, cc) = walk_calls(continuing, cont_c, lvls, fn_kill, out);
                     let ex = eb.join(ec); ch |= cb | cc; exit = exit.join(ex.without_loop());
                     if let Some(t) = join_opt(ex.non_loop_exit(), ex.brk) { ctrl = ctrl.join(t); }
                 }
@@ -390,14 +417,18 @@ pub fn verify_no_nonuniform_implicit_samples(module: &prism::Module) -> Result<(
                 }
                 prism::Statement::Switch { selector, cases } => {
                     let nc = ctrl.join(g(*selector));
-                    let mut ex = ExitUniformity::default();
-                    for c in cases { ex = ex.join(check(&c.body, f, lvls, nc, fn_idx, fn_kill)?); }
+                    let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+                    for c in cases {
+                        let ec = check(&c.body, f, lvls, nc.join(fall_taint), fn_idx, fn_kill)?;
+                        ex = ex.join(ec);
+                        fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+                    }
                     exit = exit.join(ExitUniformity { brk: None, ..ex });
                     if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { ctrl = ctrl.join(t); }
                 }
                 prism::Statement::Loop { body, continuing, break_if } => {
-                    let nc = break_if.map_or(UniformityLevel::Varying, |bi| ctrl.join(g(bi)));
-                    let ex = check(body, f, lvls, nc, fn_idx, fn_kill)?.join(check(continuing, f, lvls, nc, fn_idx, fn_kill)?);
+                    let (hdr, cont_c, _) = loop_uniformity_header(body, continuing, *break_if, lvls, ctrl, fn_kill);
+                    let ex = check(body, f, lvls, hdr, fn_idx, fn_kill)?.join(check(continuing, f, lvls, cont_c, fn_idx, fn_kill)?);
                     exit = exit.join(ex.without_loop());
                     if let Some(t) = join_opt(ex.non_loop_exit(), ex.brk) { ctrl = ctrl.join(t); }
                 }
@@ -444,6 +475,8 @@ mod tests {
             "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { var i = 0u; loop { if (uv.x > 0.5) { break; } i = i + 1u; if (i > 2u) { break; } } return textureSample(tex, samp, uv); }",
             // (d) helper maybe_discard called before textureSample
             "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; fn maybe_discard(x: f32) { if (x > 0.5) { discard; } } @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { maybe_discard(uv.x); return textureSample(tex, samp, uv); }",
+            // (e) uniform break_if + divergent break + textureSample in both body and continuing
+            "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @group(0) @binding(2) var<uniform> flag: u32; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { var acc = vec4<f32>(0.0); loop { acc = acc + textureSample(tex, samp, uv); if (uv.x > 0.5) { break; } continuing { acc = acc + textureSample(tex, samp, uv * 0.5); break if flag > 0u; } } return acc; }",
         ];
         for src in cases {
             let mut m = prism::front::wgsl::parse_str(src).unwrap();
@@ -451,5 +484,15 @@ mod tests {
             verify_no_nonuniform_implicit_samples(&m).unwrap();
             prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&m).unwrap();
         }
+    }
+
+    #[cfg(feature = "prism-validate")]
+    #[test]
+    fn hoisting_remaps_atomic_compare_exchange_handle() {
+        let src = "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @group(0) @binding(2) var<storage, read_write> cell: atomic<u32>; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { var out_c = vec4<f32>(0.0); if (uv.x > 0.5) { out_c = textureSample(tex, samp, uv); } let cmp = u32(uv.y * 4.0); _ = atomicCompareExchangeWeak(&cell, cmp, 1u); return out_c; }";
+        let mut m = prism::front::wgsl::parse_str(src).unwrap();
+        assert!(!analyze_and_lower_uniformity(&mut m, UniformityStrategy::HoistDerivativesToSampleGrad).unwrap().rewritten_samples.is_empty());
+        verify_no_nonuniform_implicit_samples(&m).unwrap();
+        prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&m).unwrap();
     }
 }

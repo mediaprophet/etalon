@@ -186,11 +186,7 @@ impl<'m> LifetimeWalker<'m> {
                 self.scan_expr(func, data.pointer, seen, t.as_deref_mut());
                 self.scan_expr(func, data.stride, seen, t.as_deref_mut());
             }
-            prism::Expression::CooperativeMultiplyAdd { a, b, c } => {
-                self.scan_expr(func, *a, seen, t.as_deref_mut());
-                self.scan_expr(func, *b, seen, t.as_deref_mut());
-                self.scan_expr(func, *c, seen, t.as_deref_mut());
-            }
+            prism::Expression::CooperativeMultiplyAdd { a, b, c } => { self.scan_expr(func, *a, seen, t.as_deref_mut()); self.scan_expr(func, *b, seen, t.as_deref_mut()); self.scan_expr(func, *c, seen, t.as_deref_mut()); }
             prism::Expression::SubgroupBallotResult | prism::Expression::SubgroupOperationResult { .. } => {}
             _ => {}
         }
@@ -286,56 +282,59 @@ impl<'m> LifetimeWalker<'m> {
                         self.epoch = self.epoch.saturating_add(1);
                     }
                 }
-                prism::Statement::Store { pointer, value } | prism::Statement::Atomic { pointer, value, .. } => {
+                prism::Statement::Store { pointer, value } => {
                     let mut seen = BTreeSet::new();
                     self.scan_expr(func, *pointer, &mut seen, Some(touched_out));
                     self.scan_expr(func, *value, &mut seen, Some(touched_out));
                 }
+                prism::Statement::Atomic { pointer, fun, value, .. } => {
+                    let mut seen = BTreeSet::new();
+                    self.scan_expr(func, *pointer, &mut seen, Some(touched_out));
+                    if let prism::AtomicFunction::Exchange { compare: Some(cmp) } = fun { self.scan_expr(func, *cmp, &mut seen, Some(touched_out)); }
+                    self.scan_expr(func, *value, &mut seen, Some(touched_out));
+                }
                 prism::Statement::Return { value } => {
-                    if let Some(v) = value {
-                        let mut seen = BTreeSet::new();
-                        self.scan_expr(func, *v, &mut seen, Some(touched_out));
-                    }
+                    if let Some(v) = value { let mut seen = BTreeSet::new(); self.scan_expr(func, *v, &mut seen, Some(touched_out)); }
                     self.may_return_in_fn = true;
                 }
-                prism::Statement::ImageStore { image, coordinate, array_index, value }
-                | prism::Statement::ImageAtomic { image, coordinate, array_index, value, .. } => {
+                prism::Statement::ImageStore { image, coordinate, array_index, value } => {
                     let mut seen = BTreeSet::new();
-                    self.scan_expr(func, *image, &mut seen, Some(touched_out));
-                    self.scan_expr(func, *coordinate, &mut seen, Some(touched_out));
+                    self.scan_expr(func, *image, &mut seen, Some(touched_out)); self.scan_expr(func, *coordinate, &mut seen, Some(touched_out));
                     if let Some(a) = array_index { self.scan_expr(func, *a, &mut seen, Some(touched_out)); }
+                    self.scan_expr(func, *value, &mut seen, Some(touched_out));
+                }
+                prism::Statement::ImageAtomic { image, coordinate, array_index, fun, value } => {
+                    let mut seen = BTreeSet::new();
+                    self.scan_expr(func, *image, &mut seen, Some(touched_out)); self.scan_expr(func, *coordinate, &mut seen, Some(touched_out));
+                    if let Some(a) = array_index { self.scan_expr(func, *a, &mut seen, Some(touched_out)); }
+                    if let prism::AtomicFunction::Exchange { compare: Some(cmp) } = fun { self.scan_expr(func, *cmp, &mut seen, Some(touched_out)); }
                     self.scan_expr(func, *value, &mut seen, Some(touched_out));
                 }
                 prism::Statement::CooperativeStore { target, data } => {
                     let mut seen = BTreeSet::new();
-                    self.scan_expr(func, *target, &mut seen, Some(touched_out));
-                    self.scan_expr(func, data.pointer, &mut seen, Some(touched_out));
-                    self.scan_expr(func, data.stride, &mut seen, Some(touched_out));
+                    self.scan_expr(func, *target, &mut seen, Some(touched_out)); self.scan_expr(func, data.pointer, &mut seen, Some(touched_out)); self.scan_expr(func, data.stride, &mut seen, Some(touched_out));
                 }
                 prism::Statement::Call { function, arguments, .. } => {
                     let mut seen = BTreeSet::new();
                     let has_wg_ptr_param = self.module.functions.try_get(*function).ok().is_some_and(|callee| {
-                        callee.arguments.iter().any(|arg| {
-                            matches!(self.module.types[arg.ty].inner, prism::TypeInner::Pointer { space: prism::AddressSpace::WorkGroup, .. })
-                        })
+                        callee.arguments.iter().any(|arg| matches!(self.module.types[arg.ty].inner, prism::TypeInner::Pointer { space: prism::AddressSpace::WorkGroup, .. }))
                     });
                     let has_barrier = callee_has_barrier(self.module, *function, depth + 1)?;
                     for arg in arguments {
                         self.scan_expr(func, *arg, &mut seen, Some(touched_out));
-                        if has_wg_ptr_param || has_barrier {
-                            if let Some(gv) = root_workgroup_global(func, *arg) { self.pin_var(gv); }
-                        }
+                        if has_wg_ptr_param || has_barrier { if let Some(gv) = root_workgroup_global(func, *arg) { self.pin_var(gv); } }
                     }
                     if let Ok(callee) = self.module.functions.try_get(*function) {
                         let (saved_ret, saved_epoch) = (self.may_return_in_fn, self.epoch);
-                        self.may_return_in_fn = false;
+                        if !saved_ret { self.may_return_in_fn = false; }
                         let mut ct = BTreeSet::new();
                         self.walk_block(callee, &callee.body, depth + 1, &mut ct)?;
-                        if self.may_return_in_fn && self.epoch > saved_epoch {
+                        let callee_ret = self.may_return_in_fn;
+                        self.may_return_in_fn = saved_ret;
+                        if (saved_ret || callee_ret) && self.epoch > saved_epoch {
                             self.epoch = saved_epoch;
                             self.pin_arm_vars(&ct, saved_epoch, saved_epoch);
                         }
-                        self.may_return_in_fn = saved_ret;
                         touched_out.extend(ct);
                     }
                 }
@@ -476,6 +475,13 @@ mod tests {
     #[test]
     fn maybe_barrier_early_return_does_not_alias() {
         let src = "var<workgroup> a: array<f32, 1024>; var<workgroup> b: array<f32, 1024>; @group(0) @binding(0) var<uniform> flag: u32; @group(0) @binding(1) var<storage, read_write> out_buf: array<f32>; fn maybe_barrier() { if (flag == 0u) { return; } workgroupBarrier(); } @compute @workgroup_size(64) fn main(@builtin(local_invocation_index) i: u32) { a[i] = f32(i); maybe_barrier(); b[i] = a[i]; out_buf[i] = b[i]; }";
+        let plan = plan_slm_aliasing(&prism::front::wgsl::parse_str(src).unwrap(), SLM_CAP_16KB).unwrap();
+        assert_eq!(plan.aliased_bytes, 8 * 1024); assert_ne!(plan.offset_of("a"), plan.offset_of("b"));
+    }
+    #[cfg(feature = "prism-validate")]
+    #[test]
+    fn caller_early_return_before_do_barrier_does_not_alias() {
+        let src = "var<workgroup> a: array<f32, 1024>; var<workgroup> b: array<f32, 1024>; @group(0) @binding(0) var<uniform> flag: u32; @group(0) @binding(1) var<storage, read_write> out_buf: array<f32>; fn do_barrier() { workgroupBarrier(); } @compute @workgroup_size(64) fn main(@builtin(local_invocation_index) i: u32) { a[i] = f32(i); if (flag == 0u) { return; } do_barrier(); b[i] = a[i]; out_buf[i] = b[i]; }";
         let plan = plan_slm_aliasing(&prism::front::wgsl::parse_str(src).unwrap(), SLM_CAP_16KB).unwrap();
         assert_eq!(plan.aliased_bytes, 8 * 1024); assert_ne!(plan.offset_of("a"), plan.offset_of("b"));
     }
