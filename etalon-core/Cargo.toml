@@ -197,6 +197,7 @@ arrayvec.workspace = true
 bit-vec.workspace = true
 bit-set.workspace = true
 bitflags.workspace = true
+blake3 = { version = "1.5", default-features = false }
 bytemuck.workspace = true
 document-features.workspace = true
 hashbrown.workspace = true

@@ -1608,6 +1608,247 @@ impl Drop for FlushedStagingBuffer {
     }
 }
 
+pub(crate) const STAGING_RING_DEFAULT_CHUNK_SIZE: u64 = 4 * 1024 * 1024;
+pub(crate) const STAGING_RING_MAX_CHUNK_SIZE: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BumpChunkState {
+    pub(crate) capacity: u64,
+    pub(crate) write_head: u64,
+    pub(crate) last_submission: u64,
+    pub(crate) in_batch: bool,
+}
+
+impl BumpChunkState {
+    pub(crate) fn new(capacity: u64) -> Self {
+        Self {
+            capacity,
+            write_head: 0,
+            last_submission: 0,
+            in_batch: false,
+        }
+    }
+
+    pub(crate) fn try_alloc(&mut self, size: u64, align: u64) -> Option<u64> {
+        let aligned = align_to(self.write_head, align.max(1));
+        let end = aligned.checked_add(size)?;
+        if end > self.capacity {
+            return None;
+        }
+        self.write_head = end;
+        self.in_batch = true;
+        Some(aligned)
+    }
+
+    pub(crate) fn try_reclaim(&mut self, completed_fence: u64) -> bool {
+        if !self.in_batch && self.last_submission <= completed_fence {
+            self.write_head = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn mark_submitted(&mut self, submit_index: u64) {
+        if self.in_batch {
+            self.last_submission = self.last_submission.max(submit_index);
+            self.in_batch = false;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StagingRingAlloc {
+    pub(crate) chunk_idx: usize,
+    pub(crate) offset: u64,
+    pub(crate) size: wgt::BufferSize,
+}
+
+#[derive(Debug)]
+struct StagingRingChunk {
+    raw: ManuallyDrop<Box<dyn hal::DynBuffer>>,
+    state: BumpChunkState,
+    is_coherent: bool,
+    ptr: NonNull<u8>,
+}
+
+// SAFETY: `ptr` references a persistently mapped transient staging allocation owned exclusively
+// by `StagingRing` behind `PendingWrites` mutex synchronization.
+#[cfg(send_sync)]
+unsafe impl Send for StagingRingChunk {}
+
+#[derive(Debug)]
+pub(crate) struct StagingRing {
+    device: Arc<Device>,
+    chunks: Vec<StagingRingChunk>,
+}
+
+impl StagingRing {
+    pub(crate) fn new(device: Arc<Device>) -> Self {
+        Self {
+            device,
+            chunks: Vec::new(),
+        }
+    }
+
+    pub(crate) fn chunk_raw(&self, chunk_idx: usize) -> &dyn hal::DynBuffer {
+        self.chunks[chunk_idx].raw.as_ref()
+    }
+
+    pub(crate) fn dirty_buffers(&self) -> impl Iterator<Item = &dyn hal::DynBuffer> {
+        self.chunks
+            .iter()
+            .filter(|chunk| chunk.state.in_batch)
+            .map(|chunk| chunk.raw.as_ref())
+    }
+
+    pub(crate) fn mark_submitted(&mut self, submit_index: u64) {
+        for chunk in &mut self.chunks {
+            chunk.state.mark_submitted(submit_index);
+        }
+    }
+
+    fn reclaim_completed(&mut self) {
+        let completed = unsafe {
+            self.device
+                .raw()
+                .get_fence_value(self.device.fence.as_ref())
+        }
+        .unwrap_or(0);
+        for chunk in &mut self.chunks {
+            chunk.state.try_reclaim(completed);
+        }
+    }
+
+    fn alloc_chunk(&mut self, min_size: u64) -> Result<usize, DeviceError> {
+        let capacity = if min_size <= STAGING_RING_DEFAULT_CHUNK_SIZE {
+            STAGING_RING_DEFAULT_CHUNK_SIZE
+        } else {
+            min_size.next_power_of_two().min(STAGING_RING_MAX_CHUNK_SIZE)
+        };
+        let desc = hal::BufferDescriptor {
+            label: hal_label(Some("(etalon internal) StagingRing"), self.device.instance_flags),
+            size: capacity,
+            usage: wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC,
+            memory_flags: hal::MemoryFlags::TRANSIENT,
+        };
+        let (raw, _) = unsafe { self.device.raw().create_buffer(&desc) }
+            .map_err(|e| self.device.handle_hal_error(e))?;
+        let mapping = unsafe { self.device.raw().map_buffer(raw.as_ref(), 0..capacity) }
+            .map_err(|e| self.device.handle_hal_error(e))?;
+        let idx = self.chunks.len();
+        self.chunks.push(StagingRingChunk {
+            raw: ManuallyDrop::new(raw),
+            state: BumpChunkState::new(capacity),
+            is_coherent: mapping.is_coherent,
+            ptr: mapping.ptr,
+        });
+        Ok(idx)
+    }
+
+    pub(crate) fn write_bytes(
+        &mut self,
+        data: &[u8],
+        align: u64,
+    ) -> Result<Option<StagingRingAlloc>, DeviceError> {
+        let Some(size) = wgt::BufferSize::new(data.len() as u64) else {
+            return Ok(None);
+        };
+        if size.get() > STAGING_RING_MAX_CHUNK_SIZE {
+            return Ok(None);
+        }
+
+        let mut picked = None;
+        for (idx, chunk) in self.chunks.iter_mut().enumerate() {
+            if let Some(offset) = chunk.state.try_alloc(size.get(), align) {
+                picked = Some((idx, offset));
+                break;
+            }
+        }
+        if picked.is_none() {
+            self.reclaim_completed();
+            for (idx, chunk) in self.chunks.iter_mut().enumerate() {
+                if let Some(offset) = chunk.state.try_alloc(size.get(), align) {
+                    picked = Some((idx, offset));
+                    break;
+                }
+            }
+        }
+        let (chunk_idx, offset) = match picked {
+            Some(pair) => pair,
+            None => {
+                let idx = self.alloc_chunk(size.get())?;
+                let offset = self.chunks[idx]
+                    .state
+                    .try_alloc(size.get(), align)
+                    .expect("fresh staging ring chunk fits allocation");
+                (idx, offset)
+            }
+        };
+
+        let chunk = &self.chunks[chunk_idx];
+        // SAFETY: `try_alloc` verified `offset + data.len() <= chunk.state.capacity`,
+        // and `chunk.ptr` stays persistently mapped for the lifetime of the chunk.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                data.as_ptr(),
+                chunk.ptr.as_ptr().add(offset as usize),
+                data.len(),
+            );
+            if !chunk.is_coherent {
+                self.device
+                    .raw()
+                    .flush_mapped_ranges(chunk.raw.as_ref(), &[offset..offset + size.get()]);
+            }
+        }
+
+        Ok(Some(StagingRingAlloc {
+            chunk_idx,
+            offset,
+            size,
+        }))
+    }
+}
+
+impl Drop for StagingRing {
+    fn drop(&mut self) {
+        let device = self.device.raw();
+        for chunk in &mut self.chunks {
+            // SAFETY: Chunk is dropped once and never accessed afterwards.
+            let raw = unsafe { ManuallyDrop::take(&mut chunk.raw) };
+            unsafe {
+                device.unmap_buffer(raw.as_ref());
+                device.destroy_buffer(raw);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod staging_ring_tests {
+    use super::{BumpChunkState, STAGING_RING_DEFAULT_CHUNK_SIZE};
+
+    #[test]
+    fn bump_chunk_aligns_protects_in_batch_and_reclaims_on_fence() {
+        let mut chunk = BumpChunkState::new(STAGING_RING_DEFAULT_CHUNK_SIZE);
+        let a = chunk.try_alloc(12, 16).unwrap();
+        let b = chunk.try_alloc(64, 256).unwrap();
+        assert_eq!(a, 0);
+        assert_eq!(b, 256);
+        assert!(!chunk.try_reclaim(10));
+        chunk.mark_submitted(5);
+        assert!(!chunk.try_reclaim(4));
+        assert!(chunk.try_reclaim(5));
+        assert_eq!(chunk.try_alloc(16, 16), Some(0));
+    }
+
+    #[test]
+    fn bump_chunk_rejects_oversized_allocation() {
+        let mut chunk = BumpChunkState::new(STAGING_RING_DEFAULT_CHUNK_SIZE);
+        assert_eq!(chunk.try_alloc(STAGING_RING_DEFAULT_CHUNK_SIZE + 1, 16), None);
+    }
+}
+
 pub type TextureDescriptor<'a> = wgt::TextureDescriptor<Label<'a>, Vec<wgt::TextureFormat>>;
 
 #[derive(Debug)]

@@ -235,6 +235,297 @@ impl DeferredBufferMapPendingClosures {
     }
 }
 
+pub(crate) struct ValidatedPrismModule {
+    pub(crate) module: Arc<prism::Module>,
+    pub(crate) info: Arc<prism::valid::ModuleInfo>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ShaderCacheKey {
+    source_hash: [u8; 32],
+    input_kind: u8,
+    prism_capabilities: u64,
+    validation_flags: u8,
+    runtime_checks: u8,
+}
+
+impl ShaderCacheKey {
+    fn pack_runtime_checks(rc: wgt::ShaderRuntimeChecks) -> u8 {
+        u8::from(rc.bounds_checks)
+            | (u8::from(rc.force_loop_bounding) << 1)
+            | (u8::from(rc.ray_query_initialization_tracking) << 2)
+            | (u8::from(rc.task_shader_dispatch_tracking) << 3)
+            | (u8::from(rc.mesh_shader_primitive_indices_clamp) << 4)
+    }
+
+    pub(crate) fn new(
+        source_hash: [u8; 32],
+        input_kind: u8,
+        prism_capabilities: prism::valid::Capabilities,
+        validation_flags: prism::valid::ValidationFlags,
+        runtime_checks: wgt::ShaderRuntimeChecks,
+    ) -> Self {
+        Self {
+            source_hash,
+            input_kind,
+            prism_capabilities: prism_capabilities.bits(),
+            validation_flags: validation_flags.bits(),
+            runtime_checks: Self::pack_runtime_checks(runtime_checks),
+        }
+    }
+}
+
+pub(crate) const MAX_VALIDATED_SHADER_CACHE_ENTRIES: usize = 128;
+pub(crate) const MAX_COMPILED_STAGE_CACHE_ENTRIES: usize = 64;
+
+pub(crate) struct ValidatedShaderCache {
+    entries: indexmap::IndexMap<
+        ShaderCacheKey,
+        Arc<ValidatedPrismModule>,
+        core::hash::BuildHasherDefault<rustc_hash::FxHasher>,
+    >,
+    max_entries: usize,
+    pub(crate) hits: u64,
+    pub(crate) misses: u64,
+}
+
+impl ValidatedShaderCache {
+    pub(crate) fn new(max_entries: usize) -> Self {
+        Self {
+            entries: indexmap::IndexMap::with_hasher(core::hash::BuildHasherDefault::default()),
+            max_entries: max_entries.max(1),
+            hits: 0,
+            misses: 0,
+        }
+    }
+
+    pub(crate) fn get(&mut self, key: &ShaderCacheKey) -> Option<Arc<ValidatedPrismModule>> {
+        let idx = self.entries.get_index_of(key)?;
+        let last = self.entries.len() - 1;
+        if idx != last {
+            self.entries.move_index(idx, last);
+        }
+        self.hits = self.hits.saturating_add(1);
+        self.entries.get_index(last).map(|(_, v)| Arc::clone(v))
+    }
+
+    pub(crate) fn insert(&mut self, key: ShaderCacheKey, value: Arc<ValidatedPrismModule>) {
+        self.misses = self.misses.saturating_add(1);
+        if let Some(idx) = self.entries.get_index_of(&key) {
+            let last = self.entries.len() - 1;
+            if idx != last {
+                self.entries.move_index(idx, last);
+            }
+            self.entries.insert(key, value);
+            return;
+        }
+        if self.entries.len() >= self.max_entries {
+            self.entries.shift_remove_index(0);
+        }
+        self.entries.insert(key, value);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+#[cfg(test)]
+mod validated_shader_cache_tests {
+    use super::*;
+
+    fn dummy_entry() -> Arc<ValidatedPrismModule> {
+        Arc::new(ValidatedPrismModule {
+            module: Arc::new(prism::Module::default()),
+            info: Arc::new(
+                prism::valid::Validator::new(
+                    prism::valid::ValidationFlags::all(),
+                    prism::valid::Capabilities::empty(),
+                )
+                .validate(&prism::Module::default())
+                .unwrap(),
+            ),
+        })
+    }
+
+    #[test]
+    fn lru_cache_tracks_hits_evicts_oldest_and_separates_keys() {
+        let mut cache = ValidatedShaderCache::new(2);
+        let rc = wgt::ShaderRuntimeChecks::default();
+        let k1 = ShaderCacheKey::new(
+            [1; 32],
+            0,
+            prism::valid::Capabilities::empty(),
+            prism::valid::ValidationFlags::all(),
+            rc,
+        );
+        let k2 = ShaderCacheKey::new(
+            [2; 32],
+            0,
+            prism::valid::Capabilities::empty(),
+            prism::valid::ValidationFlags::all(),
+            rc,
+        );
+        let k3 = ShaderCacheKey::new(
+            [1; 32],
+            1,
+            prism::valid::Capabilities::empty(),
+            prism::valid::ValidationFlags::all(),
+            rc,
+        );
+        assert!(cache.get(&k1).is_none());
+        cache.insert(k1, dummy_entry());
+        cache.insert(k2, dummy_entry());
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get(&k1).is_some());
+        assert_eq!(cache.hits, 1);
+        cache.insert(k3, dummy_entry());
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get(&k2).is_none());
+        assert!(cache.get(&k1).is_some());
+        assert!(cache.get(&k3).is_some());
+    }
+}
+
+pub(crate) struct CachedHalModule {
+    raw: ManuallyDrop<Box<dyn hal::DynShaderModule>>,
+}
+
+impl CachedHalModule {
+    pub(crate) fn new(raw: Box<dyn hal::DynShaderModule>) -> Self {
+        Self {
+            raw: ManuallyDrop::new(raw),
+        }
+    }
+
+    pub(crate) fn raw(&self) -> &dyn hal::DynShaderModule {
+        self.raw.as_ref()
+    }
+
+    fn take_raw(mut self) -> Box<dyn hal::DynShaderModule> {
+        // SAFETY: `self` is consumed immediately and forgotten via `mem::forget`.
+        let raw = unsafe { ManuallyDrop::take(&mut self.raw) };
+        mem::forget(self);
+        raw
+    }
+}
+
+impl Drop for CachedHalModule {
+    fn drop(&mut self) {
+        debug_assert!(false, "CachedHalModule must be destroyed via Device::raw()");
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct CompiledStageCacheKey {
+    pub(crate) module_ptr: usize,
+    pub(crate) entry_point: String,
+    pub(crate) override_hash: [u8; 32],
+    pub(crate) runtime_checks: u8,
+}
+
+impl CompiledStageCacheKey {
+    pub(crate) fn new(
+        module_ptr: usize,
+        entry_point: String,
+        override_hash: [u8; 32],
+        runtime_checks: wgt::ShaderRuntimeChecks,
+    ) -> Self {
+        Self {
+            module_ptr,
+            entry_point,
+            override_hash,
+            runtime_checks: ShaderCacheKey::pack_runtime_checks(runtime_checks),
+        }
+    }
+}
+
+struct CompiledStageEntry {
+    weak_module: Weak<pipeline::ShaderModule>,
+    hal: Arc<CachedHalModule>,
+}
+
+pub(crate) struct CompiledStageCache {
+    entries: indexmap::IndexMap<
+        CompiledStageCacheKey,
+        CompiledStageEntry,
+        core::hash::BuildHasherDefault<rustc_hash::FxHasher>,
+    >,
+    max_entries: usize,
+}
+
+impl CompiledStageCache {
+    pub(crate) fn new(max_entries: usize) -> Self {
+        Self {
+            entries: indexmap::IndexMap::with_hasher(core::hash::BuildHasherDefault::default()),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    pub(crate) fn get(&mut self, key: &CompiledStageCacheKey) -> Option<Arc<CachedHalModule>> {
+        let idx = self.entries.get_index_of(key)?;
+        if self.entries[idx].weak_module.strong_count() == 0 {
+            return None;
+        }
+        let last = self.entries.len() - 1;
+        if idx != last {
+            self.entries.move_index(idx, last);
+        }
+        self.entries
+            .get_index(last)
+            .map(|(_, entry)| Arc::clone(&entry.hal))
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        key: CompiledStageCacheKey,
+        weak_module: Weak<pipeline::ShaderModule>,
+        hal: Arc<CachedHalModule>,
+    ) -> Vec<Box<dyn hal::DynShaderModule>> {
+        let mut evicted = Vec::new();
+        let mut i = 0;
+        while i < self.entries.len() {
+            let dead = self.entries[i].weak_module.strong_count() == 0
+                && Arc::strong_count(&self.entries[i].hal) == 1;
+            if dead {
+                if let Some((_, entry)) = self.entries.shift_remove_index(i) {
+                    if let Some(owned) = Arc::into_inner(entry.hal) {
+                        evicted.push(owned.take_raw());
+                    }
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if self.entries.len() >= self.max_entries {
+            if let Some(pos) = self
+                .entries
+                .values()
+                .position(|entry| Arc::strong_count(&entry.hal) == 1)
+            {
+                if let Some((_, entry)) = self.entries.shift_remove_index(pos) {
+                    if let Some(owned) = Arc::into_inner(entry.hal) {
+                        evicted.push(owned.take_raw());
+                    }
+                }
+            }
+        }
+        self.entries.insert(key, CompiledStageEntry { weak_module, hal });
+        evicted
+    }
+
+    pub(crate) fn drain_all(&mut self) -> Vec<Box<dyn hal::DynShaderModule>> {
+        let mut raw_modules = Vec::with_capacity(self.entries.len());
+        for (_, entry) in self.entries.drain(..) {
+            if let Some(owned) = Arc::into_inner(entry.hal) {
+                raw_modules.push(owned.take_raw());
+            }
+        }
+        raw_modules
+    }
+}
+
 /// Structure describing a logical device. Some members are internally mutable,
 /// stored behind mutexes.
 pub struct Device {
@@ -288,6 +579,9 @@ pub struct Device {
     pub(crate) tracker_indices: TrackerIndexAllocators,
     /// Pool of bind group layouts, allowing deduplication.
     pub(crate) bgl_pool: ResourcePool<bgl::EntryMap, BindGroupLayout>,
+    pub(crate) validated_shader_cache: etalon_sync::Mutex<ValidatedShaderCache>,
+    pub(crate) compiled_stage_cache: etalon_sync::Mutex<CompiledStageCache>,
+    pub(crate) default_pipeline_cache: etalon_sync::Mutex<Option<Box<dyn hal::DynPipelineCache>>>,
     pub(crate) alignments: hal::Alignments,
     pub(crate) limits: wgt::Limits,
     pub(crate) features: wgt::Features,
@@ -356,6 +650,9 @@ const _: () = {
             trackers,
             tracker_indices,
             bgl_pool,
+            validated_shader_cache,
+            compiled_stage_cache,
+            default_pipeline_cache,
             alignments,
             limits,
             features,
@@ -390,6 +687,9 @@ const _: () = {
         _check_bound(trackers);
         _check_bound(tracker_indices);
         _check_bound(bgl_pool);
+        _check_bound(validated_shader_cache);
+        _check_bound(compiled_stage_cache);
+        _check_bound(default_pipeline_cache);
         _check_bound(alignments);
         _check_bound(limits);
         _check_bound(features);
@@ -450,7 +750,15 @@ impl Drop for Device {
         if let Some(timestamp_normalizer) = self.timestamp_normalizer.take() {
             timestamp_normalizer.dispose(self.raw.as_ref());
         }
+        let cached_stages = self.compiled_stage_cache.get_mut().drain_all();
+        let default_pipeline_cache = self.default_pipeline_cache.get_mut().take();
         unsafe {
+            for stage in cached_stages {
+                self.raw.destroy_shader_module(stage);
+            }
+            if let Some(cache) = default_pipeline_cache {
+                self.raw.destroy_pipeline_cache(cache);
+            }
             self.raw.destroy_buffer(zero_buffer);
             self.raw.destroy_bind_group_layout(empty_bgl);
             self.raw
@@ -723,6 +1031,13 @@ impl Device {
                 ),
                 tracker_indices: TrackerIndexAllocators::new(),
                 bgl_pool: ResourcePool::new(),
+                validated_shader_cache: etalon_sync::Mutex::new(ValidatedShaderCache::new(
+                    MAX_VALIDATED_SHADER_CACHE_ENTRIES,
+                )),
+                compiled_stage_cache: etalon_sync::Mutex::new(CompiledStageCache::new(
+                    MAX_COMPILED_STAGE_CACHE_ENTRIES,
+                )),
+                default_pipeline_cache: etalon_sync::Mutex::new(None),
                 #[cfg(feature = "trace")]
                 trace: Mutex::new(rank::DEVICE_TRACE, trace),
                 alignments,
@@ -2655,6 +2970,88 @@ impl Device {
         shader
     }
 
+    pub(crate) fn get_cached_stage_module(
+        &self,
+        key: &CompiledStageCacheKey,
+    ) -> Option<Arc<CachedHalModule>> {
+        self.compiled_stage_cache.lock().get(key)
+    }
+
+    pub(crate) fn insert_cached_stage_module(
+        &self,
+        key: CompiledStageCacheKey,
+        weak_module: Weak<pipeline::ShaderModule>,
+        hal: Arc<CachedHalModule>,
+    ) {
+        let evicted = self
+            .compiled_stage_cache
+            .lock()
+            .insert(key, weak_module, hal);
+        for raw in evicted {
+            unsafe { self.raw().destroy_shader_module(raw) };
+        }
+    }
+
+    /// Loads or initializes the device-scoped default `ETALPLCH` pipeline cache.
+    pub fn load_default_pipeline_cache(
+        self: &Arc<Self>,
+        data: Option<&[u8]>,
+    ) -> Result<bool, pipeline::CreatePipelineCacheError> {
+        self.check_is_valid()?;
+        self.require_features(wgt::Features::PIPELINE_CACHE)?;
+        let mut loaded_from_blob = false;
+        let validated = if let Some((blob, validation_key)) =
+            data.zip(self.raw().pipeline_cache_validation_key())
+        {
+            match crate::pipeline_cache::validate_pipeline_cache(
+                blob,
+                &self.adapter.raw.info,
+                validation_key,
+            ) {
+                Ok(inner) => {
+                    loaded_from_blob = true;
+                    Some(inner)
+                }
+                Err(e) if e.was_avoidable() => return Err(e.into()),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        let cache_desc = hal::PipelineCacheDescriptor {
+            data: validated,
+            label: hal_label(Some("(etalon internal) ETALPLCH default cache"), self.instance_flags),
+        };
+        let raw = unsafe { self.raw().create_pipeline_cache(&cache_desc) }.map_err(|e| match e {
+            hal::PipelineCacheError::Device(err) => {
+                pipeline::CreatePipelineCacheError::Device(self.handle_hal_error(err))
+            }
+        })?;
+        let old = self.default_pipeline_cache.lock().replace(raw);
+        if let Some(prev) = old {
+            unsafe { self.raw().destroy_pipeline_cache(prev) };
+        }
+        Ok(loaded_from_blob)
+    }
+
+    /// Exports the device-scoped default pipeline cache prefixed with the `ETALPLCH` header.
+    pub fn get_default_pipeline_cache_data(&self) -> Option<Vec<u8>> {
+        let validation_key = self.raw().pipeline_cache_validation_key()?;
+        let guard = self.default_pipeline_cache.lock();
+        let raw = guard.as_deref()?;
+        let data = unsafe { self.raw().pipeline_cache_get_data(raw)? };
+        let header_len = crate::pipeline_cache::HEADER_LENGTH;
+        let mut out = alloc::vec![0u8; header_len + data.len()];
+        crate::pipeline_cache::add_cache_header(
+            &mut out[..header_len],
+            &data,
+            &self.adapter.raw.info,
+            validation_key,
+        );
+        out[header_len..].copy_from_slice(&data);
+        Some(out)
+    }
+
     pub(crate) fn create_shader_module_inner<'a>(
         self: &Arc<Self>,
         desc: &pipeline::ShaderModuleDescriptor<'a>,
@@ -2662,14 +3059,125 @@ impl Device {
     ) -> Result<Arc<pipeline::ShaderModule>, pipeline::CreateShaderModuleError> {
         self.check_is_valid()?;
 
+        let capabilities =
+            crate::device::features_to_prism_capabilities(self.features, self.downlevel.flags);
+        let validation_flags = prism::valid::ValidationFlags::all();
+
+        let cache_key = match &source {
+            #[cfg(feature = "wgsl")]
+            pipeline::ShaderModuleSource::Wgsl(code) => {
+                let hash = *blake3::hash(code.as_bytes()).as_bytes();
+                Some(ShaderCacheKey::new(
+                    hash,
+                    0,
+                    capabilities,
+                    validation_flags,
+                    desc.runtime_checks,
+                ))
+            }
+            #[cfg(feature = "spirv")]
+            pipeline::ShaderModuleSource::SpirV(spv, options) => {
+                let mut hasher = blake3::Hasher::new();
+                for word in spv.iter() {
+                    hasher.update(&word.to_le_bytes());
+                }
+                hasher.update(&[
+                    u8::from(options.adjust_coordinate_space),
+                    u8::from(options.strict_capabilities),
+                ]);
+                Some(ShaderCacheKey::new(
+                    *hasher.finalize().as_bytes(),
+                    1,
+                    capabilities,
+                    validation_flags,
+                    desc.runtime_checks,
+                ))
+            }
+            #[cfg(feature = "glsl")]
+            pipeline::ShaderModuleSource::Glsl(code, options) => {
+                let mut hasher = blake3::Hasher::new();
+                hasher.update(code.as_bytes());
+                hasher.update(&[options.stage as u8]);
+                hasher.update(&(options.defines.len() as u64).to_le_bytes());
+                for (k, v) in &options.defines {
+                    hasher.update(&(k.len() as u32).to_le_bytes());
+                    hasher.update(k.as_bytes());
+                    hasher.update(&(v.len() as u32).to_le_bytes());
+                    hasher.update(v.as_bytes());
+                }
+                Some(ShaderCacheKey::new(
+                    *hasher.finalize().as_bytes(),
+                    2,
+                    capabilities,
+                    validation_flags,
+                    desc.runtime_checks,
+                ))
+            }
+            pipeline::ShaderModuleSource::Prism(_) | pipeline::ShaderModuleSource::Dummy(_) => None,
+        };
+
+        if let Some(key) = cache_key {
+            if let Some(cached) = self.validated_shader_cache.lock().get(&key) {
+                for (_, var) in cached.module.global_variables.iter() {
+                    if let Some(br) = var.binding {
+                        if br.group >= self.limits.max_bind_groups {
+                            return Err(pipeline::CreateShaderModuleError::InvalidGroupIndex {
+                                bind: br,
+                                group: br.group,
+                                limit: self.limits.max_bind_groups,
+                            });
+                        }
+                    }
+                }
+                let debug_source = if self.instance_flags.contains(wgt::InstanceFlags::DEBUG) {
+                    match &source {
+                        #[cfg(feature = "wgsl")]
+                        pipeline::ShaderModuleSource::Wgsl(code) if !code.is_empty() => {
+                            Some(hal::DebugSource {
+                                file_name: Cow::Owned(
+                                    desc.label
+                                        .as_ref()
+                                        .map_or("shader".to_string(), |l| l.to_string()),
+                                ),
+                                source_code: Cow::Owned(code.to_string()),
+                            })
+                        }
+                        #[cfg(feature = "glsl")]
+                        pipeline::ShaderModuleSource::Glsl(code, _) if !code.is_empty() => {
+                            Some(hal::DebugSource {
+                                file_name: Cow::Owned(
+                                    desc.label
+                                        .as_ref()
+                                        .map_or("shader".to_string(), |l| l.to_string()),
+                                ),
+                                source_code: Cow::Owned(code.to_string()),
+                            })
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                return Ok(Arc::new(pipeline::ShaderModule {
+                    state: ResourceState::Valid(pipeline::ShaderModuleState::PrismModule {
+                        shader: hal::PrismShader {
+                            module: Cow::Owned((*cached.module).clone()),
+                            info: (*cached.info).clone(),
+                            debug_source,
+                        },
+                        runtime_checks: desc.runtime_checks,
+                    }),
+                    device: self.clone(),
+                    label: desc.label.to_string(),
+                    compilation_info: wgt::CompilationInfo::default(),
+                }));
+            }
+        }
+
         let (module, source) = match source {
             #[cfg(feature = "wgsl")]
             pipeline::ShaderModuleSource::Wgsl(code) => {
                 profiling::scope!("prism::front::wgsl::parse");
-                let capabilities = crate::device::features_to_prism_capabilities(
-                    self.features,
-                    self.downlevel.flags,
-                );
                 let mut options = prism::front::wgsl::Options::new();
                 options.capabilities = capabilities;
                 let mut frontend = prism::front::wgsl::Frontend::new_with_options(options);
@@ -2739,23 +3247,24 @@ impl Device {
                 None
             };
 
-        let info = create_validator(
-            self.features,
-            self.downlevel.flags,
-            prism::valid::ValidationFlags::all(),
-        )
-        .validate(&module)
-        .map_err(|inner| {
-            pipeline::CreateShaderModuleError::Validation(prism::error::ShaderError {
-                source,
-                label: desc.label.as_ref().map(|l| l.to_string()),
-                inner,
-            })
-        })?;
+        let info = create_validator(self.features, self.downlevel.flags, validation_flags)
+            .validate(&module)
+            .map_err(|inner| {
+                pipeline::CreateShaderModuleError::Validation(prism::error::ShaderError {
+                    source,
+                    label: desc.label.as_ref().map(|l| l.to_string()),
+                    inner,
+                })
+            })?;
 
-        // Defer creating the `etalon_hal` shader module until pipeline creation,
-        // when we can apply the pipeline's override values and validate the
-        // result.
+        if let Some(key) = cache_key {
+            let entry = Arc::new(ValidatedPrismModule {
+                module: Arc::new(module.clone().into_owned()),
+                info: Arc::new(info.clone()),
+            });
+            self.validated_shader_cache.lock().insert(key, entry);
+        }
+
         let module = pipeline::ShaderModule {
             state: ResourceState::Valid(pipeline::ShaderModuleState::PrismModule {
                 shader: hal::PrismShader {
@@ -2770,9 +3279,7 @@ impl Device {
             compilation_info: wgt::CompilationInfo::default(),
         };
 
-        let module = Arc::new(module);
-
-        Ok(module)
+        Ok(Arc::new(module))
     }
 
     /// # Safety
@@ -4667,15 +5174,28 @@ impl Device {
             None => None,
         };
 
+        let default_cache_guard = if cache.is_none() {
+            Some(self.default_pipeline_cache.lock())
+        } else {
+            None
+        };
+        let raw_cache = match cache.as_ref() {
+            Some(it) => Some(it.raw()?),
+            None => default_cache_guard
+                .as_ref()
+                .and_then(|guard| guard.as_deref()),
+        };
+
         let pipeline_desc = hal::ComputePipelineDescriptor {
             label: desc.label.to_hal(self.instance_flags),
             layout: pipeline_layout.raw()?,
             stage: compute_stage.to_hal(),
-            cache: cache.as_ref().map(|it| it.raw()).transpose()?,
+            cache: raw_cache,
         };
 
         let raw = unsafe { self.raw().create_compute_pipeline(&pipeline_desc) }
             .map_err(|error| self.handle_hal_pipeline_error(error))?;
+        drop(default_cache_guard);
         drop(compute_stage);
 
         let pipeline = pipeline::ComputePipeline {
@@ -5372,6 +5892,17 @@ impl Device {
         let is_mesh = mesh_stage.is_some();
         let has_task_shader = task_stage.is_some();
         let raw = {
+            let default_cache_guard = if cache.is_none() {
+                Some(self.default_pipeline_cache.lock())
+            } else {
+                None
+            };
+            let raw_cache = match cache.as_ref() {
+                Some(it) => Some(it.raw()?),
+                None => default_cache_guard
+                    .as_ref()
+                    .and_then(|guard| guard.as_deref()),
+            };
             let pipeline_desc = hal::RenderPipelineDescriptor {
                 label: desc.label.to_hal(self.instance_flags),
                 layout: pipeline_layout.raw()?,
@@ -5391,10 +5922,12 @@ impl Device {
                 fragment_stage: fragment_stage.as_ref().map(|stage| stage.to_hal()),
                 color_targets,
                 multiview_mask: desc.multiview_mask,
-                cache: cache.as_ref().map(|it| it.raw()).transpose()?,
+                cache: raw_cache,
             };
-            unsafe { self.raw().create_render_pipeline(&pipeline_desc) }
-                .map_err(|err| self.handle_hal_pipeline_error(err))?
+            let res = unsafe { self.raw().create_render_pipeline(&pipeline_desc) }
+                .map_err(|err| self.handle_hal_pipeline_error(err));
+            drop(default_cache_guard);
+            res?
         };
         drop((vertex_stage, task_stage, mesh_stage, fragment_stage));
 

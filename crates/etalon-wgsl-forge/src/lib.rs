@@ -7,6 +7,7 @@
 )]
 
 pub mod abi_synthesis;
+pub mod arena_passes;
 pub mod autotune;
 pub mod cache;
 pub mod certifier;
@@ -26,6 +27,7 @@ pub mod production_quality;
 pub mod routing;
 pub mod schedule;
 pub mod semantic_capsules;
+pub mod specialization_matrix;
 pub mod token_crest;
 pub mod wesl_domains;
 pub mod wesl_linker;
@@ -42,6 +44,20 @@ pub use abi_synthesis::{
     EmittedAbiBundle, ParityBackend, ParityError, ParityHarnessCase, ParityReport,
     ParityTolerance, ShaderStageFlags,
 };
+pub use arena_passes::{
+    CanonicalCacheKey, DebugMarkerScope, DebugSourceMap, DiagnosticAnnotation,
+    DiagnosticSeverity, InterpolatorPackError, InterpolatorPackOptions, InterpolatorPackPlan,
+    PackedInterpolatorFormat, PackedInterpolatorSlot, SlmAliasingError, SlmAliasingPlan,
+    SlmAllocation, SlmLifetimeInterval, SymbolId, UniformityError, UniformityLevel,
+    UniformityReport, UniformityStrategy, UniformityTransformKind, CANONICAL_HASH_SCHEMA_V1,
+    SLM_CAP_16KB, SLM_CAP_32KB,
+};
+#[cfg(feature = "prism-validate")]
+pub use arena_passes::{
+    analyze_and_lower_uniformity, analyze_and_prune_interpolators, canonical_ir_bytes,
+    compact_and_hash, compute_canonical_cache_key, compute_canonical_ir_hash, plan_slm_aliasing,
+    verify_no_nonuniform_implicit_samples,
+};
 pub use autotune::{
     generate_search_candidates, tune_with, CandidateEvaluation, CandidateFailure, CandidateResult,
     TuningConfig, TuningResult,
@@ -56,11 +72,15 @@ pub use certify::{
 };
 #[cfg(all(feature = "cuda", not(target_family = "wasm")))]
 pub use emit::{compile_cuda_to_ptx, emit_shader_ptx};
+#[cfg(feature = "prism-validate")]
+pub use emit::{lower_compacted_native, lower_entry_point_to_anvil_npu, lower_prism_module_to_anvil_npu};
 pub use emit::{
     compile_hlsl_to_spirv, compile_hlsl_to_spirv_cached, dxc_cache_key, emit_cuda_c,
     emit_cuda_kernel, emit_hlsl, emit_hlsl_wave_kernel, emit_kernel, emit_msl, emit_msl_kernel,
     emit_shader, emit_wgsl, emit_wgsl_kernel, matmul_tc_f16_16x16_wgsl, matmul_tc_i8_16x16x32_wgsl,
-    matmul_tc_wgsl, matmul_tc_wgsl_tiled, should_use_coopmat, CoopMatShape, GeneratedShader,
+    matmul_tc_wgsl, matmul_tc_wgsl_tiled, should_use_coopmat, AnvilNpuGraph, CoopMatShape,
+    GeneratedShader, NativeArtifact, NativeEmitResult, NativeFastPathError, NativeLoweringStats,
+    NativeTarget, NpuCapabilities, NpuDtype, NpuLoweringError, NpuOpKind, NpuOpNode, NpuTensorDesc,
     TargetBackend, DXC_CACHE_SCHEMA_V2, MATMUL_TC_TILED_ENTRY, TILE, WGPU_COOPMAT_BLOCKED,
 };
 pub use ir::{
@@ -77,6 +97,9 @@ pub use routing::{
     RoutePreference, RouteReason, RoutedShader,
 };
 pub use schedule::{AdapterConstraints, Schedule, ScheduleSpace, TileConfig, WorkgroupSize};
+pub use specialization_matrix::{
+    CompiledVariant, DispatchAction, SpecializationDelta, SpecializationMatrix, SpecializationTier,
+};
 #[cfg(feature = "prism-validate")]
 pub use wesl_linker::{
     validate_linked_multi_backend, GlslEntryPointOutput, MultiBackendValidationConfig,

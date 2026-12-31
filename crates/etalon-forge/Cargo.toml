@@ -1,0 +1,27 @@
+[package]
+name = "etalon-forge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+description = "Canonical Etalon Forge facade re-exporting etalon-wgsl-forge arena passes, native emitters, and specialization matrix"
+
+[features]
+default = ["std", "wgsl", "prism-validate"]
+std = ["etalon-wgsl-forge/std"]
+wgsl = ["etalon-wgsl-forge/wgsl"]
+prism-validate = ["etalon-wgsl-forge/prism-validate"]
+dxc = ["etalon-wgsl-forge/dxc"]
+cuda = ["etalon-wgsl-forge/cuda"]
+runtime = ["etalon-wgsl-forge/runtime"]
+gpu-runtime = ["etalon-wgsl-forge/gpu-runtime"]
+gpu-native-dx12 = ["etalon-wgsl-forge/gpu-native-dx12"]
+
+[dependencies]
+etalon-wgsl-forge = { workspace = true }
+
+[lints]
+workspace = true
