@@ -7,6 +7,7 @@
 )]
 
 pub mod abi_synthesis;
+pub mod anvil_profile;
 pub mod arena_passes;
 pub mod autotune;
 pub mod cache;
@@ -14,6 +15,7 @@ pub mod certifier;
 pub mod certify;
 pub mod certified_wesl_graph;
 pub mod cuda_exec_owner;
+pub mod egraph;
 pub mod emit;
 pub mod fx_schema_layout;
 pub mod geometry_specs;
@@ -43,6 +45,10 @@ pub use abi_synthesis::{
     AbiSynthesisError, BindGroupLayoutDesc, BindGroupLayoutEntryDesc, BindingTypeDesc,
     EmittedAbiBundle, ParityBackend, ParityError, ParityHarnessCase, ParityReport,
     ParityTolerance, ShaderStageFlags,
+};
+pub use anvil_profile::{
+    AnvilCapabilityProfile, InstructionWeightBudget, InstructionWeightDecision, LoweringFallback,
+    MAX_L1_ICACHE_BYTES, MIN_L1_ICACHE_BYTES,
 };
 pub use arena_passes::{
     CanonicalCacheKey, DebugMarkerScope, DebugSourceMap, DiagnosticAnnotation,
@@ -74,6 +80,11 @@ pub use certify::{
 pub use emit::{compile_cuda_to_ptx, emit_shader_ptx};
 #[cfg(feature = "prism-validate")]
 pub use emit::{lower_compacted_native, lower_entry_point_to_anvil_npu, lower_prism_module_to_anvil_npu};
+pub use egraph::{
+    optimize_with_egraph, CanonicalDag, DagBuilder, EClassId, EConst, EGraphArena, EGraphConfig,
+    EGraphLimits, EGraphReport, EGraphStopReason, ENode, ExtractedOp, ExtractionCost,
+    RewriteLegality,
+};
 pub use emit::{
     compile_hlsl_to_spirv, compile_hlsl_to_spirv_cached, dxc_cache_key, emit_cuda_c,
     emit_cuda_kernel, emit_hlsl, emit_hlsl_wave_kernel, emit_kernel, emit_msl, emit_msl_kernel,
@@ -92,6 +103,7 @@ pub use ir_builtins::BuiltinKernel;
 #[cfg(feature = "prism-validate")]
 pub use layout_verifier::verify_wgsl_struct_layout;
 pub use layout_verifier::{LayoutMismatchError, VerifiedFieldLayout, VerifiedStructLayout};
+pub use production_ir::contract::{CoordFrame, PhysicalUnit, SiExponents};
 pub use routing::{
     emit_routed_shader, CudaRouteSupport, CudaUnavailableReason, RouteCapabilities,
     RoutePreference, RouteReason, RoutedShader,
