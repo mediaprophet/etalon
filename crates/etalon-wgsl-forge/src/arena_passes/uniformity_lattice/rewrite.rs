@@ -204,13 +204,13 @@ fn lower_nested_blk(
     blk: &prism::Block,
     func: &mut prism::Function,
     levels: &[UniformityLevel],
-    mut cur: UniformityLevel,
+    ctrl: UniformityLevel,
     fn_idx: usize,
     fn_kill: &BTreeMap<usize, UniformityLevel>,
     rewritten: &mut Vec<UniformityTransformKind>,
-) -> ExitUniformity {
+) -> (ExitUniformity, UniformityLevel) {
     let g = |x: ExprH| levels.get(x.index()).copied().unwrap_or(UniformityLevel::Varying);
-    let mut exit = ExitUniformity::default();
+    let (mut exit, mut taint, mut cur) = (ExitUniformity::default(), UniformityLevel::Uniform, ctrl);
     for st in blk.iter() {
         match st {
             prism::Statement::Emit(r) if !cur.is_uniform() => for h in r.clone() {
@@ -220,50 +220,50 @@ fn lower_nested_blk(
                 }
             },
             prism::Statement::Block(i) => {
-                let ex = lower_nested_blk(i, func, levels, cur, fn_idx, fn_kill, rewritten);
-                exit = exit.join(ex);
-                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, ex.cont)) { cur = cur.join(t); }
+                let (ex, ti) = lower_nested_blk(i, func, levels, cur, fn_idx, fn_kill, rewritten);
+                exit = exit.join(ex); taint = taint.join(ti);
+                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, ex.cont)) { taint = taint.join(t); }
+                cur = ctrl.join(taint);
             }
             prism::Statement::If { condition, accept, reject } => {
                 let nc = cur.join(g(*condition));
-                let ex = lower_nested_blk(accept, func, levels, nc, fn_idx, fn_kill, rewritten)
-                    .join(lower_nested_blk(reject, func, levels, nc, fn_idx, fn_kill, rewritten));
-                exit = exit.join(ex);
-                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, ex.cont)) { cur = cur.join(t); }
+                let (ea, ta) = lower_nested_blk(accept, func, levels, nc, fn_idx, fn_kill, rewritten);
+                let (er, tr) = lower_nested_blk(reject, func, levels, nc, fn_idx, fn_kill, rewritten);
+                let ex = ea.join(er); exit = exit.join(ex); taint = taint.join(ta).join(tr);
+                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, ex.cont)) { taint = taint.join(t); }
+                cur = ctrl.join(taint);
             }
             prism::Statement::Switch { selector, cases } => {
                 let nc = cur.join(g(*selector));
-                let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+                let (mut ex, mut fall_taint, mut sw_taint) = (ExitUniformity::default(), UniformityLevel::Uniform, UniformityLevel::Uniform);
                 for c in cases {
-                    let ec = lower_nested_blk(&c.body, func, levels, nc.join(fall_taint), fn_idx, fn_kill, rewritten);
-                    ex = ex.join(ec);
-                    fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+                    let (ec, tc) = lower_nested_blk(&c.body, func, levels, nc.join(fall_taint), fn_idx, fn_kill, rewritten);
+                    ex = ex.join(ec); sw_taint = sw_taint.join(tc);
+                    fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint.join(tc), |t| fall_taint.join(tc).join(t)) } else { UniformityLevel::Uniform };
                 }
-                exit = exit.join(ExitUniformity { brk: None, ..ex });
-                if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { cur = cur.join(t); }
+                exit = exit.join(ExitUniformity { brk: None, ..ex }); taint = taint.join(sw_taint);
+                if let Some(t) = join_opt(ex.non_loop_exit(), ex.cont) { taint = taint.join(t); }
+                cur = ctrl.join(taint);
             }
             prism::Statement::Loop { body, continuing, break_if } => {
                 let (hdr, cont_c, lex) = loop_uniformity_header(body, continuing, *break_if, levels, cur, fn_kill);
-                let ex = lower_nested_blk(body, func, levels, hdr, fn_idx, fn_kill, rewritten)
-                    .join(lower_nested_blk(continuing, func, levels, cont_c, fn_idx, fn_kill, rewritten));
+                let ex = lower_nested_blk(body, func, levels, hdr, fn_idx, fn_kill, rewritten).0
+                    .join(lower_nested_blk(continuing, func, levels, cont_c, fn_idx, fn_kill, rewritten).0);
                 exit = exit.join(ex.without_loop());
-                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)) { cur = cur.join(t); }
+                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)) { taint = taint.join(t); }
+                cur = ctrl.join(taint);
             }
-            prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); }
-            prism::Statement::Kill => { exit.kill = join_opt(exit.kill, Some(cur)); }
-            prism::Statement::Break => { exit.brk = join_opt(exit.brk, Some(cur)); }
-            prism::Statement::Continue => { exit.cont = join_opt(exit.cont, Some(cur)); }
-            prism::Statement::Call { function, .. } => {
-                if let Some(&kl) = fn_kill.get(&function.index()) {
-                    let t = cur.join(kl);
-                    exit.kill = join_opt(exit.kill, Some(t));
-                    cur = cur.join(t);
-                }
-            }
+            prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); taint = taint.join(cur); }
+            prism::Statement::Kill => { exit.kill = join_opt(exit.kill, Some(cur)); taint = taint.join(cur); }
+            prism::Statement::Break => { exit.brk = join_opt(exit.brk, Some(cur)); taint = taint.join(cur); }
+            prism::Statement::Continue => { exit.cont = join_opt(exit.cont, Some(cur)); taint = taint.join(cur); }
+            prism::Statement::Call { function, .. } => if let Some(&kl) = fn_kill.get(&function.index()) {
+                let t = cur.join(kl); exit.kill = join_opt(exit.kill, Some(t)); taint = taint.join(t); cur = ctrl.join(taint);
+            },
             _ => {}
         }
     }
-    exit
+    (exit, taint)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -296,18 +296,22 @@ pub(crate) fn rewrite_fn(
         let (post_taint, bctrl) = match &stmt {
             prism::Statement::If { condition, accept, reject } => {
                 let nc = ctrl.join(g(*condition));
-                let ex = block_exit_uniformity(accept, levels, nc, fn_kill).join(block_exit_uniformity(reject, levels, nc, fn_kill));
-                (join_opt(ex.non_loop_exit(), join_opt(ex.brk, ex.cont)), nc)
+                let (ea, ta) = block_exit_uniformity(accept, levels, nc, fn_kill);
+                let (er, tr) = block_exit_uniformity(reject, levels, nc, fn_kill);
+                let ex = ea.join(er);
+                let t = join_opt(ex.non_loop_exit(), join_opt(ex.brk, ex.cont)).map_or(ta.join(tr), |x| ta.join(tr).join(x));
+                (Some(t), nc)
             }
             prism::Statement::Switch { selector, cases } => {
                 let nc = ctrl.join(g(*selector));
-                let (mut ex, mut fall_taint) = (ExitUniformity::default(), UniformityLevel::Uniform);
+                let (mut ex, mut fall_taint, mut sw_taint) = (ExitUniformity::default(), UniformityLevel::Uniform, UniformityLevel::Uniform);
                 for c in cases {
-                    let ec = block_exit_uniformity(&c.body, levels, nc.join(fall_taint), fn_kill);
-                    ex = ex.join(ec);
-                    fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint, |t| fall_taint.join(t)) } else { UniformityLevel::Uniform };
+                    let (ec, tc) = block_exit_uniformity(&c.body, levels, nc.join(fall_taint), fn_kill);
+                    ex = ex.join(ec); sw_taint = sw_taint.join(tc);
+                    fall_taint = if c.fall_through { join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont)).map_or(fall_taint.join(tc), |t| fall_taint.join(tc).join(t)) } else { UniformityLevel::Uniform };
                 }
-                (join_opt(ex.non_loop_exit(), ex.cont), nc)
+                let t = join_opt(ex.non_loop_exit(), ex.cont).map_or(sw_taint, |x| sw_taint.join(x));
+                (Some(t), nc)
             }
             prism::Statement::Loop { body, continuing, break_if } => {
                 let (hdr, _, ex) = loop_uniformity_header(body, continuing, *break_if, levels, ctrl, fn_kill);
@@ -372,10 +376,10 @@ pub(crate) fn rewrite_fn(
                 prism::Statement::Switch { cases, .. } => {
                     let mut fall_taint = UniformityLevel::Uniform;
                     for c in cases {
-                        let ec = lower_nested_blk(&c.body, func, levels, bctrl.join(fall_taint), fn_idx, fn_kill, rewritten);
+                        let (ec, tc) = lower_nested_blk(&c.body, func, levels, bctrl.join(fall_taint), fn_idx, fn_kill, rewritten);
                         fall_taint = if c.fall_through {
                             join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont))
-                                .map_or(fall_taint, |t| fall_taint.join(t))
+                                .map_or(fall_taint.join(tc), |t| fall_taint.join(tc).join(t))
                         } else {
                             UniformityLevel::Uniform
                         };
