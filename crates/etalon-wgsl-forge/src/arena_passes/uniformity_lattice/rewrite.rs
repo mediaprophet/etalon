@@ -250,7 +250,7 @@ fn lower_nested_blk(
                 let ex = lower_nested_blk(body, func, levels, hdr, fn_idx, fn_kill, rewritten).0
                     .join(lower_nested_blk(continuing, func, levels, cont_c, fn_idx, fn_kill, rewritten).0);
                 exit = exit.join(ex.without_loop());
-                if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)) { taint = taint.join(t); }
+                taint = taint.join(join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)).unwrap_or(hdr));
                 cur = ctrl.join(taint);
             }
             prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); taint = taint.join(cur); }
@@ -315,7 +315,7 @@ pub(crate) fn rewrite_fn(
             }
             prism::Statement::Loop { body, continuing, break_if } => {
                 let (hdr, _, ex) = loop_uniformity_header(body, continuing, *break_if, levels, ctrl, fn_kill);
-                (join_opt(ex.non_loop_exit(), ex.brk), hdr)
+                (Some(join_opt(ex.non_loop_exit(), ex.brk).unwrap_or(hdr)), hdr)
             }
             _ => (None, ctrl),
         };

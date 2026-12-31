@@ -164,9 +164,9 @@ pub(crate) fn block_exit_uniformity(b: &prism::Block, lvls: &[UniformityLevel], 
             cur = ctrl.join(taint);
         }
         prism::Statement::Loop { body, continuing, break_if } => {
-            let (_, _, ex) = loop_uniformity_header(body, continuing, *break_if, lvls, cur, fn_kill);
+            let (hdr, _, ex) = loop_uniformity_header(body, continuing, *break_if, lvls, cur, fn_kill);
             exit = exit.join(ex.without_loop());
-            if let Some(t) = join_opt(ex.non_loop_exit(), ex.brk) { taint = taint.join(t); }
+            taint = taint.join(join_opt(ex.non_loop_exit(), ex.brk).unwrap_or(hdr));
             cur = ctrl.join(taint);
         }
         prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); taint = taint.join(cur); }
@@ -269,7 +269,7 @@ pub(crate) fn solve_uniformity(
                     let ex = walk(body, hdr, f, lvls, locs, div, fn_kill).0
                         .join(walk(continuing, cont_c, f, lvls, locs, div, fn_kill).0);
                     exit = exit.join(ex.without_loop());
-                    if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)) { taint = taint.join(t); }
+                    taint = taint.join(join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)).unwrap_or(hdr));
                     cur = ctrl.join(taint);
                 }
                 prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); taint = taint.join(cur); }
@@ -346,7 +346,7 @@ fn compute_transitive_fn_ctrl(
                     let (eb, _, cb) = walk_calls(body, hdr, lvls, fn_kill, out);
                     let (ec, _, cc) = walk_calls(continuing, cont_c, lvls, fn_kill, out);
                     let ex = eb.join(ec); ch |= cb | cc; exit = exit.join(ex.without_loop());
-                    if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)) { taint = taint.join(t); }
+                    taint = taint.join(join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)).unwrap_or(hdr));
                     cur = ctrl.join(taint);
                 }
                 prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); taint = taint.join(cur); }
@@ -453,7 +453,7 @@ pub fn verify_no_nonuniform_implicit_samples(module: &prism::Module) -> Result<(
                     let (hdr, cont_c, lex) = loop_uniformity_header(body, continuing, *break_if, lvls, cur, fn_kill);
                     let ex = check(body, f, lvls, hdr, fn_idx, fn_kill)?.0.join(check(continuing, f, lvls, cont_c, fn_idx, fn_kill)?.0);
                     exit = exit.join(ex.without_loop());
-                    if let Some(t) = join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)) { taint = taint.join(t); }
+                    taint = taint.join(join_opt(ex.non_loop_exit(), join_opt(ex.brk, lex.brk)).unwrap_or(hdr));
                     cur = ctrl.join(taint);
                 }
                 prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); taint = taint.join(cur); }
