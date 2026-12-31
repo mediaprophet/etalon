@@ -369,9 +369,18 @@ pub(crate) fn rewrite_fn(
                     let _ = lower_nested_blk(accept, func, levels, bctrl, fn_idx, fn_kill, rewritten);
                     let _ = lower_nested_blk(reject, func, levels, bctrl, fn_idx, fn_kill, rewritten);
                 }
-                prism::Statement::Switch { cases, .. } => for c in cases {
-                    let _ = lower_nested_blk(&c.body, func, levels, bctrl, fn_idx, fn_kill, rewritten);
-                },
+                prism::Statement::Switch { cases, .. } => {
+                    let mut fall_taint = UniformityLevel::Uniform;
+                    for c in cases {
+                        let ec = lower_nested_blk(&c.body, func, levels, bctrl.join(fall_taint), fn_idx, fn_kill, rewritten);
+                        fall_taint = if c.fall_through {
+                            join_opt(ec.non_loop_exit(), join_opt(ec.brk, ec.cont))
+                                .map_or(fall_taint, |t| fall_taint.join(t))
+                        } else {
+                            UniformityLevel::Uniform
+                        };
+                    }
+                }
                 prism::Statement::Loop { body, continuing, .. } => {
                     let _ = lower_nested_blk(body, func, levels, bctrl, fn_idx, fn_kill, rewritten);
                     let _ = lower_nested_blk(continuing, func, levels, bctrl, fn_idx, fn_kill, rewritten);
@@ -383,4 +392,77 @@ pub(crate) fn rewrite_fn(
         new_stmts.push(stmt);
     }
     func.body = prism::Block::from_vec(new_stmts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_and_lower_uniformity, verify_no_nonuniform_implicit_samples, UniformityStrategy};
+
+    #[cfg(feature = "prism-validate")]
+    #[test]
+    fn uniform_switch_fallthrough_divergent_exit_lowers_default_sample() {
+        let mut module = prism::Module::default();
+        let f32_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Scalar(prism::Scalar::F32) }, prism::Span::UNDEFINED);
+        let u32_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Scalar(prism::Scalar::U32) }, prism::Span::UNDEFINED);
+        let vec2_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Vector { size: prism::VectorSize::Bi, scalar: prism::Scalar::F32 } }, prism::Span::UNDEFINED);
+        let vec4_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Vector { size: prism::VectorSize::Quad, scalar: prism::Scalar::F32 } }, prism::Span::UNDEFINED);
+        let img_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Image { dim: prism::ImageDimension::D2, arrayed: false, class: prism::ImageClass::Sampled { kind: prism::ScalarKind::Float, multi: false } } }, prism::Span::UNDEFINED);
+        let samp_ty = module.types.insert(prism::Type { name: None, inner: prism::TypeInner::Sampler { comparison: false } }, prism::Span::UNDEFINED);
+
+        let sel_gv = module.global_variables.append(prism::GlobalVariable { name: Some("sel".into()), space: prism::AddressSpace::Uniform, binding: Some(prism::ResourceBinding { group: 0, binding: 0 }), ty: u32_ty, init: None, memory_decorations: prism::MemoryDecorations::empty() }, prism::Span::UNDEFINED);
+        let tex_gv = module.global_variables.append(prism::GlobalVariable { name: Some("tex".into()), space: prism::AddressSpace::Handle, binding: Some(prism::ResourceBinding { group: 0, binding: 1 }), ty: img_ty, init: None, memory_decorations: prism::MemoryDecorations::empty() }, prism::Span::UNDEFINED);
+        let samp_gv = module.global_variables.append(prism::GlobalVariable { name: Some("samp".into()), space: prism::AddressSpace::Handle, binding: Some(prism::ResourceBinding { group: 0, binding: 2 }), ty: samp_ty, init: None, memory_decorations: prism::MemoryDecorations::empty() }, prism::Span::UNDEFINED);
+
+        let mut func = prism::Function {
+            name: Some("fs_main".into()),
+            arguments: vec![prism::FunctionArgument { name: Some("uv".into()), ty: vec2_ty, binding: Some(prism::Binding::Location { location: 0, interpolation: Some(prism::Interpolation::Perspective), sampling: None, blend_src: None, per_primitive: false }) }],
+            result: Some(prism::FunctionResult { ty: vec4_ty, binding: Some(prism::Binding::Location { location: 0, interpolation: None, sampling: None, blend_src: None, per_primitive: false }) }),
+            ..Default::default()
+        };
+        let out_lv = func.local_variables.append(prism::LocalVariable { name: Some("out_c".into()), ty: vec4_ty, init: None }, prism::Span::UNDEFINED);
+        let sel_ptr = func.expressions.append(prism::Expression::GlobalVariable(sel_gv), prism::Span::UNDEFINED);
+        let tex_e = func.expressions.append(prism::Expression::GlobalVariable(tex_gv), prism::Span::UNDEFINED);
+        let samp_e = func.expressions.append(prism::Expression::GlobalVariable(samp_gv), prism::Span::UNDEFINED);
+        let uv_e = func.expressions.append(prism::Expression::FunctionArgument(0), prism::Span::UNDEFINED);
+        let out_ptr = func.expressions.append(prism::Expression::LocalVariable(out_lv), prism::Span::UNDEFINED);
+        let half = func.expressions.append(prism::Expression::Literal(prism::Literal::F32(0.5)), prism::Span::UNDEFINED);
+        let sel_val = func.expressions.append(prism::Expression::Load { pointer: sel_ptr }, prism::Span::UNDEFINED);
+        let uv_x = func.expressions.append(prism::Expression::AccessIndex { base: uv_e, index: 0 }, prism::Span::UNDEFINED);
+        let cond = func.expressions.append(prism::Expression::Binary { op: prism::BinaryOperator::Greater, left: uv_x, right: half }, prism::Span::UNDEFINED);
+        let sample = func.expressions.append(prism::Expression::ImageSample { image: tex_e, sampler: samp_e, gather: None, coordinate: uv_e, array_index: None, offset: None, level: prism::SampleLevel::Auto, depth_ref: None, clamp_to_edge: false }, prism::Span::UNDEFINED);
+        let loaded_out = func.expressions.append(prism::Expression::Load { pointer: out_ptr }, prism::Span::UNDEFINED);
+        let _ = f32_ty;
+
+        let mut case0_body = prism::Block::new();
+        case0_body.push(prism::Statement::Emit(prism::Range::new_from_bounds(uv_x, cond)), prism::Span::UNDEFINED);
+        let mut kill_blk = prism::Block::new();
+        kill_blk.push(prism::Statement::Kill, prism::Span::UNDEFINED);
+        case0_body.push(prism::Statement::If { condition: cond, accept: kill_blk, reject: prism::Block::new() }, prism::Span::UNDEFINED);
+
+        let mut def_body = prism::Block::new();
+        def_body.push(prism::Statement::Emit(prism::Range::new_from_bounds(sample, sample)), prism::Span::UNDEFINED);
+        def_body.push(prism::Statement::Store { pointer: out_ptr, value: sample }, prism::Span::UNDEFINED);
+
+        func.body.push(prism::Statement::Emit(prism::Range::new_from_bounds(sel_val, sel_val)), prism::Span::UNDEFINED);
+        func.body.push(prism::Statement::Switch {
+            selector: sel_val,
+            cases: vec![
+                prism::SwitchCase { value: prism::SwitchValue::U32(0), body: case0_body, fall_through: true },
+                prism::SwitchCase { value: prism::SwitchValue::Default, body: def_body, fall_through: false },
+            ],
+        }, prism::Span::UNDEFINED);
+        func.body.push(prism::Statement::Emit(prism::Range::new_from_bounds(loaded_out, loaded_out)), prism::Span::UNDEFINED);
+        func.body.push(prism::Statement::Return { value: Some(loaded_out) }, prism::Span::UNDEFINED);
+
+        module.entry_points.push(prism::EntryPoint {
+            name: "fs_main".into(), stage: prism::ShaderStage::Fragment, function: func,
+            workgroup_size: [0; 3], workgroup_size_overrides: None, early_depth_test: None,
+            mesh_info: None, task_payload: None, incoming_ray_payload: None,
+        });
+
+        let report = analyze_and_lower_uniformity(&mut module, UniformityStrategy::HoistDerivativesToSampleGrad).unwrap();
+        assert!(!report.rewritten_samples.is_empty());
+        verify_no_nonuniform_implicit_samples(&module).unwrap();
+        prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&module).unwrap();
+    }
 }
