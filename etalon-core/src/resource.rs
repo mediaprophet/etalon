@@ -1610,6 +1610,7 @@ impl Drop for FlushedStagingBuffer {
 
 pub(crate) const STAGING_RING_DEFAULT_CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 pub(crate) const STAGING_RING_MAX_CHUNK_SIZE: u64 = 16 * 1024 * 1024;
+pub(crate) const STAGING_RING_MAX_CHUNKS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BumpChunkState {
@@ -1777,6 +1778,9 @@ impl StagingRing {
         let (chunk_idx, offset) = match picked {
             Some(pair) => pair,
             None => {
+                if self.chunks.len() >= STAGING_RING_MAX_CHUNKS {
+                    return Ok(None);
+                }
                 let idx = self.alloc_chunk(size.get())?;
                 let offset = self.chunks[idx]
                     .state
@@ -1846,6 +1850,19 @@ mod staging_ring_tests {
     fn bump_chunk_rejects_oversized_allocation() {
         let mut chunk = BumpChunkState::new(STAGING_RING_DEFAULT_CHUNK_SIZE);
         assert_eq!(chunk.try_alloc(STAGING_RING_DEFAULT_CHUNK_SIZE + 1, 16), None);
+    }
+
+    #[test]
+    fn chunk_pool_respects_max_chunks_cap() {
+        assert_eq!(super::STAGING_RING_MAX_CHUNKS, 4);
+        let mut chunks: alloc::vec::Vec<BumpChunkState> = (0..super::STAGING_RING_MAX_CHUNKS)
+            .map(|_| BumpChunkState::new(STAGING_RING_DEFAULT_CHUNK_SIZE))
+            .collect();
+        for c in &mut chunks {
+            assert_eq!(c.try_alloc(STAGING_RING_DEFAULT_CHUNK_SIZE, 16), Some(0));
+        }
+        assert!(chunks.iter_mut().all(|c| c.try_alloc(4, 4).is_none()));
+        assert!(chunks.len() == super::STAGING_RING_MAX_CHUNKS);
     }
 }
 

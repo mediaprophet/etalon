@@ -909,6 +909,7 @@ impl Queue {
         self.validate_write_buffer_impl(buffer.as_ref(), buffer_offset, data_size.get())?;
 
         let snatch_guard = self.device.snatchable_lock.read();
+        let dst_raw = buffer.try_raw(&snatch_guard)?;
         let mut pending_writes = self.pending_writes.lock();
 
         let ring_alloc = pending_writes
@@ -917,7 +918,6 @@ impl Queue {
             .write_bytes(data, wgt::COPY_BUFFER_ALIGNMENT)?;
 
         if let Some(alloc) = ring_alloc {
-            let dst_raw = buffer.try_raw(&snatch_guard)?;
             let transition = {
                 let mut trackers = self.device.trackers.lock();
                 trackers

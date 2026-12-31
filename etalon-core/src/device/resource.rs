@@ -388,22 +388,22 @@ mod validated_shader_cache_tests {
     }
 }
 
-pub(crate) struct CachedHalModule {
-    raw: ManuallyDrop<Box<dyn hal::DynShaderModule>>,
+pub(crate) struct CachedHalModule<T = Box<dyn hal::DynShaderModule>> {
+    raw: ManuallyDrop<T>,
 }
 
-impl CachedHalModule {
-    pub(crate) fn new(raw: Box<dyn hal::DynShaderModule>) -> Self {
+impl<T> CachedHalModule<T> {
+    pub(crate) fn new(raw: T) -> Self {
         Self {
             raw: ManuallyDrop::new(raw),
         }
     }
 
-    pub(crate) fn raw(&self) -> &dyn hal::DynShaderModule {
-        self.raw.as_ref()
+    pub(crate) fn raw(&self) -> &T {
+        &self.raw
     }
 
-    fn take_raw(mut self) -> Box<dyn hal::DynShaderModule> {
+    fn take_raw(mut self) -> T {
         // SAFETY: `self` is consumed immediately and forgotten via `mem::forget`.
         let raw = unsafe { ManuallyDrop::take(&mut self.raw) };
         mem::forget(self);
@@ -411,7 +411,7 @@ impl CachedHalModule {
     }
 }
 
-impl Drop for CachedHalModule {
+impl<T> Drop for CachedHalModule<T> {
     fn drop(&mut self) {
         debug_assert!(false, "CachedHalModule must be destroyed via Device::raw()");
     }
@@ -420,6 +420,7 @@ impl Drop for CachedHalModule {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct CompiledStageCacheKey {
     pub(crate) module_ptr: usize,
+    pub(crate) stage: wgt::ShaderStages,
     pub(crate) entry_point: String,
     pub(crate) override_hash: [u8; 32],
     pub(crate) runtime_checks: u8,
@@ -428,12 +429,14 @@ pub(crate) struct CompiledStageCacheKey {
 impl CompiledStageCacheKey {
     pub(crate) fn new(
         module_ptr: usize,
+        stage: wgt::ShaderStages,
         entry_point: String,
         override_hash: [u8; 32],
         runtime_checks: wgt::ShaderRuntimeChecks,
     ) -> Self {
         Self {
             module_ptr,
+            stage,
             entry_point,
             override_hash,
             runtime_checks: ShaderCacheKey::pack_runtime_checks(runtime_checks),
@@ -441,29 +444,31 @@ impl CompiledStageCacheKey {
     }
 }
 
-struct CompiledStageEntry {
+struct CompiledStageEntry<T = Box<dyn hal::DynShaderModule>> {
     weak_module: Weak<pipeline::ShaderModule>,
-    hal: Arc<CachedHalModule>,
+    hal: Arc<CachedHalModule<T>>,
 }
 
-pub(crate) struct CompiledStageCache {
+pub(crate) struct CompiledStageCache<T = Box<dyn hal::DynShaderModule>> {
     entries: indexmap::IndexMap<
         CompiledStageCacheKey,
-        CompiledStageEntry,
+        CompiledStageEntry<T>,
         core::hash::BuildHasherDefault<rustc_hash::FxHasher>,
     >,
+    pending_destroy: Vec<Arc<CachedHalModule<T>>>,
     max_entries: usize,
 }
 
-impl CompiledStageCache {
+impl<T> CompiledStageCache<T> {
     pub(crate) fn new(max_entries: usize) -> Self {
         Self {
             entries: indexmap::IndexMap::with_hasher(core::hash::BuildHasherDefault::default()),
+            pending_destroy: Vec::new(),
             max_entries: max_entries.max(1),
         }
     }
 
-    pub(crate) fn get(&mut self, key: &CompiledStageCacheKey) -> Option<Arc<CachedHalModule>> {
+    pub(crate) fn get(&mut self, key: &CompiledStageCacheKey) -> Option<Arc<CachedHalModule<T>>> {
         let idx = self.entries.get_index_of(key)?;
         if self.entries[idx].weak_module.strong_count() == 0 {
             return None;
@@ -477,13 +482,28 @@ impl CompiledStageCache {
             .map(|(_, entry)| Arc::clone(&entry.hal))
     }
 
-    pub(crate) fn insert(
+    fn reap_pending(&mut self, evicted: &mut Vec<T>) {
+        let mut i = 0;
+        while i < self.pending_destroy.len() {
+            if Arc::strong_count(&self.pending_destroy[i]) == 1 {
+                let hal = self.pending_destroy.swap_remove(i);
+                if let Some(owned) = Arc::into_inner(hal) {
+                    evicted.push(owned.take_raw());
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    pub(crate) fn insert_or_defer(
         &mut self,
         key: CompiledStageCacheKey,
         weak_module: Weak<pipeline::ShaderModule>,
-        hal: Arc<CachedHalModule>,
-    ) -> Vec<Box<dyn hal::DynShaderModule>> {
+        hal: Arc<CachedHalModule<T>>,
+    ) -> Vec<T> {
         let mut evicted = Vec::new();
+        self.reap_pending(&mut evicted);
         let mut i = 0;
         while i < self.entries.len() {
             let dead = self.entries[i].weak_module.strong_count() == 0
@@ -498,7 +518,19 @@ impl CompiledStageCache {
             }
             i += 1;
         }
-        if self.entries.len() >= self.max_entries {
+        if let Some(displaced) = self
+            .entries
+            .insert(key, CompiledStageEntry { weak_module, hal })
+        {
+            if Arc::strong_count(&displaced.hal) == 1 {
+                if let Some(owned) = Arc::into_inner(displaced.hal) {
+                    evicted.push(owned.take_raw());
+                }
+            } else {
+                self.pending_destroy.push(displaced.hal);
+            }
+        }
+        while self.entries.len() > self.max_entries {
             if let Some(pos) = self
                 .entries
                 .values()
@@ -509,20 +541,47 @@ impl CompiledStageCache {
                         evicted.push(owned.take_raw());
                     }
                 }
+            } else {
+                break;
             }
         }
-        self.entries.insert(key, CompiledStageEntry { weak_module, hal });
         evicted
     }
 
-    pub(crate) fn drain_all(&mut self) -> Vec<Box<dyn hal::DynShaderModule>> {
-        let mut raw_modules = Vec::with_capacity(self.entries.len());
+    pub(crate) fn drain_all(&mut self) -> Vec<T> {
+        let mut raw_modules = Vec::with_capacity(self.entries.len() + self.pending_destroy.len());
         for (_, entry) in self.entries.drain(..) {
             if let Some(owned) = Arc::into_inner(entry.hal) {
                 raw_modules.push(owned.take_raw());
             }
         }
+        for hal in self.pending_destroy.drain(..) {
+            if let Some(owned) = Arc::into_inner(hal) {
+                raw_modules.push(owned.take_raw());
+            }
+        }
         raw_modules
+    }
+}
+
+#[cfg(test)]
+mod compiled_stage_cache_tests {
+    use super::*;
+
+    #[test]
+    fn stage_cache_separates_stages_and_displaces_on_overwrite() {
+        let rc = wgt::ShaderRuntimeChecks::default();
+        let k_vert = CompiledStageCacheKey::new(1, wgt::ShaderStages::VERTEX, "main".into(), [0; 32], rc);
+        let k_frag = CompiledStageCacheKey::new(1, wgt::ShaderStages::FRAGMENT, "main".into(), [0; 32], rc);
+        assert_ne!(k_vert, k_frag);
+
+        let mut cache = CompiledStageCache::<u32>::new(4);
+        let evicted0 = cache.insert_or_defer(k_vert.clone(), Weak::new(), Arc::new(CachedHalModule::new(10)));
+        assert!(evicted0.is_empty());
+        let evicted1 = cache.insert_or_defer(k_vert, Weak::new(), Arc::new(CachedHalModule::new(20)));
+        assert_eq!(evicted1, alloc::vec![10]);
+        let drained = cache.drain_all();
+        assert_eq!(drained, alloc::vec![20]);
     }
 }
 
@@ -2986,7 +3045,7 @@ impl Device {
         let evicted = self
             .compiled_stage_cache
             .lock()
-            .insert(key, weak_module, hal);
+            .insert_or_defer(key, weak_module, hal);
         for raw in evicted {
             unsafe { self.raw().destroy_shader_module(raw) };
         }
@@ -3099,7 +3158,9 @@ impl Device {
                 hasher.update(code.as_bytes());
                 hasher.update(&[options.stage as u8]);
                 hasher.update(&(options.defines.len() as u64).to_le_bytes());
-                for (k, v) in &options.defines {
+                let mut sorted_defines: Vec<(&String, &String)> = options.defines.iter().collect();
+                sorted_defines.sort_unstable_by_key(|(k, _)| k.as_str());
+                for (k, v) in sorted_defines {
                     hasher.update(&(k.len() as u32).to_le_bytes());
                     hasher.update(k.as_bytes());
                     hasher.update(&(v.len() as u32).to_le_bytes());

@@ -147,6 +147,7 @@ impl<'d> StageCompiler<'d> {
                 let weak_module = Arc::downgrade(shader_module);
                 let cache_key = CompiledStageCacheKey::new(
                     alloc::sync::Weak::as_ptr(&weak_module) as usize,
+                    stage_bit,
                     entry_point.clone(),
                     hash_pipeline_constants(&desc.constants),
                     runtime_checks,
@@ -219,7 +220,7 @@ impl<'d> StageCompiler<'d> {
 impl CompiledStage<'_> {
     pub fn to_hal(&self) -> hal::ProgrammableStage<'_, dyn hal::DynShaderModule> {
         let module = match self.module {
-            StageModule::Cached(ref cached) => cached.raw(),
+            StageModule::Cached(ref cached) => cached.raw().as_ref(),
             StageModule::Passthrough(raw) => raw,
         };
         hal::ProgrammableStage {

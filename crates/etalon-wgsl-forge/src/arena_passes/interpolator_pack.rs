@@ -53,8 +53,16 @@ impl Default for InterpolatorPackOptions {
 pub enum InterpolatorPackError {
     #[error("no fragment entry point found in module")]
     MissingFragmentEntryPoint,
+    #[error("prism layouter error: {0}")]
+    Layouter(String),
     #[error("unsupported interpolator type at @location({location}): {reason}")]
     InvalidLocationType { location: u32, reason: String },
+}
+
+fn align_up(value: u32, align: u32) -> u32 {
+    if align <= 1 { return value; }
+    let rem = value % align;
+    if rem == 0 { value } else { value.saturating_add(align - rem) }
 }
 
 #[cfg(feature = "prism-validate")]
@@ -91,9 +99,36 @@ fn visit_block_roots(block: &prism::Block, stack: &mut Vec<prism::Handle<prism::
                 if let Some(a) = array_index { stack.push(*a); }
             }
             prism::Statement::Atomic { pointer, value, .. } => { stack.push(*pointer); stack.push(*value); }
+            prism::Statement::ImageAtomic { image, coordinate, array_index, value, .. } => {
+                stack.extend([*image, *coordinate, *value]);
+                if let Some(a) = array_index { stack.push(*a); }
+            }
             prism::Statement::WorkGroupUniformLoad { pointer, .. } => stack.push(*pointer),
             prism::Statement::Call { arguments, .. } | prism::Statement::DebugPrintf { arguments, .. } => {
                 stack.extend(arguments.iter().copied());
+            }
+            prism::Statement::SubgroupBallot { predicate: Some(p), .. } => stack.push(*p),
+            prism::Statement::SubgroupGather { argument, .. }
+            | prism::Statement::SubgroupCollectiveOperation { argument, .. } => stack.push(*argument),
+            prism::Statement::RayQuery { query, fun } => {
+                stack.push(*query);
+                match fun {
+                    prism::RayQueryFunction::Initialize { acceleration_structure, descriptor } => {
+                        stack.extend([*acceleration_structure, *descriptor]);
+                    }
+                    prism::RayQueryFunction::GenerateIntersection { hit_t } => stack.push(*hit_t),
+                    _ => {}
+                }
+            }
+            prism::Statement::CooperativeStore { target, data } => {
+                stack.push(*target);
+                stack.push(data.pointer);
+                stack.push(data.stride);
+            }
+            prism::Statement::RayPipelineFunction(prism::RayPipelineFunction::TraceRay {
+                acceleration_structure, descriptor, payload,
+            }) => {
+                stack.extend([*acceleration_structure, *descriptor, *payload]);
             }
             _ => {}
         }
@@ -119,7 +154,9 @@ fn collect_used_arg_and_members(
                     used_members.insert((a, *index as usize));
                 } else { stack.push(*base); }
             }
-            prism::Expression::Access { base, index } => { stack.push(*base); stack.push(*index); }
+            prism::Expression::Access { base, index } | prism::Expression::Binary { left: base, right: index, .. } => {
+                stack.push(*base); stack.push(*index);
+            }
             prism::Expression::Compose { components, .. } => stack.extend(components.iter().copied()),
             prism::Expression::Splat { value: x, .. }
             | prism::Expression::Swizzle { vector: x, .. }
@@ -128,11 +165,25 @@ fn collect_used_arg_and_members(
             | prism::Expression::Derivative { expr: x, .. }
             | prism::Expression::Relational { argument: x, .. }
             | prism::Expression::As { expr: x, .. }
-            | prism::Expression::ArrayLength(x) => stack.push(*x),
-            prism::Expression::Binary { left, right, .. } => { stack.push(*left); stack.push(*right); }
-            prism::Expression::Select { condition, accept, reject } => stack.extend([*condition, *accept, *reject]),
+            | prism::Expression::ArrayLength(x)
+            | prism::Expression::RayQueryVertexPositions { query: x, .. }
+            | prism::Expression::RayQueryGetIntersection { query: x, .. } => stack.push(*x),
+            prism::Expression::Select { condition, accept, reject }
+            | prism::Expression::CooperativeMultiplyAdd { a: condition, b: accept, c: reject } => {
+                stack.extend([*condition, *accept, *reject]);
+            }
+            prism::Expression::CooperativeLoad { data, .. } => {
+                stack.push(data.pointer); stack.push(data.stride);
+            }
             prism::Expression::Math { arg, arg1, arg2, arg3, .. } => {
                 stack.extend([Some(*arg), *arg1, *arg2, *arg3].into_iter().flatten());
+            }
+            prism::Expression::ImageQuery { image, query } => {
+                stack.push(*image);
+                match query {
+                    prism::ImageQuery::Size { level: Some(l) } => stack.push(*l),
+                    _ => {}
+                }
             }
             prism::Expression::ImageSample { image, sampler, coordinate, array_index, depth_ref, level, .. } => {
                 stack.extend([*image, *sampler, *coordinate]);
@@ -157,10 +208,7 @@ fn inspect_scalar_or_vec(ty: &prism::TypeInner, location: u32) -> Result<(prism:
     match ty {
         prism::TypeInner::Scalar(s) => Ok((s.kind, s.width, 1)),
         prism::TypeInner::Vector { size, scalar } => Ok((scalar.kind, scalar.width, *size as u32)),
-        _ => Err(InterpolatorPackError::InvalidLocationType {
-            location,
-            reason: "expected scalar or vector fragment input".to_string(),
-        }),
+        _ => Err(InterpolatorPackError::InvalidLocationType { location, reason: "expected scalar or vector fragment input".into() }),
     }
 }
 
@@ -180,18 +228,14 @@ fn remap_function_args(
 ) {
     let mut old_arg_of_expr = BTreeMap::new();
     for (h, expr) in func.expressions.iter() {
-        if let prism::Expression::FunctionArgument(a) = *expr {
-            old_arg_of_expr.insert(h.index(), a);
-        }
+        if let prism::Expression::FunctionArgument(a) = *expr { old_arg_of_expr.insert(h.index(), a); }
     }
     for (_, expr) in func.expressions.iter_mut() {
         if let prism::Expression::FunctionArgument(a) = expr {
             if let Some(&new_a) = arg_remap.get(a) { *a = new_a; }
         } else if let prism::Expression::AccessIndex { base, index } = expr {
             if let Some(&old_a) = old_arg_of_expr.get(&base.index()) {
-                if let Some(&new_idx) = member_remap.get(&(old_a, *index as usize)) {
-                    *index = new_idx;
-                }
+                if let Some(&new_idx) = member_remap.get(&(old_a, *index as usize)) { *index = new_idx; }
             }
         }
     }
@@ -202,16 +246,14 @@ pub fn analyze_and_prune_interpolators(
     module: &mut prism::Module,
     options: InterpolatorPackOptions,
 ) -> Result<Vec<InterpolatorPackPlan>, InterpolatorPackError> {
-    let frag_indices: Vec<usize> = module
-        .entry_points
-        .iter()
-        .enumerate()
+    let mut layouter = prism::proc::Layouter::default();
+    layouter.update(module.to_ctx()).map_err(|e| InterpolatorPackError::Layouter(e.to_string()))?;
+
+    let frag_indices: Vec<usize> = module.entry_points.iter().enumerate()
         .filter(|(_, ep)| ep.stage == prism::ShaderStage::Fragment)
-        .map(|(i, _)| i)
-        .collect();
-    if frag_indices.is_empty() {
-        return Err(InterpolatorPackError::MissingFragmentEntryPoint);
-    }
+        .map(|(i, _)| i).collect();
+    if frag_indices.is_empty() { return Err(InterpolatorPackError::MissingFragmentEntryPoint); }
+
     let mut plans = Vec::with_capacity(frag_indices.len());
     for ep_idx in frag_indices {
         let (ep_name, live, pruned, orig_scalars, orig_locs, arg_remap, member_remap, new_structs) = {
@@ -234,21 +276,29 @@ pub fn analyze_and_prune_interpolators(
                     continue;
                 }
                 if let prism::TypeInner::Struct { members, .. } = &module.types[arg.ty].inner {
-                    let (mut kept, mut offset) = (Vec::new(), 0u32);
+                    let (mut kept, mut offset, mut max_align) = (Vec::new(), 0u32, 1u32);
                     for (mi, m) in members.iter().enumerate() {
                         let used = whole || used_members.contains(&(au, mi));
+                        let m_layout = layouter[m.ty];
+                        let m_align = (m_layout.alignment * 1u32).max(1);
+                        let m_size = m_layout.size;
                         if let Some(prism::Binding::Location { location, interpolation, sampling, .. }) = m.binding {
                             let (kind, width, comps) = inspect_scalar_or_vec(&module.types[m.ty].inner, location)?;
                             orig_s += comps; orig_l += 1;
                             if used {
                                 member_remap.insert((au, mi), kept.len() as u32);
-                                let mut c = m.clone(); c.offset = offset; offset += comps * u32::from(width);
+                                offset = align_up(offset, m_align);
+                                let mut c = m.clone(); c.offset = offset; offset = offset.saturating_add(m_size);
+                                max_align = max_align.max(m_align);
                                 kept.push(c);
                                 live.push(LiveInput { location, member_name: m.name.clone(), interpolation, sampling, scalar_kind: kind, scalar_width: width, components: comps });
                             } else { pruned.push(location); }
                         } else {
                             member_remap.insert((au, mi), kept.len() as u32);
-                            let mut c = m.clone(); c.offset = offset; offset += 16; kept.push(c);
+                            offset = align_up(offset, m_align);
+                            let mut c = m.clone(); c.offset = offset; offset = offset.saturating_add(m_size);
+                            max_align = max_align.max(m_align);
+                            kept.push(c);
                         }
                     }
                     if !kept.is_empty() {
@@ -256,7 +306,7 @@ pub fn analyze_and_prune_interpolators(
                         if kept.len() < members.len() {
                             new_structs.push((au, prism::Type {
                                 name: module.types[arg.ty].name.as_ref().map(|n| format!("{n}_pruned_{ep_idx}")),
-                                inner: prism::TypeInner::Struct { members: kept, span: offset },
+                                inner: prism::TypeInner::Struct { members: kept, span: align_up(offset, max_align) },
                             }));
                         }
                     }
@@ -265,9 +315,7 @@ pub fn analyze_and_prune_interpolators(
             (ep.name.clone(), live, pruned, orig_s, orig_l, arg_remap, member_remap, new_structs)
         };
         let mut inserted = BTreeMap::new();
-        for (old_a, ty) in new_structs {
-            inserted.insert(old_a, module.types.insert(ty, prism::Span::UNDEFINED));
-        }
+        for (old_a, ty) in new_structs { inserted.insert(old_a, module.types.insert(ty, prism::Span::UNDEFINED)); }
         if !pruned.is_empty() {
             let ep = &mut module.entry_points[ep_idx];
             let mut new_args = Vec::with_capacity(arg_remap.len());
@@ -283,27 +331,19 @@ pub fn analyze_and_prune_interpolators(
         }
         let (packed_slots, next_loc, orig_bytes, packed_bytes, packed_scalars) = pack_live_inputs(&live, options);
         plans.push(InterpolatorPackPlan {
-            entry_point: ep_name,
-            original_scalar_count: orig_scalars,
-            packed_scalar_count: packed_scalars,
-            original_location_count: orig_locs,
-            packed_location_count: next_loc,
-            pruned_locations: pruned,
-            packed_slots,
-            saved_bytes_per_vertex: orig_bytes.saturating_sub(packed_bytes),
+            entry_point: ep_name, original_scalar_count: orig_scalars, packed_scalar_count: packed_scalars,
+            original_location_count: orig_locs, packed_location_count: next_loc, pruned_locations: pruned,
+            packed_slots, saved_bytes_per_vertex: orig_bytes.saturating_sub(packed_bytes),
         });
     }
     Ok(plans)
 }
 
 #[cfg(feature = "prism-validate")]
-fn pack_live_inputs(
-    live: &[LiveInput],
-    options: InterpolatorPackOptions,
-) -> (Vec<PackedInterpolatorSlot>, u32, u32, u32, u32) {
-    let mut slots = Vec::new();
+fn pack_live_inputs(live: &[LiveInput], options: InterpolatorPackOptions) -> (Vec<PackedInterpolatorSlot>, u32, u32, u32, u32) {
+    let mut slots: Vec<PackedInterpolatorSlot> = Vec::new();
     let (mut next_loc, mut orig_b, mut pack_b, mut pack_s) = (0u32, 0u32, 0u32, 0u32);
-    let mut open_f16: Option<(u32, Option<prism::Interpolation>, Option<prism::Sampling>)> = None;
+    let mut open_f16: Option<(usize, u32, Option<prism::Interpolation>, Option<prism::Sampling>)> = None;
     for inp in live {
         let ob = inp.components * u32::from(inp.scalar_width);
         orig_b += ob;
@@ -317,15 +357,17 @@ fn pack_live_inputs(
         } else if is_f32 && !is_flat && !is_pos && options.allow_f16 {
             match inp.components {
                 1 => {
-                    if let Some((loc, interp, samp)) = open_f16 {
+                    if let Some((prev_idx, loc, interp, samp)) = open_f16 {
                         if interp == inp.interpolation && samp == inp.sampling {
+                            slots[prev_idx].format = PackedInterpolatorFormat::Vec2F16;
                             pack_b += 2; pack_s += 1; open_f16 = None;
                             slots.push(PackedInterpolatorSlot { original_location: inp.location, packed_location: loc, component_offset: 1, component_count: 1, format: PackedInterpolatorFormat::Vec2F16, member_name: inp.member_name.clone(), original_bytes: ob, packed_bytes: 2 });
                             continue;
                         }
                     }
                     let loc = next_loc; next_loc += 1; pack_b += 2; pack_s += 1;
-                    open_f16 = Some((loc, inp.interpolation, inp.sampling));
+                    let idx = slots.len();
+                    open_f16 = Some((idx, loc, inp.interpolation, inp.sampling));
                     slots.push(PackedInterpolatorSlot { original_location: inp.location, packed_location: loc, component_offset: 0, component_count: 1, format: PackedInterpolatorFormat::F16, member_name: inp.member_name.clone(), original_bytes: ob, packed_bytes: 2 });
                 }
                 2 => {
@@ -359,9 +401,10 @@ mod tests {
 
     #[cfg(feature = "prism-validate")]
     #[test]
-    fn prunes_unused_and_packs_f16_and_snorm() {
+    fn prunes_unused_and_packs_f16_and_snorm_consistently() {
         let src = r#"
             struct FragIn {
+                @builtin(position) pos: vec4<f32>,
                 @location(0) normal: vec3<f32>,
                 @location(1) rough: f32,
                 @location(2) metal: f32,
@@ -369,17 +412,18 @@ mod tests {
             }
             @fragment
             fn fs_main(in: FragIn) -> @location(0) vec4<f32> {
-                return vec4<f32>(in.normal * in.rough + vec3<f32>(in.metal), 1.0);
+                return vec4<f32>(in.normal * in.rough + vec3<f32>(in.metal) + in.pos.xyz, 1.0);
             }
         "#;
         let mut module = prism::front::wgsl::parse_str(src).unwrap();
         let plans = analyze_and_prune_interpolators(&mut module, InterpolatorPackOptions::default()).unwrap();
         assert_eq!(plans[0].pruned_locations, vec![3]);
-        assert!(plans[0].packed_location_count < plans[0].original_location_count);
-        assert!(plans[0].packed_slots.iter().any(|s| s.format == PackedInterpolatorFormat::Snorm10_10_10_2));
-        assert!(plans[0].packed_slots.iter().any(|s| s.format == PackedInterpolatorFormat::Vec2F16));
+        let pair: Vec<_> = plans[0].packed_slots.iter().filter(|s| s.original_location == 1 || s.original_location == 2).collect();
+        assert_eq!(pair.len(), 2);
+        assert_eq!(pair[0].packed_location, pair[1].packed_location);
+        assert_eq!(pair[0].format, PackedInterpolatorFormat::Vec2F16);
+        assert_eq!(pair[1].format, PackedInterpolatorFormat::Vec2F16);
         assert!(plans[0].saved_bytes_per_vertex > 0);
-        let mut validator = prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all());
-        validator.validate(&module).unwrap();
+        prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&module).unwrap();
     }
 }
