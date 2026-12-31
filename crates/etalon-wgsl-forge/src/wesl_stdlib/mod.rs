@@ -22,6 +22,10 @@ pub const WESL_PBR_MODULE: &str = "etalon::std::pbr";
 pub const WESL_SDF_AA_MODULE: &str = "etalon::std::sdf_aa";
 pub const WESL_WEBGL2_ATLAS_MODULE: &str = "etalon::out::webgl2_single_tu_compat_atlas";
 pub const WESL_ARTISTIC_DEBUG_MODULE: &str = "etalon::std::artistic_debug";
+pub const WESL_HOLOGRAPHIC_MODULE: &str = "etalon::std::holographic";
+pub const WESL_GLASS_BLUR_SEPARABLE_MODULE: &str = "etalon::std::glass_blur_separable";
+pub const WESL_DDGI_BLEND_MODULE: &str = "etalon::std::ddgi_blend";
+pub const WESL_QMSH_V2_UNPACK_MODULE: &str = "etalon::std::qmsh_v2_unpack";
 
 pub const WESL_OVERRIDES_SRC: &str = include_str!("overrides.wesl");
 pub const WESL_CONTAINERS_SRC: &str = include_str!("containers.wesl");
@@ -37,6 +41,10 @@ pub const WESL_PBR_SRC: &str = include_str!("pbr.wesl");
 pub const WESL_SDF_AA_SRC: &str = include_str!("sdf_aa.wesl");
 pub const WESL_WEBGL2_ATLAS_SRC: &str = include_str!("webgl2_atlas.wesl");
 pub const WESL_ARTISTIC_DEBUG_SRC: &str = include_str!("artistic_debug.wesl");
+pub const WESL_HOLOGRAPHIC_SRC: &str = include_str!("holographic.wesl");
+pub const WESL_GLASS_BLUR_SEPARABLE_SRC: &str = include_str!("glass_blur_separable.wesl");
+pub const WESL_DDGI_BLEND_SRC: &str = include_str!("ddgi_blend.wesl");
+pub const WESL_QMSH_V2_UNPACK_SRC: &str = include_str!("qmsh_v2_unpack.wesl");
 
 pub fn register_etalon_stdlib(registry: &mut WeslModuleRegistry) -> Result<(), WeslError> {
     registry.register_or_replace(WESL_OVERRIDES_MODULE, WESL_OVERRIDES_SRC)?;
@@ -53,6 +61,13 @@ pub fn register_etalon_stdlib(registry: &mut WeslModuleRegistry) -> Result<(), W
     registry.register_or_replace(WESL_SDF_AA_MODULE, WESL_SDF_AA_SRC)?;
     registry.register_or_replace(WESL_WEBGL2_ATLAS_MODULE, WESL_WEBGL2_ATLAS_SRC)?;
     registry.register_or_replace(WESL_ARTISTIC_DEBUG_MODULE, WESL_ARTISTIC_DEBUG_SRC)?;
+    registry.register_or_replace(WESL_HOLOGRAPHIC_MODULE, WESL_HOLOGRAPHIC_SRC)?;
+    registry.register_or_replace(
+        WESL_GLASS_BLUR_SEPARABLE_MODULE,
+        WESL_GLASS_BLUR_SEPARABLE_SRC,
+    )?;
+    registry.register_or_replace(WESL_DDGI_BLEND_MODULE, WESL_DDGI_BLEND_SRC)?;
+    registry.register_or_replace(WESL_QMSH_V2_UNPACK_MODULE, WESL_QMSH_V2_UNPACK_SRC)?;
     Ok(())
 }
 
@@ -72,6 +87,13 @@ pub fn etalon_stdlib_package() -> Result<WeslPackage, WeslError> {
     pkg.register(WESL_PBR_MODULE, WESL_PBR_SRC)?;
     pkg.register(WESL_SDF_AA_MODULE, WESL_SDF_AA_SRC)?;
     pkg.register(WESL_WEBGL2_ATLAS_MODULE, WESL_WEBGL2_ATLAS_SRC)?;
+    pkg.register(WESL_HOLOGRAPHIC_MODULE, WESL_HOLOGRAPHIC_SRC)?;
+    pkg.register(
+        WESL_GLASS_BLUR_SEPARABLE_MODULE,
+        WESL_GLASS_BLUR_SEPARABLE_SRC,
+    )?;
+    pkg.register(WESL_DDGI_BLEND_MODULE, WESL_DDGI_BLEND_SRC)?;
+    pkg.register(WESL_QMSH_V2_UNPACK_MODULE, WESL_QMSH_V2_UNPACK_SRC)?;
     Ok(pkg)
 }
 
@@ -430,6 +452,89 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 mobile_fs,
             )
             .unwrap();
+        }
+    }
+
+    #[test]
+    fn ns_wp1_consolidated_wesl_leaves_link_and_validate_multi_backend() {
+        let mut registry = WeslModuleRegistry::new();
+        register_etalon_stdlib(&mut registry).expect("stdlib registration must succeed");
+
+        assert!(WESL_HOLOGRAPHIC_SRC.contains("const HOLO_MAX_STEPS: u32 = 31u;"));
+        assert!(WESL_HOLOGRAPHIC_SRC.contains("@interpolate(flat) prim_type: u32"));
+        assert!(WESL_HOLOGRAPHIC_SRC.contains("@interpolate(flat) prim_radius: f32"));
+        assert!(WESL_HOLOGRAPHIC_SRC.contains("if (cw > 0.001)"));
+        assert!(!WESL_HOLOGRAPHIC_SRC.contains("pow(d, 2.0)"));
+
+        for standalone in [false, true] {
+            let mut flags = BTreeMap::new();
+            flags.insert("HOLO_STANDALONE".to_string(), standalone);
+            let linked = registry
+                .link(WESL_HOLOGRAPHIC_MODULE, &flags)
+                .expect("holographic.wesl must link");
+            let report = validate_linked_multi_backend(
+                &linked.wgsl,
+                &MultiBackendValidationConfig::default(),
+            )
+            .expect("holographic.wesl must pass WGSL, SPIR-V, and GLSL ES 300");
+            assert!(report.spirv_words.is_some());
+            assert_eq!(report.glsl_es300_sources.len(), 2);
+            assert!(report
+                .glsl_es300_sources
+                .iter()
+                .all(|s| s.source.starts_with("#version 300 es")));
+        }
+
+        let empty = BTreeMap::new();
+        let blur_linked = registry
+            .link(WESL_GLASS_BLUR_SEPARABLE_MODULE, &empty)
+            .expect("glass_blur_separable.wesl must link");
+        let blur_rep =
+            validate_linked_multi_backend(&blur_linked.wgsl, &MultiBackendValidationConfig::default())
+                .expect("glass_blur_separable.wesl must validate across WGSL and SPIR-V");
+        assert!(blur_rep.spirv_words.is_some());
+        assert_eq!(
+            blur_rep.entry_points,
+            vec!["hud_glass_blur_horiz", "hud_glass_blur_vert"]
+        );
+
+        for skip_vis in [false, true] {
+            let mut flags = BTreeMap::new();
+            flags.insert("DDGI_SKIP_VISIBILITY".to_string(), skip_vis);
+            let ddgi_linked = registry
+                .link(WESL_DDGI_BLEND_MODULE, &flags)
+                .expect("ddgi_blend.wesl must link");
+            let ddgi_rep = validate_linked_multi_backend(
+                &ddgi_linked.wgsl,
+                &MultiBackendValidationConfig::default(),
+            )
+            .expect("ddgi_blend.wesl must validate across WGSL and SPIR-V");
+            assert!(ddgi_rep.spirv_words.is_some());
+            assert_eq!(
+                ddgi_rep.entry_points.len(),
+                if skip_vis { 1 } else { 2 }
+            );
+        }
+
+        for lane32 in [false, true] {
+            let mut flags = BTreeMap::new();
+            flags.insert("QMSH_LANE_32".to_string(), lane32);
+            let qmsh_linked = registry
+                .link(WESL_QMSH_V2_UNPACK_MODULE, &flags)
+                .expect("qmsh_v2_unpack.wesl must link");
+            let expected_wg = if lane32 {
+                "@workgroup_size(32, 1, 1)"
+            } else {
+                "@workgroup_size(64, 1, 1)"
+            };
+            assert!(qmsh_linked.wgsl.contains(expected_wg));
+            let qmsh_rep = validate_linked_multi_backend(
+                &qmsh_linked.wgsl,
+                &MultiBackendValidationConfig::default(),
+            )
+            .expect("qmsh_v2_unpack.wesl must validate across WGSL and SPIR-V");
+            assert!(qmsh_rep.spirv_words.is_some());
+            assert_eq!(qmsh_rep.entry_points, vec!["cs_qmsh_v2_unpack"]);
         }
     }
 }

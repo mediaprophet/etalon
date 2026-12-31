@@ -24,8 +24,10 @@ struct QmshV2UnpackParams {
 @group(0) @binding(2) var<storage, read_write> unpacked_vert_words: array<u32>;
 @group(0) @binding(3) var<storage, read_write> unpacked_tri_indices: array<u32>;
 
-var<workgroup> wg_scan: array<u32, 16>;
-var<workgroup> wg_prev: array<u32, 16>;
+var<workgroup> wg_scan: array<u32, 64>;
+var<workgroup> wg_prev: array<u32, 64>;
+var<workgroup> wg_out_bytes: array<u32, 64>;
+var<workgroup> wg_adv: array<u32, 4>;
 var<workgroup> wg_seeds: array<u32, 32>;
 var<workgroup> wg_hdr_codes: array<u32, 32>;
 var<workgroup> wg_vcur: u32;
@@ -185,7 +187,7 @@ fn write_tri(tri_slot: u32, a: u32, b: u32, c: u32) {
     unpacked_tri_indices[dst + 2u] = c;
 }
 
-fn hillis_steele_16(lane: u32, raw_val: u32, seed: u32, is_xor: bool) -> u32 {
+fn hillis_steele_16_sub(lane: u32, sub_lane: u32, raw_val: u32, seed: u32, is_xor: bool) -> u32 {
     wg_scan[lane] = raw_val & 0xFFu;
     workgroupBarrier();
 
@@ -193,36 +195,29 @@ fn hillis_steele_16(lane: u32, raw_val: u32, seed: u32, is_xor: bool) -> u32 {
     for (var s = 0u; s < 4u; s = s + 1u) {
         let cur = wg_scan[lane];
         var add_val = 0u;
-        if (lane >= step_d) {
+        if (sub_lane >= step_d) {
             add_val = wg_scan[lane - step_d];
         }
-        if (is_xor) {
-            wg_prev[lane] = (cur ^ add_val) & 0xFFu;
-        } else {
-            wg_prev[lane] = (cur + add_val) & 0xFFu;
-        }
+        wg_prev[lane] = select((cur + add_val) & 0xFFu, (cur ^ add_val) & 0xFFu, is_xor);
         workgroupBarrier();
         wg_scan[lane] = wg_prev[lane];
         workgroupBarrier();
         step_d = step_d << 1u;
     }
 
-    var res = wg_scan[lane];
-    if (is_xor) {
-        res = (res ^ seed) & 0xFFu;
-    } else {
-        res = (res + seed) & 0xFFu;
-    }
-    return res;
+    let res = wg_scan[lane];
+    return select((res + seed) & 0xFFu, (res ^ seed) & 0xFFu, is_xor);
 }
 
-@compute @workgroup_size(16, 1, 1)
+@compute @workgroup_size(64, 1, 1)
 fn cs_qmsh_v2_unpack(
     @builtin(workgroup_id) wid: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>,
 ) {
     let m_idx = wid.x;
     let lane = lid.x;
+    let sub = lane >> 4u;
+    let sub_lane = lane & 15u;
     if (m_idx >= params.meshlet_count) {
         return;
     }
@@ -249,8 +244,9 @@ fn cs_qmsh_v2_unpack(
         wg_vcur = table_len + vo;
         wg_m_ioff = table_len + params.compressed_vertices_len + io;
     }
-    wg_seeds[lane] = 0u;
-    wg_seeds[lane + 16u] = 0u;
+    if (lane < 32u) {
+        wg_seeds[lane] = 0u;
+    }
     workgroupBarrier();
 
     for (var g = 0u; g < group_count; g = g + 1u) {
@@ -266,35 +262,55 @@ fn cs_qmsh_v2_unpack(
         }
         workgroupBarrier();
 
-        for (var k = 0u; k < stride; k = k + 1u) {
+        for (var k_base = 0u; k_base < stride; k_base = k_base + 4u) {
+            let k = k_base + sub;
             let code = wg_hdr_codes[k];
-            let p_off = wg_vcur;
+            let advance = select(select(0u, 4u, code == 1u), select(8u, 16u, code == 3u), code >= 2u);
+            if (sub_lane == 0u) {
+                wg_adv[sub] = advance;
+            }
+            workgroupBarrier();
+
+            let base_p_off = wg_vcur;
+            var rel_off = 0u;
+            for (var s = 0u; s < sub; s = s + 1u) {
+                rel_off = rel_off + wg_adv[s];
+            }
+            let p_off = base_p_off + rel_off;
             var raw = 0u;
-            var advance = 0u;
             if (code == 1u) {
-                let b = read_packed_byte(p_off + (lane >> 2u));
-                raw = (b >> ((lane & 3u) * 2u)) & 3u;
-                advance = 4u;
+                let b = read_packed_byte(p_off + (sub_lane >> 2u));
+                raw = (b >> ((sub_lane & 3u) * 2u)) & 3u;
             } else if (code == 2u) {
-                let b = read_packed_byte(p_off + (lane >> 1u));
-                raw = (b >> ((lane & 1u) * 4u)) & 0xFu;
-                advance = 8u;
+                let b = read_packed_byte(p_off + (sub_lane >> 1u));
+                raw = (b >> ((sub_lane & 1u) * 4u)) & 0xFu;
             } else if (code == 3u) {
-                raw = read_packed_byte(p_off + lane);
-                advance = 16u;
+                raw = read_packed_byte(p_off + sub_lane);
             }
 
             let delta_val = select(zigzag_decode_u8(raw), raw, is_xor);
             let seed_val = wg_seeds[k];
-            let out_byte = hillis_steele_16(lane, delta_val, seed_val, is_xor);
+            let out_byte = hillis_steele_16_sub(lane, sub_lane, delta_val, seed_val, is_xor);
+            wg_out_bytes[lane] = out_byte;
 
-            if (lane == 15u) {
+            if (sub_lane == 15u) {
                 wg_seeds[k] = out_byte;
-                wg_vcur = p_off + advance;
             }
-            if (lane < lanes_valid) {
-                let v_byte_off = (base_v + lane) * stride + k;
-                store_unpacked_byte(v_byte_off, out_byte);
+            workgroupBarrier();
+
+            if (sub == 0u && sub_lane < lanes_valid) {
+                let v_byte_off = (base_v + sub_lane) * stride + k_base;
+                let w_idx = v_byte_off >> 2u;
+                if (w_idx < arrayLength(&unpacked_vert_words)) {
+                    let b0 = wg_out_bytes[sub_lane];
+                    let b1 = wg_out_bytes[16u + sub_lane];
+                    let b2 = wg_out_bytes[32u + sub_lane];
+                    let b3 = wg_out_bytes[48u + sub_lane];
+                    unpacked_vert_words[w_idx] = b0 | (b1 << 8u) | (b2 << 16u) | (b3 << 24u);
+                }
+            }
+            if (lane == 0u) {
+                wg_vcur = base_p_off + wg_adv[0] + wg_adv[1] + wg_adv[2] + wg_adv[3];
             }
             storageBarrier();
             workgroupBarrier();
@@ -305,7 +321,7 @@ fn cs_qmsh_v2_unpack(
         var v_idx = lane;
         while (v_idx < m_vcount) {
             invert_vertex_post_filters((m_vbase + v_idx) * stride, stride, params.codec_flags);
-            v_idx = v_idx + 16u;
+            v_idx = v_idx + 64u;
         }
     }
 

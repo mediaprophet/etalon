@@ -68,6 +68,8 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) @interpolate(flat) node_index: u32,
+    @location(2) @interpolate(flat) prim_type: u32,
+    @location(3) @interpolate(flat) prim_radius: f32,
 };
 
 const CUBE_VERTICES: array<vec3<f32>, 8> = array<vec3<f32>, 8>(
@@ -226,13 +228,16 @@ fn vertex_main(
 ) -> VertexOutput {
     let node = nodes[instance_index];
     let corner = CUBE_VERTICES[CUBE_INDICES[vertex_index]];
-    let proxy_extents = node.half_extents_primitive.xyz * 1.35 + vec3<f32>(0.08);
+    let half_dim = node.half_extents_primitive.xyz;
+    let proxy_extents = half_dim * 1.35 + vec3<f32>(0.08);
     let world_pos = node.position_scale.xyz + corner * proxy_extents;
 
     var output: VertexOutput;
     output.clip_position = camera.view_projection * vec4<f32>(world_pos, 1.0);
     output.world_pos = world_pos;
     output.node_index = instance_index;
+    output.prim_type = u32(round(node.half_extents_primitive.w));
+    output.prim_radius = min(half_dim.x, min(half_dim.y, half_dim.z)) * 0.75;
     return output;
 }
 
@@ -277,10 +282,14 @@ fn sdf_smooth_union(d1: f32, d2: f32, k: f32) -> f32 {
 }
 
 // Evaluates the semantic SDF inside the local node coordinate frame.
-fn evaluate_node_sdf(local_p: vec3<f32>, node: HolographicNodeGpu, time: f32) -> f32 {
-    let prim_type = u32(round(node.half_extents_primitive.w));
+fn evaluate_node_sdf(
+    local_p: vec3<f32>,
+    node: HolographicNodeGpu,
+    prim_type: u32,
+    r: f32,
+    time: f32
+) -> f32 {
     let half_dim = node.half_extents_primitive.xyz;
-    let r = min(half_dim.x, min(half_dim.y, half_dim.z)) * 0.75;
 
     switch (prim_type) {
         case 0u: {
@@ -318,13 +327,19 @@ fn evaluate_node_sdf(local_p: vec3<f32>, node: HolographicNodeGpu, time: f32) ->
 
 // ── Surface Normal Calculation via Tetrahedron Gradients ────────────────────
 
-fn evaluate_normal(local_p: vec3<f32>, node: HolographicNodeGpu, time: f32) -> vec3<f32> {
+fn evaluate_normal(
+    local_p: vec3<f32>,
+    node: HolographicNodeGpu,
+    prim_type: u32,
+    r: f32,
+    time: f32
+) -> vec3<f32> {
     let eps = 0.0035;
     let k = vec2<f32>(1.0, -1.0);
-    let n = k.xyy * evaluate_node_sdf(local_p + k.xyy * eps, node, time)
-          + k.yyx * evaluate_node_sdf(local_p + k.yyx * eps, node, time)
-          + k.yxy * evaluate_node_sdf(local_p + k.yxy * eps, node, time)
-          + k.xxx * evaluate_node_sdf(local_p + k.xxx * eps, node, time);
+    let n = k.xyy * evaluate_node_sdf(local_p + k.xyy * eps, node, prim_type, r, time)
+          + k.yyx * evaluate_node_sdf(local_p + k.yyx * eps, node, prim_type, r, time)
+          + k.yxy * evaluate_node_sdf(local_p + k.yxy * eps, node, prim_type, r, time)
+          + k.xxx * evaluate_node_sdf(local_p + k.xxx * eps, node, prim_type, r, time);
     return normalize(n);
 }
 
@@ -477,7 +492,7 @@ fn fragment_main(input: VertexOutput) -> HoloFragmentOut {
 
     for (var i = 0u; i < max_steps; i = i + 1u) {
         let p = local_ro + local_rd * t;
-        let d = evaluate_node_sdf(p, node, time);
+        let d = evaluate_node_sdf(p, node, input.prim_type, input.prim_radius, time);
         if (d < threshold) {
             hit = true;
             hit_p = p;
@@ -505,7 +520,7 @@ fn fragment_main(input: VertexOutput) -> HoloFragmentOut {
     );
 
     // Surface normal & Fresnel rim glow
-    let normal = evaluate_normal(hit_p, node, time);
+    let normal = evaluate_normal(hit_p, node, input.prim_type, input.prim_radius, time);
     let view_dir = -local_rd;
     let ndotv = abs(dot(normal, view_dir));
     let curvature = clamp(node.frequency_amplitude.w, 0.1, 4.0);

@@ -188,6 +188,65 @@ fn frozen_abi_structs_match_prism_wgsl_layouts() {
     assert_eq!(env.align, 16);
 }
 
+#[cfg(feature = "prism-validate")]
+#[test]
+fn abi_schemas_match_frozen_wgsl_and_host_layouts() {
+    use crate::abi_synthesis::synthesize_abi_bundle;
+    use crate::abi_synthesis::ShaderStageFlags;
+    use crate::layout_verifier::verify_wgsl_struct_layout;
+    use core::mem::{align_of, size_of};
+
+    let emitted_wgsl = emit_frozen_abi_wgsl().expect("frozen ABI WGSL synthesis must succeed");
+    let verified = verify_frozen_abi_schemas()
+        .expect("all 5 frozen ABI schemas must pass Prism validation and layouter checks");
+    assert_eq!(verified.len(), 5);
+
+    let expected: [(&str, usize, usize); 5] = [
+        ("Matter64Record", size_of::<Matter64Record>(), align_of::<Matter64Record>()),
+        ("EmfWaveState", size_of::<EmfWaveState>(), align_of::<EmfWaveState>()),
+        ("CohortDescriptor", size_of::<CohortDescriptor>(), align_of::<CohortDescriptor>()),
+        ("FluidPressureField", size_of::<FluidPressureField>(), align_of::<FluidPressureField>()),
+        (
+            "InstructiveDirectionEnvelope",
+            size_of::<InstructiveDirectionEnvelope>(),
+            align_of::<InstructiveDirectionEnvelope>(),
+        ),
+    ];
+
+    for (schema, (name, rust_size, rust_align)) in frozen_abi_schemas().iter().zip(expected) {
+        let bundle = synthesize_abi_bundle(schema, 0, ShaderStageFlags::COMPUTE).unwrap();
+        assert_eq!(bundle.layout.name, name);
+        assert_eq!(bundle.layout.size, rust_size);
+        assert_eq!(rust_align % bundle.layout.wgsl_align, 0);
+        assert!(bundle.rust_src.contains("#[repr(C, align("));
+        assert_eq!(bundle.bind_group_layout_desc.entries[0].min_binding_size, rust_size as u64);
+
+        let offsets: Vec<(&str, usize)> = bundle
+            .layout
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.offset))
+            .collect();
+        let frozen_check = verify_wgsl_struct_layout(
+            FROZEN_ABI_WGSL,
+            name,
+            bundle.layout.size,
+            bundle.layout.wgsl_align,
+            &offsets,
+        )
+        .expect("synthesized schema must match FROZEN_ABI_WGSL byte-for-byte");
+        let emitted_check = verify_wgsl_struct_layout(
+            &emitted_wgsl,
+            name,
+            bundle.layout.size,
+            bundle.layout.wgsl_align,
+            &offsets,
+        )
+        .expect("combined emitted WGSL must match schema byte-for-byte");
+        assert_eq!(frozen_check, emitted_check);
+    }
+}
+
 #[test]
 fn euler_bernoulli_doubling_radius_scales_ei_16x_and_deflection_1_over_16() {
     let mut registry = SemanticCapsuleRegistry::new();

@@ -6,6 +6,7 @@
     clippy::wrong_self_convention
 )]
 
+pub mod abi_synthesis;
 pub mod autotune;
 pub mod cache;
 pub mod certifier;
@@ -35,6 +36,12 @@ pub mod wesl_triads;
 #[cfg(test)]
 mod tests;
 
+pub use abi_synthesis::{
+    synthesize_abi_bundle, AbiAddressSpace, AbiField, AbiScalarOrVec, AbiStructSchema,
+    AbiSynthesisError, BindGroupLayoutDesc, BindGroupLayoutEntryDesc, BindingTypeDesc,
+    EmittedAbiBundle, ParityBackend, ParityError, ParityHarnessCase, ParityReport,
+    ParityTolerance, ShaderStageFlags,
+};
 pub use autotune::{
     generate_search_candidates, tune_with, CandidateEvaluation, CandidateFailure, CandidateResult,
     TuningConfig, TuningResult,

@@ -3,6 +3,7 @@
 //!
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
 
+pub mod abi_schemas;
 pub mod reference_capsules;
 pub mod registry;
 pub mod shaders;
@@ -12,6 +13,13 @@ mod tests;
 
 use bytemuck::{Pod, Zeroable};
 
+#[cfg(feature = "prism-validate")]
+pub use abi_schemas::verify_frozen_abi_schemas;
+pub use abi_schemas::{
+    cohort_descriptor_schema, emf_wave_state_schema, emit_frozen_abi_wgsl,
+    fluid_pressure_field_schema, frozen_abi_schemas, instructive_direction_envelope_schema,
+    matter64_record_schema,
+};
 pub use reference_capsules::{
     euler_bernoulli_branch_sway_capsule, kirchhoff_radiative_thermal_capsule,
     monin_obukhov_convective_cooling_capsule, reference_capsules, register_reference_capsules,
