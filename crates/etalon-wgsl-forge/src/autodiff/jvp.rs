@@ -8,6 +8,43 @@ use super::{
     DiffGraph, DiffOp, NodeId,
 };
 
+pub(crate) fn load_primal(
+    graph: &DiffGraph,
+    id: NodeId,
+    inputs: &[f64],
+    primary: &[Option<f64>],
+    secondary: &[Option<f64>],
+) -> Result<f64, AutodiffError> {
+    let idx = id.index();
+    match graph.nodes[idx] {
+        DiffOp::Const(c) => Ok(c),
+        DiffOp::Input(k) => Ok(inputs[k as usize]),
+        _ => primary[idx]
+            .or(secondary[idx])
+            .ok_or_else(|| AutodiffError::InvalidCheckpointPlan(format!("missing primal for node {idx}"))),
+    }
+}
+
+pub(crate) fn populate_operands(
+    graph: &DiffGraph,
+    op: &DiffOp,
+    inputs: &[f64],
+    primary: &[Option<f64>],
+    secondary: &[Option<f64>],
+    scratch: &mut [f64],
+) -> Result<(), AutodiffError> {
+    let mut err = None;
+    op.visit_operands(|id| {
+        if err.is_none() {
+            match load_primal(graph, id, inputs, primary, secondary) {
+                Ok(v) => scratch[id.index()] = v,
+                Err(e) => err = Some(e),
+            }
+        }
+    });
+    err.map_or(Ok(()), Err)
+}
+
 pub(crate) fn eval_op_primal(
     op: &DiffOp,
     values: &[f64],
@@ -82,8 +119,8 @@ pub(crate) fn visit_partials(
             if vb == 0.0 {
                 return Err(AutodiffError::DomainError { op: "div", detail: "division by zero" });
             }
-            emit(a, 1.0 / vb)?;
-            emit(b, -primal / vb)?;
+            emit(a, ensure_finite(1.0 / vb, "div d_a")?)?;
+            emit(b, ensure_finite(-primal / vb, "div d_b")?)?;
         }
         DiffOp::Neg(a) => emit(a, -1.0)?,
         DiffOp::Abs(a) => {
@@ -121,14 +158,14 @@ pub(crate) fn visit_partials(
             if va <= 0.0 {
                 return Err(AutodiffError::DomainError { op: "log", detail: "non-positive operand" });
             }
-            emit(a, 1.0 / va)?;
+            emit(a, ensure_finite(1.0 / va, "log d_a")?)?;
         }
         DiffOp::Sqrt(a) => {
             let va = get_val(a);
             if va <= 0.0 {
                 return Err(AutodiffError::DomainError { op: "sqrt", detail: "non-positive derivative domain" });
             }
-            emit(a, 1.0 / (2.0 * primal))?;
+            emit(a, ensure_finite(1.0 / (2.0 * primal), "sqrt d_a")?)?;
         }
         DiffOp::Sin(a) => emit(a, get_val(a).cos())?,
         DiffOp::Cos(a) => emit(a, -get_val(a).sin())?,
@@ -251,6 +288,14 @@ pub(crate) fn wgsl_primal_expr(
 }
 
 fn is_valid_wgsl_ident(name: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default",
+        "diagnostic", "discard", "else", "enable", "false", "fn", "for", "if", "let", "loop",
+        "override", "requires", "return", "struct", "switch", "true", "var", "while",
+    ];
+    if name.is_empty() || name == "_" || name.starts_with("__") || RESERVED.contains(&name) {
+        return false;
+    }
     let mut chars = name.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -265,6 +310,9 @@ pub(crate) fn emit_wgsl_derivative_impl(
     graph.validate()?;
     if !is_valid_wgsl_ident(entry_point) {
         return Err(AutodiffError::InvalidEntryPoint(entry_point.to_string()));
+    }
+    if let Some(p) = checkpoint_plan {
+        let _ = super::register_checkpoint::validate_plan(graph, p)?;
     }
     let mut s = String::with_capacity(2048);
     let _ = writeln!(s, "// mode: {mode:?} nodes: {}", graph.nodes.len());
@@ -328,7 +376,7 @@ fn emit_jvp_wgsl_body(s: &mut String, graph: &DiffGraph) -> Result<(), AutodiffE
             DiffOp::Max(a, b) => format!("select({}, {}, ({} >= {}))", rt(b), rt(a), rp(a), rp(b)),
             DiffOp::Min(a, b) => format!("select({}, {}, ({} <= {}))", rt(b), rt(a), rp(a), rp(b)),
             DiffOp::Clamp { x, lo, hi } => format!("select(select({}, {}, ({} <= {})), {}, ({} < {}))", rt(hi), rt(x), rp(x), rp(hi), rt(lo), rp(x), rp(lo)),
-            DiffOp::Pow(a, b) => format!("select(0.0, ({} * pow(max({}, 1.0e-30), {} - 1.0) * {} + p{i} * log(max({}, 1.0e-30)) * {}), ({} > 0.0))", rp(b), rp(a), rp(b), rt(a), rp(a), rt(b), rp(a)),
+            DiffOp::Pow(a, b) => format!("select(select(0.0, {}, ({} == 0.0 && {} == 1.0)), ({} * pow(max({}, 1.0e-30), {} - 1.0) * {} + p{i} * log(max({}, 1.0e-30)) * {}), ({} > 0.0))", rt(a), rp(a), rp(b), rp(b), rp(a), rp(b), rt(a), rp(a), rt(b), rp(a)),
             DiffOp::Exp(a) => format!("(p{i} * {})", rt(a)),
             DiffOp::Log(a) => format!("select(0.0, ({} / max({}, 1.0e-30)), ({} > 0.0))", rt(a), rp(a), rp(a)),
             DiffOp::Sqrt(a) => format!("select(0.0, ({} / (2.0 * max(p{i}, 1.0e-30))), ({} > 0.0))", rt(a), rp(a)),
@@ -416,5 +464,10 @@ mod tests {
         let cc = b5.clamp(cx, clo, chi);
         let gc = b5.finish(vec![cc]).unwrap();
         assert!(matches!(eval_jvp(&gc, &[1.5], &[1.0]), Err(AutodiffError::DomainError { op: "clamp", .. })));
+
+        assert!(matches!(eval_jvp(&gd, &[1.0e-310, 1.0e-310], &[0.0, 0.0]), Err(AutodiffError::NonFinite { .. })));
+        assert!(matches!(eval_jvp(&gl, &[1.0e-310], &[0.0]), Err(AutodiffError::NonFinite { .. })));
+        assert!(matches!(crate::autodiff::eval_vjp(&gd, &[1.0e-310, 1.0e-310], &[1.0]), Err(AutodiffError::NonFinite { .. })));
+        assert!(matches!(crate::autodiff::eval_vjp(&gl, &[1.0e-310], &[1.0]), Err(AutodiffError::NonFinite { .. })));
     }
 }

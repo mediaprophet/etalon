@@ -98,7 +98,10 @@ impl DiffOp {
 
     #[inline]
     pub const fn needs_primal_output_in_vjp(&self) -> bool {
-        matches!(self, Self::Exp(_) | Self::Sqrt(_) | Self::Pow(_, _))
+        matches!(
+            self,
+            Self::Div(_, _) | Self::Exp(_) | Self::Sqrt(_) | Self::Pow(_, _)
+        )
     }
 }
 
@@ -445,5 +448,12 @@ mod tests {
             mk(1, vec![DiffOp::Neg(NodeId(1)), DiffOp::Input(0)], vec![NodeId(0)]),
             Err(AutodiffError::NonTopologicalEdge { .. })
         ));
+        let ok = mk(1, vec![DiffOp::Input(0)], vec![NodeId(0)]).unwrap();
+        for bad in ["", "_", "__priv", "return", "fn", "1abc"] {
+            assert!(matches!(
+                emit_wgsl_derivative(&ok, AdjointMode::ForwardJvp, bad, None),
+                Err(AutodiffError::InvalidEntryPoint(_))
+            ));
+        }
     }
 }
