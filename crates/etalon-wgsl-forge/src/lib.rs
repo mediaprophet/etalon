@@ -9,6 +9,7 @@
 pub mod abi_synthesis;
 pub mod anvil_profile;
 pub mod arena_passes;
+pub mod autodiff;
 pub mod autotune;
 pub mod cache;
 pub mod certifier;
