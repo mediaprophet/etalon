@@ -46,9 +46,10 @@ fn map_expr_handles(expr: &mut prism::Expression, f: &mut dyn FnMut(&mut ExprH))
         | prism::Expression::CooperativeMultiplyAdd { a, b, c } => { f(a); f(b); f(c); }
         prism::Expression::CooperativeLoad { data, .. } => { f(&mut data.pointer); f(&mut data.stride); }
         prism::Expression::Math { arg, arg1, arg2, arg3, .. } => { f(arg); for opt in [arg1, arg2, arg3].into_iter().flatten() { f(opt); } }
-        prism::Expression::ImageSample { image, sampler, coordinate, array_index, level, depth_ref, .. } => {
+        prism::Expression::ImageSample { image, sampler, coordinate, array_index, offset, level, depth_ref, .. } => {
             f(image); f(sampler); f(coordinate);
             if let Some(a) = array_index { f(a); }
+            if let Some(o) = offset { f(o); }
             if let Some(d) = depth_ref { f(d); }
             match level { prism::SampleLevel::Exact(x) | prism::SampleLevel::Bias(x) => f(x), prism::SampleLevel::Gradient { x, y } => { f(x); f(y); } _ => {} }
         }

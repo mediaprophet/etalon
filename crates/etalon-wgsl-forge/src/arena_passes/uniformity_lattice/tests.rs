@@ -458,3 +458,14 @@ fn image_query_size_level_taints_expression_uniformity() {
     verify_no_nonuniform_implicit_samples(&m).unwrap();
     prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&m).unwrap();
 }
+
+#[cfg(feature = "prism-validate")]
+#[test]
+fn hoisting_remaps_image_sample_offsets_in_and_after_branch() {
+    let src = "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @group(0) @binding(2) var dtex: texture_depth_2d; @group(0) @binding(3) var csamp: sampler_comparison; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { var c = vec4<f32>(0.0); if (uv.x > 0.5) { c = textureSample(tex, samp, uv, vec2<i32>(1, 0)); c = c + vec4<f32>(textureSampleCompare(dtex, csamp, uv, 0.5, vec2<i32>(1, 0))); c = c + textureGather(0, tex, samp, uv, vec2<i32>(1, 0)); } let tail = textureSample(tex, samp, uv, vec2<i32>(1, 0)) + vec4<f32>(textureSampleCompare(dtex, csamp, uv, 0.5, vec2<i32>(1, 0))) + textureGather(0, tex, samp, uv, vec2<i32>(1, 0)); return c + tail; }";
+    let mut m = prism::front::wgsl::parse_str(src).unwrap();
+    let r = analyze_and_lower_uniformity(&mut m, UniformityStrategy::HoistDerivativesToSampleGrad).unwrap();
+    assert!(r.rewritten_samples.iter().any(|k| matches!(k, UniformityTransformKind::HoistedGrad { .. })));
+    verify_no_nonuniform_implicit_samples(&m).unwrap();
+    prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&m).unwrap();
+}
