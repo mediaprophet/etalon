@@ -236,7 +236,15 @@ fn nested_loop_inner_break_and_continue_do_not_leak() {
         UniformityLevel::Uniform,
         &BTreeMap::new(),
     );
-    assert_eq!(ex_none, ExitUniformity::default());
+    assert_eq!(
+        ex_none,
+        ExitUniformity {
+            ret: None,
+            kill: Some(UniformityLevel::Varying),
+            brk: None,
+            cont: None,
+        }
+    );
     assert_eq!(taint_none, UniformityLevel::Varying);
 
     let mut outer_with_uniform_break = prism::Block::new();
@@ -407,4 +415,46 @@ fn uniform_exitless_loop_stays_uniform() {
     )
     .validate(&m)
     .unwrap();
+}
+
+#[cfg(feature = "prism-validate")]
+#[test]
+fn helper_loop_kill_and_image_sample_level_uniformity() {
+    let must_lower = [
+        "fn spin() { loop {} } @group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { if (uv.x > 0.5) { spin(); } return textureSample(tex, samp, uv); }",
+        "fn spin_if(x: f32) { if (x > 0.5) { loop {} } } @group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { spin_if(uv.x); return textureSample(tex, samp, uv); }",
+        "fn maybe_spin(x: f32) { loop { if (x > 0.5) { break; } } } @group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { maybe_spin(uv.x); return textureSample(tex, samp, uv); }",
+        "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { let s = textureSampleLevel(tex, samp, vec2<f32>(0.5), uv.x); if (s.x > 0.5) { return vec4<f32>(0.0); } return textureSample(tex, samp, uv); }",
+    ];
+    for src in must_lower {
+        let mut m = prism::front::wgsl::parse_str(src).unwrap();
+        assert!(matches!(verify_no_nonuniform_implicit_samples(&m), Err(UniformityError::RemainingNonUniformSample { .. })));
+        let r = analyze_and_lower_uniformity(&mut m, UniformityStrategy::HoistDerivativesToSampleGrad).unwrap();
+        assert_eq!(r.rewritten_samples.len(), 1);
+        verify_no_nonuniform_implicit_samples(&m).unwrap();
+        prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&m).unwrap();
+    }
+    let must_stay_uniform = [
+        "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @group(0) @binding(2) var<uniform> flag: u32; fn finite() { loop { if (flag > 0u) { break; } } } @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { finite(); return textureSample(tex, samp, uv); }",
+        "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; fn early_ret(x: f32) { if (x > 0.5) { return; } } @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { early_ret(uv.x); return textureSample(tex, samp, uv); }",
+    ];
+    for src in must_stay_uniform {
+        let mut m = prism::front::wgsl::parse_str(src).unwrap();
+        let r = analyze_and_lower_uniformity(&mut m, UniformityStrategy::HoistDerivativesToSampleGrad).unwrap();
+        assert!(r.rewritten_samples.is_empty());
+        verify_no_nonuniform_implicit_samples(&m).unwrap();
+        prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&m).unwrap();
+    }
+}
+
+#[cfg(feature = "prism-validate")]
+#[test]
+fn image_query_size_level_taints_expression_uniformity() {
+    let src = "@group(0) @binding(0) var tex: texture_2d<f32>; @group(0) @binding(1) var samp: sampler; @fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { let dims = textureDimensions(tex, i32(uv.x * 4.0)); if (dims.x > 4u) { return vec4<f32>(0.0); } return textureSample(tex, samp, uv); }";
+    let mut m = prism::front::wgsl::parse_str(src).unwrap();
+    assert!(matches!(verify_no_nonuniform_implicit_samples(&m), Err(UniformityError::RemainingNonUniformSample { .. })));
+    let r = analyze_and_lower_uniformity(&mut m, UniformityStrategy::HoistDerivativesToSampleGrad).unwrap();
+    assert_eq!(r.rewritten_samples.len(), 1);
+    verify_no_nonuniform_implicit_samples(&m).unwrap();
+    prism::valid::Validator::new(prism::valid::ValidationFlags::all(), prism::valid::Capabilities::all()).validate(&m).unwrap();
 }

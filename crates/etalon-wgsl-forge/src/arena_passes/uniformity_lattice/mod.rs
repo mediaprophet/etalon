@@ -101,11 +101,15 @@ fn expr_level(m: &prism::Module, f: &prism::Function, lvls: &[UniformityLevel], 
         prism::Expression::LocalVariable(lv) => locs.get(lv.index()).copied().unwrap_or(UniformityLevel::Uniform),
         prism::Expression::Compose { components, .. } => components.iter().fold(UniformityLevel::Uniform, |a, c| a.join(g(*c))),
         prism::Expression::Access { base, index } | prism::Expression::Binary { left: base, right: index, .. } => g(*base).join(g(*index)),
-        prism::Expression::AccessIndex { base, .. } | prism::Expression::Splat { value: base, .. } | prism::Expression::Swizzle { vector: base, .. } | prism::Expression::Load { pointer: base } | prism::Expression::Unary { expr: base, .. } | prism::Expression::Relational { argument: base, .. } | prism::Expression::As { expr: base, .. } | prism::Expression::ImageQuery { image: base, .. } | prism::Expression::ArrayLength(base) => g(*base),
+        prism::Expression::AccessIndex { base, .. } | prism::Expression::Splat { value: base, .. } | prism::Expression::Swizzle { vector: base, .. } | prism::Expression::Load { pointer: base } | prism::Expression::Unary { expr: base, .. } | prism::Expression::Relational { argument: base, .. } | prism::Expression::As { expr: base, .. } | prism::Expression::ArrayLength(base) => g(*base),
+        prism::Expression::ImageQuery { image, query } => match query { prism::ImageQuery::Size { level: Some(l) } => g(*image).join(g(*l)), _ => g(*image) },
         prism::Expression::Select { condition: a, accept: b, reject: c } | prism::Expression::CooperativeMultiplyAdd { a, b, c } => g(*a).join(g(*b)).join(g(*c)),
         prism::Expression::Derivative { expr, .. } => UniformityLevel::Varying.join(g(*expr)),
         prism::Expression::Math { arg, arg1, arg2, arg3, .. } => [Some(*arg), *arg1, *arg2, *arg3].into_iter().flatten().fold(UniformityLevel::Uniform, |a, x| a.join(g(x))),
-        prism::Expression::ImageSample { image, sampler, coordinate, array_index, depth_ref, .. } => [Some(*image), Some(*sampler), Some(*coordinate), *array_index, *depth_ref].into_iter().flatten().fold(UniformityLevel::Uniform, |a, x| a.join(g(x))),
+        prism::Expression::ImageSample { image, sampler, coordinate, array_index, offset, level, depth_ref, .. } => {
+            let base = [Some(*image), Some(*sampler), Some(*coordinate), *array_index, *offset, *depth_ref].into_iter().flatten().fold(UniformityLevel::Uniform, |a, x| a.join(g(x)));
+            match level { prism::SampleLevel::Auto | prism::SampleLevel::Zero => base, prism::SampleLevel::Exact(x) | prism::SampleLevel::Bias(x) => base.join(g(*x)), prism::SampleLevel::Gradient { x, y } => base.join(g(*x)).join(g(*y)) }
+        }
         prism::Expression::ImageLoad { image, coordinate, array_index, sample, level } => [Some(*image), Some(*coordinate), *array_index, *sample, *level].into_iter().flatten().fold(UniformityLevel::Uniform, |a, x| a.join(g(x))),
         _ => UniformityLevel::Varying,
     }
@@ -165,9 +169,10 @@ pub(crate) fn block_exit_uniformity(b: &prism::Block, lvls: &[UniformityLevel], 
         }
         prism::Statement::Loop { body, continuing, break_if } => {
             let (hdr, _, ex) = loop_uniformity_header(body, continuing, *break_if, lvls, cur, fn_kill);
-            exit = exit.join(ex.without_loop());
-            taint = taint.join(join_opt(ex.non_loop_exit(), ex.brk).unwrap_or(hdr));
-            cur = ctrl.join(taint);
+            let loop_taint = join_opt(ex.non_loop_exit(), ex.brk).unwrap_or(hdr);
+            let mut out = ex.without_loop();
+            if (ex.non_loop_exit().is_none() && ex.brk.is_none()) || loop_taint != UniformityLevel::Uniform { out.kill = join_opt(out.kill, Some(loop_taint)); }
+            exit = exit.join(out); taint = taint.join(loop_taint); cur = ctrl.join(taint);
         }
         prism::Statement::Return { .. } => { exit.ret = join_opt(exit.ret, Some(cur)); taint = taint.join(cur); }
         prism::Statement::Kill => { exit.kill = join_opt(exit.kill, Some(cur)); taint = taint.join(cur); }
