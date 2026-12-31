@@ -53,7 +53,7 @@ futures-channel = { version = "0.3.32", optional = true }
 wgpu = { package = "etalon", path = "../../etalon", optional = true, default-features = false, features = [
     "spirv",
 ] }
-prism = { workspace = true, optional = true, features = ["spv-out"] }
+prism = { workspace = true, optional = true, features = ["spv-out", "msl-out", "hlsl-out"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cudarc = { version = "0.19.8", optional = true, features = ["cuda-13030"] }

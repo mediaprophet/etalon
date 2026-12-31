@@ -2,15 +2,17 @@
 
 use alloc::{
     borrow::Cow,
-    boxed::Box,
     string::{String, ToString as _},
     sync::Arc,
+    vec::Vec,
 };
-use core::mem::ManuallyDrop;
 
 use crate::{
     binding_model::PipelineLayout,
-    device::Device,
+    device::{
+        resource::{CachedHalModule, CompiledStageCacheKey},
+        Device,
+    },
     hal_label,
     pipeline::{self, CreatePipelineError, ShaderModuleState},
     resource::ParentDevice as _,
@@ -34,7 +36,7 @@ pub(super) struct StageCompiler<'d> {
     pub validated: wgt::ShaderStages,
 }
 
-/// A validated stage owning a generated module or borrowing a passthrough module.
+/// A validated stage owning a cached HAL module handle or borrowing a passthrough module.
 pub(super) struct CompiledStage<'a> {
     module: StageModule<'a>,
     pub entry_point: String,
@@ -42,24 +44,24 @@ pub(super) struct CompiledStage<'a> {
     zero_initialize_workgroup_memory: bool,
 }
 
-/// An owned generated module or borrowed passthrough module.
+/// A device-cached generated module or borrowed passthrough module.
 enum StageModule<'a> {
-    Generated(GeneratedModule<'a>),
+    Cached(Arc<CachedHalModule>),
     Passthrough(&'a dyn hal::DynShaderModule),
 }
 
-/// Destroys a generated HAL module when pipeline creation ends.
-struct GeneratedModule<'a> {
-    device: &'a Device,
-    raw: ManuallyDrop<Box<dyn hal::DynShaderModule>>,
-}
-
-impl Drop for GeneratedModule<'_> {
-    fn drop(&mut self) {
-        // SAFETY: We never use `self.raw` again.
-        let raw = unsafe { ManuallyDrop::take(&mut self.raw) };
-        unsafe { self.device.raw().destroy_shader_module(raw) };
+fn hash_pipeline_constants(constants: &prism::back::PipelineConstants) -> [u8; 32] {
+    let mut keys: Vec<&String> = constants.keys().collect();
+    keys.sort_unstable();
+    let mut hasher = blake3::Hasher::new();
+    for key in keys {
+        hasher.update(&(key.len() as u32).to_le_bytes());
+        hasher.update(key.as_bytes());
+        let val = constants[key];
+        let norm = if val == 0.0 { 0.0f64.to_bits() } else { val.to_bits() };
+        hasher.update(&norm.to_le_bytes());
     }
+    *hasher.finalize().as_bytes()
 }
 
 impl<'d> StageCompiler<'d> {
@@ -142,41 +144,58 @@ impl<'d> StageCompiler<'d> {
                     .map_err(stage_err)?;
                 self.validated |= stage_bit;
 
-                // HAL modules own their shader data, so borrowed override results must be cloned.
-                let hal_shader = hal::ShaderInput::Prism(hal::PrismShader {
-                    module: Cow::Owned(module.into_owned()),
-                    info: info.into_owned(),
-                    debug_source: shader.debug_source.clone(),
-                });
-                let hal_desc = hal::ShaderModuleDescriptor {
-                    label: hal_label(
-                        Some(shader_module.label.as_str()).filter(|label| !label.is_empty()),
-                        self.device.instance_flags,
-                    ),
+                let weak_module = Arc::downgrade(shader_module);
+                let cache_key = CompiledStageCacheKey::new(
+                    alloc::sync::Weak::as_ptr(&weak_module) as usize,
+                    stage_bit,
+                    entry_point.clone(),
+                    hash_pipeline_constants(&desc.constants),
                     runtime_checks,
-                };
-                let raw = unsafe {
-                    self.device
-                        .raw()
-                        .create_shader_module(&hal_desc, hal_shader)
-                }
-                .map_err(|error| match error {
-                    hal::ShaderError::Device(error) => {
-                        CreatePipelineError::Device(self.device.handle_hal_error(error))
+                );
+                let cached = match self.device.get_cached_stage_module(&cache_key) {
+                    Some(hit) => hit,
+                    None => {
+                        let hal_shader = hal::ShaderInput::Prism(hal::PrismShader {
+                            module: Cow::Owned(module.into_owned()),
+                            info: info.into_owned(),
+                            debug_source: shader.debug_source.clone(),
+                        });
+                        let hal_desc = hal::ShaderModuleDescriptor {
+                            label: hal_label(
+                                Some(shader_module.label.as_str()).filter(|label| !label.is_empty()),
+                                self.device.instance_flags,
+                            ),
+                            runtime_checks,
+                        };
+                        let raw = unsafe {
+                            self.device
+                                .raw()
+                                .create_shader_module(&hal_desc, hal_shader)
+                        }
+                        .map_err(|error| match error {
+                            hal::ShaderError::Device(error) => {
+                                CreatePipelineError::Device(self.device.handle_hal_error(error))
+                            }
+                            hal::ShaderError::Compilation(message) => {
+                                CreatePipelineError::Internal {
+                                    stage: stage_bit,
+                                    message,
+                                }
+                            }
+                        })?;
+                        let hal_mod = Arc::new(CachedHalModule::new(raw));
+                        self.device.insert_cached_stage_module(
+                            cache_key,
+                            weak_module,
+                            Arc::clone(&hal_mod),
+                        );
+                        hal_mod
                     }
-                    hal::ShaderError::Compilation(message) => CreatePipelineError::Internal {
-                        stage: stage_bit,
-                        message,
-                    },
-                })?;
+                };
 
                 Ok(CompiledStage {
-                    module: StageModule::Generated(GeneratedModule {
-                        device: self.device,
-                        raw: ManuallyDrop::new(raw),
-                    }),
+                    module: StageModule::Cached(cached),
                     entry_point,
-                    // The overrides have already been applied.
                     constants: Cow::Owned(Default::default()),
                     zero_initialize_workgroup_memory: desc.zero_initialize_workgroup_memory,
                 })
@@ -201,7 +220,7 @@ impl<'d> StageCompiler<'d> {
 impl CompiledStage<'_> {
     pub fn to_hal(&self) -> hal::ProgrammableStage<'_, dyn hal::DynShaderModule> {
         let module = match self.module {
-            StageModule::Generated(ref generated) => &**generated.raw,
+            StageModule::Cached(ref cached) => cached.raw().as_ref(),
             StageModule::Passthrough(raw) => raw,
         };
         hal::ProgrammableStage {

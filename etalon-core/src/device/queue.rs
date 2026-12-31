@@ -35,7 +35,7 @@ use crate::{
         BufferMapState, DestroyedBuffer, DestroyedQuerySet, DestroyedResourceError,
         DestroyedTexture, FlushedStagingBuffer, InvalidOrDestroyedResourceError,
         InvalidResourceError, Labeled, ParentDevice, ResourceErrorIdent, ResourceState,
-        StagingBuffer, Texture, TextureInner, Trackable, TrackingData,
+        StagingBuffer, StagingRing, Texture, TextureInner, Trackable, TrackingData,
     },
     resource_log,
     scratch::ScratchBuffer,
@@ -427,6 +427,7 @@ pub(crate) struct PendingWrites {
     /// [`pre_submit`]: PendingWrites::pre_submit
     /// [`hoist_buffer_barrier`]: PendingWrites::hoist_buffer_barrier
     hoisted_buffer_barriers: Vec<(Arc<Buffer>, hal::StateTransition<wgt::BufferUses>)>,
+    staging_ring: Option<StagingRing>,
 }
 
 impl PendingWrites {
@@ -444,6 +445,7 @@ impl PendingWrites {
             instance_flags,
             hoisted_staging_buffers: Vec::new(),
             hoisted_buffer_barriers: Vec::new(),
+            staging_ring: None,
         }
     }
 
@@ -563,6 +565,19 @@ impl PendingWrites {
         let staging_buffers = mem::take(&mut self.hoisted_staging_buffers);
         let buffer_barriers = mem::take(&mut self.hoisted_buffer_barriers);
 
+        let ring_barriers = self
+            .staging_ring
+            .as_ref()
+            .into_iter()
+            .flat_map(|ring| ring.dirty_buffers())
+            .map(|buffer| hal::BufferBarrier {
+                buffer,
+                usage: hal::StateTransition {
+                    from: wgt::BufferUses::MAP_WRITE,
+                    to: wgt::BufferUses::COPY_SRC,
+                },
+            });
+
         let barriers = staging_buffers
             .iter()
             .map(|staging_buffer| hal::BufferBarrier {
@@ -572,6 +587,7 @@ impl PendingWrites {
                     to: wgt::BufferUses::COPY_SRC,
                 },
             })
+            .chain(ring_barriers)
             .chain(buffer_barriers.iter().filter_map(|(buffer, usage)| {
                 // The buffer may have been destroyed since the copy was
                 // recorded, in which case there is nothing to sync.
@@ -599,6 +615,7 @@ impl PendingWrites {
         device: &Arc<Device>,
         queue: &Queue,
         snatch_guard: &SnatchGuard,
+        submit_index: SubmissionIndex,
     ) -> Result<Option<EncoderInFlight>, DeviceError> {
         if self.is_recording {
             let pending_buffers = mem::take(&mut self.dst_buffers);
@@ -633,6 +650,9 @@ impl PendingWrites {
             };
 
             let staging_buffers = self.record_hoisted_barriers(&mut encoder, snatch_guard)?;
+            if let Some(ring) = &mut self.staging_ring {
+                ring.mark_submitted(submit_index);
+            }
             encoder
                 .temp_resources
                 .extend(staging_buffers.into_iter().map(TempResource::StagingBuffer));
@@ -886,19 +906,66 @@ impl Queue {
             return Ok(());
         };
 
-        // Platform validation requires that the staging buffer always be
-        // freed, even if an error occurs. All paths from here must call
-        // `device.pending_writes.consume`.
-        let mut staging_buffer = StagingBuffer::new(&self.device, data_size)?;
+        self.validate_write_buffer_impl(buffer.as_ref(), buffer_offset, data_size.get())?;
 
+        let snatch_guard = self.device.snatchable_lock.read();
+        let dst_raw = buffer.try_raw(&snatch_guard)?;
+        let mut pending_writes = self.pending_writes.lock();
+
+        let ring_alloc = pending_writes
+            .staging_ring
+            .get_or_insert_with(|| StagingRing::new(self.device.clone()))
+            .write_bytes(data, wgt::COPY_BUFFER_ALIGNMENT)?;
+
+        if let Some(alloc) = ring_alloc {
+            let transition = {
+                let mut trackers = self.device.trackers.lock();
+                trackers
+                    .buffers
+                    .set_single(&buffer, wgt::BufferUses::COPY_DST)
+            };
+            let region = hal::BufferCopy {
+                src_offset: alloc.offset,
+                dst_offset: buffer_offset,
+                size: alloc.size,
+            };
+            let inline_transition = pending_writes.hoist_buffer_barrier(&buffer, transition);
+            let pw = &mut *pending_writes;
+            if !pw.is_recording {
+                let flags = pw.instance_flags;
+                unsafe {
+                    pw.command_encoder
+                        .begin_encoding(hal_label(Some("(etalon internal) PendingWrites"), flags))
+                        .unwrap();
+                }
+                pw.is_recording = true;
+            }
+            let src_raw = pw
+                .staging_ring
+                .as_ref()
+                .expect("staging ring initialized")
+                .chunk_raw(alloc.chunk_idx);
+            let encoder = pw.command_encoder.as_mut();
+            unsafe {
+                if let Some(transition) = inline_transition {
+                    encoder.transition_buffers(&[transition.into_hal(&buffer, &snatch_guard)]);
+                }
+                encoder.copy_buffer_to_buffer(src_raw, dst_raw, &[region]);
+            }
+            pending_writes.insert_buffer(&buffer);
+            buffer
+                .initialization_status
+                .write()
+                .drain(buffer_offset..(buffer_offset + alloc.size.get()));
+            return Ok(());
+        }
+
+        let mut staging_buffer = StagingBuffer::new(&self.device, data_size)?;
         let staging_buffer = {
             profiling::scope!("copy");
             staging_buffer.write_exact(data);
             staging_buffer.flush()
         };
-
-        let snatch_guard = self.device.snatchable_lock.read();
-        let mut pending_writes = self.pending_writes.lock();
 
         let result = self.write_staging_buffer_impl(
             &snatch_guard,
@@ -1038,6 +1105,10 @@ impl Queue {
         buffer_offset: u64,
     ) -> Result<(), QueueWriteError> {
         self.device.check_is_valid()?;
+        self.same_device_as(buffer.as_ref())?;
+        self.validate_write_buffer_impl(&buffer, buffer_offset, staging_buffer.size.into())?;
+
+        let dst_raw = buffer.try_raw(snatch_guard)?;
 
         let transition = {
             let mut trackers = self.device.trackers.lock();
@@ -1045,12 +1116,6 @@ impl Queue {
                 .buffers
                 .set_single(&buffer, wgt::BufferUses::COPY_DST)
         };
-
-        let dst_raw = buffer.try_raw(snatch_guard)?;
-
-        self.same_device_as(buffer.as_ref())?;
-
-        self.validate_write_buffer_impl(&buffer, buffer_offset, staging_buffer.size.into())?;
 
         let region = hal::BufferCopy {
             src_offset: 0,
@@ -2024,6 +2089,7 @@ impl Queue {
             &self.device,
             self,
             &snatch_guard,
+            submit_index,
         ) {
             Ok(Some(pending_execution)) => {
                 executions.insert(0, pending_execution);

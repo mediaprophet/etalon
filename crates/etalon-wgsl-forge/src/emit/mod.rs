@@ -1,5 +1,6 @@
 //! Target backend emission dispatch and code generation.
 
+pub mod anvil_npu;
 pub mod cache;
 pub mod coopmat;
 pub mod cuda_c;
@@ -10,6 +11,7 @@ pub mod hlsl_wave;
 mod iq_power;
 pub mod msl;
 pub mod msl_kernels;
+pub mod native_fast_path;
 #[cfg(all(feature = "cuda", not(target_family = "wasm")))]
 pub mod nvcc;
 pub mod wgsl;
@@ -20,6 +22,9 @@ use serde::{Deserialize, Serialize};
 use crate::ir::{ForgeError, KernelSpec, Op};
 use crate::schedule::Schedule;
 
+pub use anvil_npu::{AnvilNpuGraph, NpuCapabilities, NpuDtype, NpuLoweringError, NpuOpKind, NpuOpNode, NpuTensorDesc};
+#[cfg(feature = "prism-validate")]
+pub use anvil_npu::{lower_entry_point_to_anvil_npu, lower_prism_module_to_anvil_npu};
 pub use coopmat::{
     matmul_tc_f16_16x16_wgsl, matmul_tc_i8_16x16x32_wgsl, matmul_tc_wgsl, matmul_tc_wgsl_tiled,
     should_use_coopmat, CoopMatShape, MATMUL_TC_TILED_ENTRY, TILE, WGPU_COOPMAT_BLOCKED,
@@ -35,6 +40,9 @@ pub use hlsl_wave::{
     emit_hlsl_wave_kernel, emit_topk_wave_hlsl,
 };
 pub use msl::{emit_msl, emit_msl_kernel};
+#[cfg(feature = "prism-validate")]
+pub use native_fast_path::lower_compacted_native;
+pub use native_fast_path::{NativeArtifact, NativeEmitResult, NativeFastPathError, NativeLoweringStats, NativeTarget};
 #[cfg(all(feature = "cuda", not(target_family = "wasm")))]
 pub use nvcc::{compile_cuda_to_ptx, emit_shader_ptx};
 pub use wgsl::{emit_wgsl, emit_wgsl_kernel};

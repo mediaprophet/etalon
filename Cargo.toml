@@ -189,6 +189,7 @@ etalon-types = { version = "0.0.3", path = "./etalon-types", default-features = 
 etalon-agent = { version = "0.0.3", path = "./crates/etalon-agent", default-features = false }
 etalon-cuda = { version = "0.0.3", path = "./crates/etalon-cuda" }
 etalon-wgsl-forge = { version = "0.0.3", path = "./crates/etalon-wgsl-forge", default-features = false }
+etalon-forge = { version = "0.0.3", path = "./crates/etalon-forge", default-features = false }
 etalon-nquin = { version = "0.0.3", path = "./crates/etalon-nquin", default-features = false }
 etalon-tensor = { version = "0.0.3", path = "./crates/etalon-tensor", default-features = false }
 etalon-render = { version = "0.0.3", path = "./crates/etalon-render", default-features = false }
