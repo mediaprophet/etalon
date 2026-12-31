@@ -602,3 +602,96 @@ fn precision_and_source_changes_mint_new_keys() {
     assert_ne!(generated.cache_key, mutated.cache_key);
     assert_ne!(mutated.source_digest, generated.source_digest);
 }
+
+#[test]
+fn si_units_and_coord_frames_fail_closed() {
+    use super::contract::{CoordFrame, PhysicalUnit, SiExponents};
+
+    assert_eq!(
+        PhysicalUnit::radiance().to_si_exponents(),
+        SiExponents([0, 1, -3, 0, 0, 0, 0, -1, 0])
+    );
+    assert_eq!(
+        PhysicalUnit::spectral_radiance().to_si_exponents(),
+        SiExponents([0, 1, -3, 0, 0, 0, 0, -1, -1])
+    );
+    assert_eq!(
+        PhysicalUnit::irradiance().to_si_exponents(),
+        PhysicalUnit::heat_flux().to_si_exponents()
+    );
+    assert_eq!(
+        PhysicalUnit::acoustic_impedance().to_si_exponents(),
+        SiExponents([-2, 1, -1, 0, 0, 0, 0, 0, 0])
+    );
+    assert_eq!(
+        PhysicalUnit::temperature().to_si_exponents(),
+        SiExponents([0, 0, 0, 0, 1, 0, 0, 0, 0])
+    );
+    assert_eq!(
+        PhysicalUnit::wavelength().to_si_exponents(),
+        SiExponents([0, 0, 0, 0, 0, 0, 0, 0, 1])
+    );
+
+    assert_eq!(
+        PhysicalUnit::Length
+            .checked_add_compat(PhysicalUnit::Si(SiExponents::LENGTH))
+            .unwrap(),
+        PhysicalUnit::Length
+    );
+    assert_eq!(
+        PhysicalUnit::Dimensionless
+            .checked_add_compat(PhysicalUnit::Si(SiExponents::DIMENSIONLESS))
+            .unwrap(),
+        PhysicalUnit::Dimensionless
+    );
+    assert_eq!(
+        PhysicalUnit::irradiance()
+            .checked_add_compat(PhysicalUnit::heat_flux())
+            .unwrap(),
+        PhysicalUnit::irradiance()
+    );
+    assert!(PhysicalUnit::spectral_radiance()
+        .checked_add_compat(PhysicalUnit::Dimensionless)
+        .is_err());
+    assert!(PhysicalUnit::radiance()
+        .checked_add_compat(PhysicalUnit::spectral_radiance())
+        .is_err());
+    assert!(PhysicalUnit::Index
+        .checked_add_compat(PhysicalUnit::Dimensionless)
+        .is_err());
+    assert!(PhysicalUnit::Angle
+        .checked_add_compat(PhysicalUnit::Dimensionless)
+        .is_err());
+
+    let area_div_len = SiExponents::AREA.checked_div(SiExponents::LENGTH).unwrap();
+    assert_eq!(area_div_len, SiExponents::LENGTH);
+    let spectral_times_nm = SiExponents::SPECTRAL_RADIANCE
+        .checked_mul(SiExponents::WAVELENGTH)
+        .unwrap();
+    assert_eq!(spectral_times_nm, SiExponents::RADIANCE);
+    assert!(SiExponents([i8::MAX, 0, 0, 0, 0, 0, 0, 0, 0])
+        .checked_mul(SiExponents::LENGTH)
+        .is_none());
+
+    let leg_json = serde_json::to_string(&PhysicalUnit::Length).unwrap();
+    assert_eq!(leg_json, "\"length\"");
+    let frame_json = serde_json::to_string(&CoordFrame::GeocentricECEF).unwrap();
+    assert_eq!(frame_json, "\"geocentric_ecef\"");
+    assert_eq!(
+        serde_json::from_str::<CoordFrame>(&frame_json).unwrap(),
+        CoordFrame::GeocentricECEF
+    );
+
+    assert_eq!(
+        CoordFrame::WorldSpace
+            .checked_frame_compat(CoordFrame::WorldSpace)
+            .unwrap(),
+        CoordFrame::WorldSpace
+    );
+    assert!(CoordFrame::WorldSpace
+        .checked_frame_compat(CoordFrame::ViewSpace)
+        .is_err());
+    assert!(CoordFrame::TangentSpace
+        .checked_frame_compat(CoordFrame::GeocentricECEF)
+        .is_err());
+}

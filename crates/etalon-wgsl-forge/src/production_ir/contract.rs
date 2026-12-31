@@ -32,6 +32,54 @@ pub enum ArithmeticModel {
     FilteredPredicate,
 }
 
+/// 9-basis SI dimensional exponents ordered as `[m, kg, s, A, K, mol, cd, sr, nm]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct SiExponents(pub [i8; 9]);
+
+impl SiExponents {
+    pub const DIMENSIONLESS: Self = Self([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    pub const LENGTH: Self = Self([1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    pub const AREA: Self = Self([2, 0, 0, 0, 0, 0, 0, 0, 0]);
+    pub const VOLUME: Self = Self([3, 0, 0, 0, 0, 0, 0, 0, 0]);
+    pub const RADIANCE: Self = Self([0, 1, -3, 0, 0, 0, 0, -1, 0]);
+    pub const SPECTRAL_RADIANCE: Self = Self([0, 1, -3, 0, 0, 0, 0, -1, -1]);
+    pub const IRRADIANCE: Self = Self([0, 1, -3, 0, 0, 0, 0, 0, 0]);
+    pub const HEAT_FLUX: Self = Self([0, 1, -3, 0, 0, 0, 0, 0, 0]);
+    pub const ACOUSTIC_IMPEDANCE: Self = Self([-2, 1, -1, 0, 0, 0, 0, 0, 0]);
+    pub const TEMPERATURE: Self = Self([0, 0, 0, 0, 1, 0, 0, 0, 0]);
+    pub const WAVELENGTH: Self = Self([0, 0, 0, 0, 0, 0, 0, 0, 1]);
+
+    pub const fn new(exps: [i8; 9]) -> Self {
+        Self(exps)
+    }
+
+    pub const fn checked_mul(self, rhs: Self) -> Option<Self> {
+        let mut out = [0i8; 9];
+        let mut i = 0;
+        while i < 9 {
+            match self.0[i].checked_add(rhs.0[i]) {
+                Some(v) => out[i] = v,
+                None => return None,
+            }
+            i += 1;
+        }
+        Some(Self(out))
+    }
+
+    pub const fn checked_div(self, rhs: Self) -> Option<Self> {
+        let mut out = [0i8; 9];
+        let mut i = 0;
+        while i < 9 {
+            match self.0[i].checked_sub(rhs.0[i]) {
+                Some(v) => out[i] = v,
+                None => return None,
+            }
+            i += 1;
+        }
+        Some(Self(out))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhysicalUnit {
@@ -41,6 +89,94 @@ pub enum PhysicalUnit {
     Volume,
     Angle,
     Index,
+    Si(SiExponents),
+}
+
+impl PhysicalUnit {
+    pub const fn radiance() -> Self {
+        Self::Si(SiExponents::RADIANCE)
+    }
+
+    pub const fn spectral_radiance() -> Self {
+        Self::Si(SiExponents::SPECTRAL_RADIANCE)
+    }
+
+    pub const fn irradiance() -> Self {
+        Self::Si(SiExponents::IRRADIANCE)
+    }
+
+    pub const fn heat_flux() -> Self {
+        Self::Si(SiExponents::HEAT_FLUX)
+    }
+
+    pub const fn acoustic_impedance() -> Self {
+        Self::Si(SiExponents::ACOUSTIC_IMPEDANCE)
+    }
+
+    pub const fn temperature() -> Self {
+        Self::Si(SiExponents::TEMPERATURE)
+    }
+
+    pub const fn wavelength() -> Self {
+        Self::Si(SiExponents::WAVELENGTH)
+    }
+
+    pub const fn to_si_exponents(self) -> SiExponents {
+        match self {
+            Self::Dimensionless | Self::Angle | Self::Index => SiExponents::DIMENSIONLESS,
+            Self::Length => SiExponents::LENGTH,
+            Self::Area => SiExponents::AREA,
+            Self::Volume => SiExponents::VOLUME,
+            Self::Si(exp) => exp,
+        }
+    }
+
+    pub fn checked_add_compat(self, rhs: Self) -> Result<Self, ForgeError> {
+        match (self, rhs) {
+            (Self::Index, Self::Index) => Ok(Self::Index),
+            (Self::Index, _) | (_, Self::Index) => Err(ForgeError::Validation(format!(
+                "SI unit mismatch: {self:?} cannot combine with index unit {rhs:?}"
+            ))),
+            (Self::Angle, Self::Angle) => Ok(Self::Angle),
+            (Self::Angle, _) | (_, Self::Angle) => Err(ForgeError::Validation(format!(
+                "SI unit mismatch: {self:?} cannot combine with angle unit {rhs:?}"
+            ))),
+            _ => {
+                let lhs_exp = self.to_si_exponents();
+                let rhs_exp = rhs.to_si_exponents();
+                if lhs_exp == rhs_exp {
+                    Ok(self)
+                } else {
+                    Err(ForgeError::Validation(format!(
+                        "SI unit mismatch: {:?} ({:?}) cannot combine with {:?} ({:?})",
+                        self, lhs_exp.0, rhs, rhs_exp.0
+                    )))
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoordFrame {
+    WorldSpace,
+    ViewSpace,
+    TangentSpace,
+    #[serde(rename = "geocentric_ecef")]
+    GeocentricECEF,
+}
+
+impl CoordFrame {
+    pub fn checked_frame_compat(self, rhs: Self) -> Result<Self, ForgeError> {
+        if self == rhs {
+            Ok(self)
+        } else {
+            Err(ForgeError::Validation(format!(
+                "coordinate frame mismatch: {self:?} cannot combine with {rhs:?} without an explicit transform"
+            )))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
