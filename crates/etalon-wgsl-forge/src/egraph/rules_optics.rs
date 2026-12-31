@@ -13,6 +13,9 @@ pub fn apply_optics_rules(
     arena: &mut EGraphArena,
     legality: RewriteLegality,
 ) -> Result<bool, EGraphStopReason> {
+    if !legality.allows_float_consts() {
+        return Ok(false);
+    }
     let snapshot = arena.snapshot_nodes();
     let mut actions = Vec::new();
     let mut changed = false;
@@ -94,7 +97,7 @@ pub fn apply_optics_rules(
                     }
                 }
             }
-            ENode::Mul(a, b) if legality.domain_nonzero_finite => {
+            ENode::Mul(a, b) if legality.domain_nonzero_finite && legality.allows_reassoc() => {
                 if matches_rsqrt_dot_self(arena, b, a) {
                     actions.push(OpticsAction::AddAndUnion {
                         class: cid,

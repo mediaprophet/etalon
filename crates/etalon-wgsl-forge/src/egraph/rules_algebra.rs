@@ -49,38 +49,51 @@ impl RewriteLegality {
         Self::from_assumptions(contract.arithmetic, &contract.assumptions)
     }
 
-    pub const fn allows_reassoc(self) -> bool {
+    pub const fn is_filtered(self) -> bool {
+        matches!(self.arithmetic, ArithmeticModel::FilteredPredicate)
+    }
+
+    pub const fn is_integer(self) -> bool {
         matches!(
             self.arithmetic,
             ArithmeticModel::IntegerI32 | ArithmeticModel::IntegerU32
-        ) || self.fp_reassoc
+        )
+    }
+
+    pub const fn allows_float_consts(self) -> bool {
+        !self.is_filtered() && !self.is_integer()
+    }
+
+    pub const fn allows_reassoc(self) -> bool {
+        !self.is_filtered() && (self.is_integer() || self.fp_reassoc)
     }
 
     pub const fn allows_fma(self) -> bool {
-        !matches!(self.arithmetic, ArithmeticModel::FilteredPredicate) && self.fma_contract
+        !self.is_filtered() && self.fma_contract
     }
 
     pub const fn allows_commute_add(self) -> bool {
-        !matches!(self.arithmetic, ArithmeticModel::FilteredPredicate)
+        !self.is_filtered()
     }
 
     pub const fn allows_commute_mul(self) -> bool {
-        !matches!(self.arithmetic, ArithmeticModel::FilteredPredicate)
+        !self.is_filtered()
     }
 
     pub const fn allows_identities(self) -> bool {
-        !matches!(self.arithmetic, ArithmeticModel::FilteredPredicate)
+        !self.is_filtered()
+    }
+
+    pub const fn allows_signed_zero_fold(self) -> bool {
+        !self.is_filtered() && (self.is_integer() || self.real_algebra_assumed || self.fp_reassoc)
     }
 
     pub const fn allows_zero_mul(self) -> bool {
-        matches!(
-            self.arithmetic,
-            ArithmeticModel::IntegerI32 | ArithmeticModel::IntegerU32
-        ) || self.real_algebra_assumed
+        !self.is_filtered() && (self.is_integer() || self.real_algebra_assumed)
     }
 
     pub const fn allows_cancel_div(self) -> bool {
-        self.domain_nonzero_finite && self.real_algebra_assumed
+        self.allows_float_consts() && self.domain_nonzero_finite && self.real_algebra_assumed
     }
 }
 
@@ -101,13 +114,17 @@ pub fn apply_algebra_rules(
         match node {
             ENode::Add(a, b) => {
                 if legality.allows_identities() {
-                    if is_pos_zero(arena, b) {
+                    if is_neg_zero(arena, b)
+                        || (legality.allows_signed_zero_fold() && is_pos_zero(arena, b))
+                    {
                         actions.push(AlgebraAction::UnionClass {
                             class: cid,
                             target: a,
                         });
                     }
-                    if is_pos_zero(arena, a) {
+                    if is_neg_zero(arena, a)
+                        || (legality.allows_signed_zero_fold() && is_pos_zero(arena, a))
+                    {
                         actions.push(AlgebraAction::UnionClass {
                             class: cid,
                             target: b,
@@ -232,6 +249,12 @@ pub fn apply_algebra_rules(
 
 fn is_pos_zero(arena: &EGraphArena, class: EClassId) -> bool {
     arena.find_const_in(class).is_some_and(EConst::is_pos_zero)
+}
+
+fn is_neg_zero(arena: &EGraphArena, class: EClassId) -> bool {
+    arena
+        .find_const_in(class)
+        .is_some_and(|c| c.0 == 0x8000_0000)
 }
 
 fn is_one(arena: &EGraphArena, class: EClassId) -> bool {

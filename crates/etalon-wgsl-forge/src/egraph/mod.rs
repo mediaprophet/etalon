@@ -72,6 +72,13 @@ pub fn optimize_with_egraph(
     }
 
     let limits = config.limits.clamped();
+    if input.nodes.len() > limits.max_nodes {
+        return Err(ForgeError::Validation(format!(
+            "input DAG has {} nodes, exceeding e-graph max_nodes {}",
+            input.nodes.len(),
+            limits.max_nodes
+        )));
+    }
     let mut arena = EGraphArena::new(limits);
     let mut ids = Vec::with_capacity(input.nodes.len());
     for op in &input.nodes {
@@ -94,20 +101,8 @@ pub fn optimize_with_egraph(
             ExtractedOp::Cos(a) => ENode::Cos(ids[a]),
             ExtractedOp::Normalize(a) => ENode::Normalize(ids[a]),
             ExtractedOp::CallSubroutine { id, arg } => ENode::CallSubroutine { id, arg: ids[arg] },
-            ExtractedOp::UnrolledLoop { id, trips, body } => ENode::UnrolledLoop {
-                id,
-                trips,
-                body: ids[body],
-            },
-            ExtractedOp::DynamicLoop {
-                id,
-                trips_override_id,
-                body,
-            } => ENode::DynamicLoop {
-                id,
-                trips_override_id,
-                body: ids[body],
-            },
+            ExtractedOp::UnrolledLoop { id, trips, body } => ENode::UnrolledLoop { id, trips, body: ids[body] },
+            ExtractedOp::DynamicLoop { id, trips_override_id, body } => ENode::DynamicLoop { id, trips_override_id, body: ids[body] },
         };
         let id = arena.add(node).map_err(|stop| {
             ForgeError::Validation(format!(
@@ -298,51 +293,30 @@ mod tests {
             report.lowering_fallback,
             LoweringFallback::Tier2OverrideDynamicLoop
         );
-        assert!(report
-            .dag
-            .nodes
-            .iter()
-            .any(|op| matches!(op, ExtractedOp::DynamicLoop { .. })));
-        assert!(report
-            .dag
-            .nodes
-            .iter()
-            .any(|op| matches!(op, ExtractedOp::CallSubroutine { id: 7, .. })));
+        assert!(report.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::DynamicLoop { .. })));
+        assert!(report.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::CallSubroutine { id: 7, .. })));
+        assert_eq!(report.estimated_cost.instruction_weight, report.dag.instruction_weight());
+        assert!(report.weight_decision.estimated_units > 3_072);
     }
 
     #[test]
     fn node_limit_and_iteration_limit_terminate_deterministically() {
         let mut b = DagBuilder::new();
-        let a = b.var(0);
-        let c = b.var(1);
-        let d = b.var(2);
-        let e = b.var(3);
-        let ab = b.add(a, c);
-        let cd = b.add(d, e);
-        let root = b.add(ab, cd);
-        let dag = b.finish(root);
+        let (a, c, d, e) = (b.var(0), b.var(1), b.var(2), b.var(3));
+        let (ab, cd) = (b.add(a, c), b.add(d, e));
+        let root = b.add(ab, cd); let dag = b.finish(root);
 
         let mut node_cfg = strict_cfg();
         node_cfg.legality.fp_reassoc = true;
-        node_cfg.limits = EGraphLimits {
-            max_nodes: 8,
-            max_eclasses: 64,
-            max_iterations: 32,
-        };
-        let n1 = optimize_with_egraph(&dag, &node_cfg).unwrap();
-        let n2 = optimize_with_egraph(&dag, &node_cfg).unwrap();
+        node_cfg.limits = EGraphLimits { max_nodes: 8, max_eclasses: 64, max_iterations: 32 };
+        let (n1, n2) = (optimize_with_egraph(&dag, &node_cfg).unwrap(), optimize_with_egraph(&dag, &node_cfg).unwrap());
         assert_eq!(n1.stop_reason, EGraphStopReason::NodeLimit);
         assert_eq!(n1.canonical_hash, n2.canonical_hash);
 
         let mut iter_cfg = strict_cfg();
         iter_cfg.legality.fp_reassoc = true;
-        iter_cfg.limits = EGraphLimits {
-            max_nodes: 4_096,
-            max_eclasses: 2_048,
-            max_iterations: 1,
-        };
-        let i1 = optimize_with_egraph(&dag, &iter_cfg).unwrap();
-        let i2 = optimize_with_egraph(&dag, &iter_cfg).unwrap();
+        iter_cfg.limits = EGraphLimits { max_nodes: 4_096, max_eclasses: 2_048, max_iterations: 1 };
+        let (i1, i2) = (optimize_with_egraph(&dag, &iter_cfg).unwrap(), optimize_with_egraph(&dag, &iter_cfg).unwrap());
         assert_eq!(i1.stop_reason, EGraphStopReason::IterationLimit);
         assert_eq!(i1.canonical_hash, i2.canonical_hash);
     }
@@ -351,17 +325,29 @@ mod tests {
     fn identities_optics_and_invalid_inputs_behave_fail_closed() {
         let mut b = DagBuilder::new();
         let x = b.var(0);
-        let zero = b.const_f32(0.0);
+        let neg_zero = b.const_f32(-0.0);
         let one = b.const_f32(1.0);
         let two = b.const_f32(2.0);
-        let x_plus_0 = b.add(x, zero);
-        let x_times_1 = b.mul(x_plus_0, one);
+        let x_plus_neg_zero = b.add(x, neg_zero);
+        let x_times_1 = b.mul(x_plus_neg_zero, one);
         let sq = b.pow(x_times_1, two);
         let dag = b.finish(sq);
         let r = optimize_with_egraph(&dag, &strict_cfg()).unwrap();
         assert_eq!(r.stop_reason, EGraphStopReason::Saturated);
-        assert!(!r.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Pow(_, _))));
+        assert!(!r.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Pow(_, _) | ExtractedOp::Add(_, _))));
         assert!(r.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Mul(_, _))));
+
+        let mut bz = DagBuilder::new();
+        let xv = bz.var(0);
+        let zp = bz.const_f32(0.0);
+        let add_pz = bz.add(xv, zp);
+        let dag_pz = bz.finish(add_pz);
+        let strict_pz = optimize_with_egraph(&dag_pz, &strict_cfg()).unwrap();
+        assert!(strict_pz.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Add(_, _))));
+        let mut reassoc_pz_cfg = strict_cfg();
+        reassoc_pz_cfg.legality.fp_reassoc = true;
+        let reassoc_pz = optimize_with_egraph(&dag_pz, &reassoc_pz_cfg).unwrap();
+        assert_eq!(reassoc_pz.dag.nodes.len(), 1);
 
         let mut b2 = DagBuilder::new();
         let u = b2.var(0);
@@ -369,11 +355,7 @@ mod tests {
         let uz = b2.mul(u, z2);
         let dag_uz = b2.finish(uz);
         let strict_uz = optimize_with_egraph(&dag_uz, &strict_cfg()).unwrap();
-        assert!(strict_uz
-            .dag
-            .nodes
-            .iter()
-            .any(|op| matches!(op, ExtractedOp::Mul(_, _))));
+        assert!(strict_uz.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Mul(_, _))));
         let mut real_cfg = strict_cfg();
         real_cfg.legality.real_algebra_assumed = true;
         let real_uz = optimize_with_egraph(&dag_uz, &real_cfg).unwrap();
@@ -381,26 +363,16 @@ mod tests {
         assert!(matches!(real_uz.dag.nodes[0], ExtractedOp::Const(0)));
 
         let mut b3 = DagBuilder::new();
-        let a = b3.var(0);
-        let c = b3.var(1);
-        let d = b3.var(2);
+        let (a, c, d) = (b3.var(0), b3.var(1), b3.var(2));
         let cd = b3.mul(c, d);
         let sub = b3.sub(a, cd);
         let dag_sub = b3.finish(sub);
         let strict_sub = optimize_with_egraph(&dag_sub, &strict_cfg()).unwrap();
-        assert!(!strict_sub
-            .dag
-            .nodes
-            .iter()
-            .any(|op| matches!(op, ExtractedOp::Fma(_, _, _))));
+        assert!(!strict_sub.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Fma(_, _, _))));
         let mut fma_cfg = strict_cfg();
         fma_cfg.legality.fma_contract = true;
         let fma_sub = optimize_with_egraph(&dag_sub, &fma_cfg).unwrap();
-        assert!(fma_sub
-            .dag
-            .nodes
-            .iter()
-            .any(|op| matches!(op, ExtractedOp::Fma(_, _, _))));
+        assert!(fma_sub.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Fma(_, _, _))));
 
         let mut b4 = DagBuilder::new();
         let t = b4.var(0);
@@ -411,31 +383,88 @@ mod tests {
         let pyth = b4.add(s2, c2);
         let dag_pyth = b4.finish(pyth);
         let strict_pyth = optimize_with_egraph(&dag_pyth, &strict_cfg()).unwrap();
-        assert!(strict_pyth
-            .dag
-            .nodes
-            .iter()
-            .any(|op| matches!(op, ExtractedOp::Sin(_))));
+        assert!(strict_pyth.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Sin(_))));
         let mut trig_cfg = strict_cfg();
         trig_cfg.legality.real_algebra_assumed = true;
         trig_cfg.legality.fp_reassoc = true;
         let opt_pyth = optimize_with_egraph(&dag_pyth, &trig_cfg).unwrap();
         assert_eq!(opt_pyth.dag.nodes.len(), 1);
-        assert!(matches!(
-            opt_pyth.dag.nodes[0],
-            ExtractedOp::Const(bits) if bits == 1.0f32.to_bits()
-        ));
+        assert!(matches!(opt_pyth.dag.nodes[0], ExtractedOp::Const(bits) if bits == 1.0f32.to_bits()));
 
-        let empty = CanonicalDag {
-            nodes: Vec::new(),
-            root: 0,
-        };
-        assert!(optimize_with_egraph(&empty, &strict_cfg()).is_err());
+        assert!(optimize_with_egraph(&CanonicalDag { nodes: Vec::new(), root: 0 }, &strict_cfg()).is_err());
+        assert!(optimize_with_egraph(&CanonicalDag { nodes: vec![ExtractedOp::Add(0, 0)], root: 0 }, &strict_cfg()).is_err());
+    }
 
-        let cyclic = CanonicalDag {
-            nodes: vec![ExtractedOp::Add(0, 0)],
-            root: 0,
-        };
-        assert!(optimize_with_egraph(&cyclic, &strict_cfg()).is_err());
+    #[test]
+    fn compound_loop_body_weight_and_zero_trip_cycle_and_override_ids() {
+        let mut b = DagBuilder::new();
+        let mut acc = b.var(0);
+        let inc = b.var(1);
+        for _ in 0..100 {
+            acc = b.add(acc, inc);
+        }
+        let l1 = b.unrolled_loop(7, 50, acc);
+        let l2 = b.unrolled_loop(7, 51, acc);
+        let root = b.add(l1, l2);
+        let dag = b.finish(root);
+        assert!(dag.instruction_weight() >= 5_000);
+        let report = optimize_with_egraph(&dag, &strict_cfg()).unwrap();
+        assert!(report.icache_guard_triggered);
+        assert_eq!(report.estimated_cost.instruction_weight, report.dag.instruction_weight());
+        let oids: Vec<u32> = report
+            .dag
+            .nodes
+            .iter()
+            .filter_map(|op| match *op {
+                ExtractedOp::DynamicLoop { trips_override_id, .. } => Some(trips_override_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(oids.len(), 2);
+        assert_ne!(oids[0], oids[1]);
+
+        let mut arena = EGraphArena::new(EGraphLimits::default());
+        let va = arena.add(ENode::Var(0)).unwrap();
+        let vb = arena.add(ENode::Var(1)).unwrap();
+        let m = arena.add(ENode::Mul(va, vb)).unwrap();
+        let zloop = arena.add(ENode::UnrolledLoop { id: 1, trips: 0, body: m }).unwrap();
+        assert!(arena.union(m, zloop));
+        arena.rebuild().unwrap();
+        let (out, _, _) = extract_optimal(&arena, m, &AnvilCapabilityProfile::rdna_class(), &AnvilCapabilityProfile::rdna_class().instruction_weight_budget()).unwrap();
+        assert!(out.validate().is_ok());
+    }
+
+    #[test]
+    fn filtered_predicate_integer_models_and_rsqrt_reassoc_guards() {
+        let mut filtered = RewriteLegality::strict(ArithmeticModel::FilteredPredicate);
+        filtered.fp_reassoc = true;
+        filtered.fma_contract = true;
+        filtered.real_algebra_assumed = true;
+        filtered.domain_nonzero_finite = true;
+        assert!(!filtered.allows_reassoc());
+        assert!(!filtered.allows_zero_mul());
+        assert!(!filtered.allows_cancel_div());
+        assert!(!filtered.allows_float_consts());
+
+        let mut int_leg = RewriteLegality::strict(ArithmeticModel::IntegerI32);
+        int_leg.domain_nonzero_finite = true;
+        int_leg.real_algebra_assumed = true;
+        assert!(!int_leg.allows_cancel_div());
+        assert!(!int_leg.allows_float_consts());
+
+        let mut b = DagBuilder::new();
+        let v = b.var(0);
+        let vv = b.dot(v, v);
+        let rs = b.push(ExtractedOp::Rsqrt(vv));
+        let norm_mul = b.mul(v, rs);
+        let dag = b.finish(norm_mul);
+        let mut no_reassoc = strict_cfg();
+        no_reassoc.legality.domain_nonzero_finite = true;
+        let r_strict = optimize_with_egraph(&dag, &no_reassoc).unwrap();
+        assert!(!r_strict.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Normalize(_))));
+        let mut with_reassoc = no_reassoc;
+        with_reassoc.legality.fp_reassoc = true;
+        let r_opt = optimize_with_egraph(&dag, &with_reassoc).unwrap();
+        assert!(r_opt.dag.nodes.iter().any(|op| matches!(op, ExtractedOp::Normalize(_))));
     }
 }

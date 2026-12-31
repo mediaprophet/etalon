@@ -1,7 +1,7 @@
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
 //! `#![no_std]`-compatible Anvil capability profile and L1 I-cache instruction-weight guard.
 
-use anvil_gpu::{hints_for_pci, AnvilHwProfile, AnvilPipelineOverrides, SpecializerHints};
+use anvil_gpu::{AnvilHwProfile, AnvilPipelineOverrides, SpecializerHints};
 use serde::{Deserialize, Serialize};
 
 pub const ANVIL_PROFILE_TAG: [u8; 8] = *b"ANVLPRF1";
@@ -144,8 +144,7 @@ impl AnvilCapabilityProfile {
             anvil_gpu::AssuranceClass::A1RealtimeDeterministic,
             anvil_gpu::EmfSinkOverride::Sink0TristimulusDisplayHdr,
         );
-        let hints = hints_for_pci(vendor_id, device_id);
-        Self::from_specializer_hints(hints, overrides.anvil_hw_profile)
+        Self::from_anvil_overrides(&overrides)
     }
 
     pub const fn is_valid(&self) -> bool {
@@ -288,14 +287,20 @@ impl InstructionWeightBudget {
         } else {
             l1_icache_bytes
         };
-        let safe_inline = if inline_limit_units > max_weight_units {
+        let hard_max = clamped / INSTRUCTION_WEIGHT_BYTES_PER_UNIT;
+        let safe_max = if max_weight_units > hard_max {
+            hard_max
+        } else {
             max_weight_units
+        };
+        let safe_inline = if inline_limit_units > safe_max {
+            safe_max
         } else {
             inline_limit_units
         };
         Self {
             l1_icache_bytes: clamped,
-            max_weight_units,
+            max_weight_units: safe_max,
             inline_limit_units: safe_inline,
         }
     }
@@ -395,5 +400,16 @@ mod tests {
         assert!(over.preserve_subroutines);
         assert!(over.icache_guard_triggered);
         assert_eq!(over.fallback, LoweringFallback::Tier2OverrideDynamicLoop);
+
+        let capped = InstructionWeightBudget::with_limits(32_768, u32::MAX, u32::MAX);
+        assert_eq!(capped.l1_icache_bytes, 32_768);
+        assert_eq!(
+            capped.max_weight_units,
+            32_768 / INSTRUCTION_WEIGHT_BYTES_PER_UNIT
+        );
+        assert_eq!(capped.inline_limit_units, capped.max_weight_units);
+        let forced = capped.evaluate(capped.max_weight_units + 1);
+        assert!(forced.icache_guard_triggered);
+        assert_eq!(forced.fallback, LoweringFallback::Tier2OverrideDynamicLoop);
     }
 }
