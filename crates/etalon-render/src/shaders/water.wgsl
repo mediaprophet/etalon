@@ -1325,8 +1325,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let foam_field = foam_fbm * 0.62 + bubbles * 0.38;
 
     let swash_wave = 0.5 + 0.5 * sin(shore_ratio * 26.0 - time * (2.1 + profile.shoaling * 1.4) + foam_fbm * 2.2);
-    let shore_foam = smoothstep(0.44 - shore_prox * 0.26, 0.76 - shore_prox * 0.14, foam_field * (0.78 + swash_wave * 0.32)) * shore_prox;
-    let edge_froth = smoothstep(0.70, 0.98, shore_prox) * smoothstep(0.26, 0.64, bubbles) * 0.52;
+    let shore_foam = smoothstep(0.48 - shore_prox * 0.20, 0.80 - shore_prox * 0.12, foam_field * (0.74 + swash_wave * 0.28)) * shore_prox * 0.68;
+    let edge_froth = smoothstep(0.74, 0.99, shore_prox) * smoothstep(0.30, 0.68, bubbles) * 0.34;
 
     let jac_compress = clamp((0.88 - input.jacobian) * 2.4, 0.0, 1.0);
     let whitecaps = smoothstep(0.32, 0.78, jac_compress * 0.70 + foam_field * 0.48) * jac_compress * 0.85;
@@ -1341,14 +1341,14 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let breaker_zone = smoothstep(0.52, 0.20, shore_ratio) * smoothstep(0.02, 0.12, shore_ratio);
     let surf_bore = profile.shoaling * breaker_zone * smoothstep(0.36, 0.74, foam_field * 0.60 + ripple_energy * 0.55) * 0.92;
 
-    let obstacle_foam = (obs_res.foam + cutout_foam) * smoothstep(0.18, 0.62, foam_field * 0.75 + 0.35);
+    let obstacle_foam = (obs_res.foam + cutout_foam) * smoothstep(0.22, 0.68, foam_field * 0.72 + 0.32) * 0.72;
     let entity_wake_foam = wake_res.foam * smoothstep(0.20, 0.64, bubbles * 0.6 + foam_fbm * 0.5);
 
     let foam_ctrl = water.quality.z * max(water.quality.w, 0.45);
     let raw_foam = shore_foam + edge_froth + whitecaps + flow_streaks + rapids_boil + surf_bore + cascade_spray + plunge_foam + rain_res.z
         + smoothstep(0.80, 0.97, ripple_energy * 0.65 + foam_fbm * 0.45) * 0.12;
-    let foam = clamp(raw_foam * foam_ctrl + obstacle_foam + entity_wake_foam, 0.0, 0.95);
-    let foam_tint = mix(vec3<f32>(0.91, 0.93, 0.89), vec3<f32>(0.95, 0.97, 0.98), profile.pelagic_mix);
+    let foam = clamp(raw_foam * foam_ctrl + obstacle_foam + entity_wake_foam, 0.0, 0.78);
+    let foam_tint = mix(vec3<f32>(0.80, 0.84, 0.82), vec3<f32>(0.86, 0.89, 0.91), profile.pelagic_mix);
 
     // Cryospheric shoreline & eddy border ice / frazil slush
     let ice_cover = clamp(aqua_env.surface_films.w, 0.0, 1.0);
@@ -1375,8 +1375,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let n_dot_h = clamp(dot(normal, half_vector), 0.0, 1.0);
     let glint_ctrl = max(water.quality.y, 0.22) * (1.0 - ice_mask * 0.65);
     let sharp_exp = mix(72.0, 196.0, dist_atten);
-    let spec_sharp = pow(max(n_dot_h, 0.0), sharp_exp) * glint_ctrl * (1.20 * (1.0 - foam * 0.65));
-    let spec_broad = pow(max(n_dot_h, 0.0), 26.0) * glint_ctrl * (0.20 * (1.0 - foam * 0.45));
+    let glint_damp = (1.0 - foam * 0.80) * (1.0 - shore_prox * 0.45);
+    let spec_sharp = pow(max(n_dot_h, 0.0), sharp_exp) * glint_ctrl * (1.05 * glint_damp);
+    let spec_broad = pow(max(n_dot_h, 0.0), 26.0) * glint_ctrl * (0.16 * (1.0 - foam * 0.62) * (1.0 - shore_prox * 0.30));
     let glint_color = vec3<f32>(1.0, 0.95, 0.82) * spec_sharp + vec3<f32>(0.96, 0.89, 0.74) * spec_broad;
 
     surface_rgb = mix(surface_rgb, foam_tint, foam);
@@ -1435,13 +1436,16 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
         0.94,
     );
     let water_lin = max(surface_rgb, vec3<f32>(0.0));
-    let water_sdr = water_lin / (vec3<f32>(1.0) + max(water_lin - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.65);
+    let water_knee = vec3<f32>(0.72);
+    let water_headroom = vec3<f32>(0.14);
+    let water_excess = max(water_lin - water_knee, vec3<f32>(0.0));
+    let water_sdr = min(water_lin, water_knee) + water_headroom * (vec3<f32>(1.0) - water_headroom / (water_excess + water_headroom));
     let water_c = clamp(water_sdr, vec3<f32>(0.0), vec3<f32>(1.0));
     let water_srgb = select(
         fma(pow(water_c, vec3<f32>(1.0 / 2.4)), vec3<f32>(1.055), vec3<f32>(-0.055)),
         water_c * 12.92,
         water_c <= vec3<f32>(0.0031308)
     );
-    let out_rgb = select(water_lin, water_srgb, u_encode_srgb != 0u);
+    let out_rgb = select(water_c, water_srgb, u_encode_srgb != 0u);
     return vec4<f32>(out_rgb, final_alpha);
 }

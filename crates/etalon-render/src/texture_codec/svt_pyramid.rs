@@ -20,8 +20,8 @@ pub const VK_FORMAT_BC3_UNORM_BLOCK: u32 = 137;
 pub const VK_FORMAT_BC3_SRGB_BLOCK: u32 = 138;
 pub const VK_FORMAT_BC7_UNORM_BLOCK: u32 = 145;
 pub const VK_FORMAT_BC7_SRGB_BLOCK: u32 = 146;
-pub const VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: u32 = 155;
-pub const VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK: u32 = 156;
+pub const VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: u32 = 151;
+pub const VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK: u32 = 152;
 pub const VK_FORMAT_ASTC_4X4_UNORM_BLOCK: u32 = 157;
 pub const VK_FORMAT_ASTC_4X4_SRGB_BLOCK: u32 = 158;
 
@@ -239,10 +239,10 @@ pub const fn svt_vk_format_info(
         VK_FORMAT_BC7_SRGB_BLOCK => {
             Ok((Ktx2ColorSpace::Srgb, Some(CompressedBlockFormat::Bc7Rgba)))
         }
-        147 | 151 | VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK => {
+        VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK => {
             Ok((Ktx2ColorSpace::Linear, Some(CompressedBlockFormat::Etc2Rgba)))
         }
-        148 | 152 | VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK => {
+        VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK => {
             Ok((Ktx2ColorSpace::Srgb, Some(CompressedBlockFormat::Etc2Rgba)))
         }
         VK_FORMAT_ASTC_4X4_UNORM_BLOCK => {

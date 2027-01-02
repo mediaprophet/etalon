@@ -31,7 +31,7 @@ impl CompressedBlockFormat {
             131..=134 => Some(Self::Bc1Rgba),
             137 | 138 => Some(Self::Bc3Rgba),
             145 | 146 => Some(Self::Bc7Rgba),
-            147 | 148 | 151 | 152 | 155 | 156 => Some(Self::Etc2Rgba),
+            151 | 152 => Some(Self::Etc2Rgba),
             157 | 158 => Some(Self::Astc4x4),
             _ => None,
         }
@@ -970,3 +970,26 @@ mod tests;
 #[cfg(test)]
 #[path = "transcode_tests.rs"]
 mod transcode_tests;
+
+#[cfg(test)]
+mod vk_format_mapping_tests {
+    use super::CompressedBlockFormat;
+
+    #[test]
+    fn from_vk_format_matches_vulkan_spec_for_etc2_and_rejects_eac_r11g11() {
+        assert_eq!(CompressedBlockFormat::from_vk_format(131), Some(CompressedBlockFormat::Bc1Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(134), Some(CompressedBlockFormat::Bc1Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(137), Some(CompressedBlockFormat::Bc3Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(138), Some(CompressedBlockFormat::Bc3Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(145), Some(CompressedBlockFormat::Bc7Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(146), Some(CompressedBlockFormat::Bc7Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(147), None);
+        assert_eq!(CompressedBlockFormat::from_vk_format(148), None);
+        assert_eq!(CompressedBlockFormat::from_vk_format(151), Some(CompressedBlockFormat::Etc2Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(152), Some(CompressedBlockFormat::Etc2Rgba));
+        assert_eq!(CompressedBlockFormat::from_vk_format(155), None);
+        assert_eq!(CompressedBlockFormat::from_vk_format(156), None);
+        assert_eq!(CompressedBlockFormat::from_vk_format(157), Some(CompressedBlockFormat::Astc4x4));
+        assert_eq!(CompressedBlockFormat::from_vk_format(158), Some(CompressedBlockFormat::Astc4x4));
+    }
+}
