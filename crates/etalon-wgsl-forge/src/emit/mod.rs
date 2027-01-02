@@ -3,6 +3,7 @@
 pub mod anvil_npu;
 pub mod cache;
 pub mod coopmat;
+pub mod coopvec;
 pub mod cuda_c;
 pub mod cuda_kernels;
 pub mod dxc;
@@ -14,6 +15,7 @@ pub mod msl_kernels;
 pub mod native_fast_path;
 #[cfg(all(feature = "cuda", not(target_family = "wasm")))]
 pub mod nvcc;
+pub mod slm_swizzle;
 pub mod wgsl;
 pub mod wgsl_ops;
 

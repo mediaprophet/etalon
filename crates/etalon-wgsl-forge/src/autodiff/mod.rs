@@ -1,9 +1,13 @@
 //! Copyright (c) 2026 Timothy Charles Holborn. CC BY-NC-ND 4.0.
 //! Arena-IR automatic differentiation (forward JVP, reverse VJP, VGPR checkpointing).
 
+pub mod activity;
+pub mod hvp;
 pub mod jvp;
+pub mod peephole;
 pub mod register_checkpoint;
 pub mod vjp;
+pub mod warp_reduce;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
