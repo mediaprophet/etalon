@@ -21,7 +21,12 @@ gpu-runtime = ["etalon-wgsl-forge/gpu-runtime"]
 gpu-native-dx12 = ["etalon-wgsl-forge/gpu-native-dx12"]
 
 [dependencies]
+anvil-core = { workspace = true }
+anvil-gpu = { workspace = true }
+bytemuck = { workspace = true, features = ["derive"] }
 etalon-wgsl-forge = { workspace = true }
+serde = { workspace = true, features = ["derive", "std"] }
+sha2 = { workspace = true }
 
 [lints]
 workspace = true
