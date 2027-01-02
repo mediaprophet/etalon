@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use pico_args::Arguments;
 
+mod aot_fatbin_pack;
 mod changelog;
 mod install_agility_sdk;
 mod install_warp;
@@ -103,6 +104,9 @@ Commands:
     Prints the required environment variables (ETALON_DX12_AGILITY_SDK_PATH and
     ETALON_DX12_AGILITY_SDK_VERSION) to stdout after installation.
 
+  build-aot-fatbins
+    Pack and verify the <= 12 MiB sm_80..sm_120 .efatbin CoreBootPack (--output <path>, --verify-only).
+
 Options:
   -h, --help  Print help
 ";
@@ -154,6 +158,7 @@ fn main() -> anyhow::Result<ExitCode> {
         Some("vendor-web-sys") => vendor_web_sys::run_vendor_web_sys(shell, args)?,
         Some("install-agility-sdk") => install_agility_sdk::run_install_agility_sdk(shell, args)?,
         Some("install-warp") => install_warp::run_install_warp(shell, args)?,
+        Some("build-aot-fatbins") => aot_fatbin_pack::run_build_aot_fatbins(shell, args)?,
         Some(subcommand) => {
             bad_arguments!("Unknown subcommand: {}", subcommand)
         }
