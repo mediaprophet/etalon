@@ -12,14 +12,23 @@
 //! A secondary hardlink name may be unlinked/replaced without mutating the opened
 //! file object. Namespace stability is not promised: loader/cache lookup must use
 //! the retained lease identity, never re-resolve a pathname to regain authority.
+#[cfg(not(unix))]
 mod backing;
 mod identity;
 #[cfg(windows)]
 pub(crate) mod platform;
+#[cfg(unix)]
+pub(crate) mod platform_unix;
+
+#[cfg(not(unix))]
 pub use backing::{LeaseError, LeaseIdentity, LeaseLimits, ModelLease};
 pub use identity::{bundle_digest, BundleLimits, ModelPart, ModelPartRole};
+#[cfg(unix)]
+pub use platform_unix::{
+    LeaseError, LeaseIdentity, LeaseLimits, ModelLease, UnixBackingPolicy, UnixFileStamp,
+};
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, not(any(windows, unix))))]
 mod unsupported_tests;

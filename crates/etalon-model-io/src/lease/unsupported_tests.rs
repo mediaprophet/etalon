@@ -1,3 +1,4 @@
+#![cfg(not(any(windows, unix)))]
 use super::{LeaseError, LeaseLimits, ModelLease};
 use std::sync::atomic::AtomicBool;
 

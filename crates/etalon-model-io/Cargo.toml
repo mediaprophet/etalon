@@ -7,14 +7,19 @@ authors.workspace = true
 repository.workspace = true
 license.workspace = true
 publish = false
-description = "Retained immutable model byte leases with explicit platform and budget contracts"
+description = "Retained immutable model byte leases and pickle-free zero-copy model/datacube codecs"
 
 [dependencies]
 sha2.workspace = true
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, unix))'.dependencies]
 memmap2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
 tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
