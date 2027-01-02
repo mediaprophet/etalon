@@ -1,5 +1,9 @@
 use super::integrity::{crc32c, IntegrityMode};
 use super::layout::*;
+use super::page_indexed::{
+    resolve_p64_blob_range_u64, resolve_p64_blob_range_usize, resolve_routing_sig_range_u64,
+    validate_page_indexed_header, P64_KNOWN_V4_FLAGS_MASK,
+};
 use super::views::{P64ManifoldRecord, P64TensorView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +39,8 @@ pub enum P64Error {
     TensorChecksum(usize),
     IndexOutOfBounds,
     ScheduleBounds,
+    MutuallyExclusiveOffsetFlags,
+    RoutingSignatureBounds,
 }
 
 impl core::fmt::Display for P64Error {
@@ -83,7 +89,10 @@ impl<'a> P64View<'a> {
         if header.flags & P64_FLAG_LITTLE_ENDIAN == 0 {
             return Err(P64Error::UnsupportedEndian);
         }
-        if !header.has_valid_page_size() {
+        let known_ext_flags = (header.flags & !P64_KNOWN_V4_FLAGS_MASK) == 0;
+        if known_ext_flags {
+            validate_page_indexed_header(&header)?;
+        } else if !header.has_valid_page_size() {
             return Err(P64Error::InvalidPageSize);
         }
         let page = header.page_size as usize;
@@ -164,20 +173,20 @@ impl<'a> P64View<'a> {
             if name >= manifold || !bytes[name..manifold].contains(&0) {
                 return Err(P64Error::InvalidName(index));
             }
-            let blob = entry.blob_offset as usize;
-            let blob_end = end(
-                blob,
-                entry.blob_size as usize,
-                1,
-                P64OverflowContext::TensorBlob,
-            )?;
+            let (blob, blob_end) = if known_ext_flags {
+                let r = resolve_p64_blob_range_usize(&header, entry.blob_offset, entry.blob_size)?;
+                (r.start, r.end)
+            } else {
+                let b0 = entry.blob_offset as usize;
+                (b0, end(b0, entry.blob_size as usize, 1, P64OverflowContext::TensorBlob)?)
+            };
             let alignment =
                 if layer_packed && index > 0 && previous_manifold == Some(entry.manifold_idx) {
                     256
                 } else {
                     page
                 };
-            if !entry.is_blob_aligned(alignment) || blob < previous_end || blob_end > bytes.len() {
+            if (blob & (alignment - 1) != 0) || blob < previous_end || blob_end > bytes.len() {
                 return Err(P64Error::InvalidBlob(index));
             }
             if integrity == IntegrityMode::Full
@@ -224,12 +233,38 @@ impl<'a> P64View<'a> {
             .iter()
             .position(|byte| *byte == 0)
             .ok_or(P64Error::InvalidName(index))?;
-        let blob_start = entry.blob_offset as usize;
+        let blob_range = if (self.header.flags & !P64_KNOWN_V4_FLAGS_MASK) == 0 {
+            resolve_p64_blob_range_usize(&self.header, entry.blob_offset, entry.blob_size)?
+        } else {
+            let b0 = entry.blob_offset as usize;
+            b0..end(b0, entry.blob_size as usize, 1, P64OverflowContext::TensorBlob)?
+        };
         Ok(P64TensorView {
             entry,
             name: &name_region[..name_len],
-            blob: &self.bytes[blob_start..blob_start + entry.blob_size as usize],
+            blob: &self.bytes[blob_range],
         })
+    }
+
+    pub fn tensor_blob_range_u64(&self, index: usize) -> Result<core::ops::Range<u64>, P64Error> {
+        if index >= self.tensor_count() {
+            return Err(P64Error::IndexOutOfBounds);
+        }
+        let start = self.header.tensor_table_offset as usize + index * P64_TENSOR_ENTRY_BYTES;
+        let entry = read_entry(&self.bytes[start..start + P64_TENSOR_ENTRY_BYTES]);
+        resolve_p64_blob_range_u64(&self.header, entry.blob_offset, entry.blob_size)
+    }
+
+    pub fn routing_sig_bytes(&self) -> Result<Option<&'a [u8]>, P64Error> {
+        let Some(range_u64) = resolve_routing_sig_range_u64(&self.header)? else {
+            return Ok(None);
+        };
+        let start = usize::try_from(range_u64.start).map_err(|_| P64Error::RoutingSignatureBounds)?;
+        let stop = usize::try_from(range_u64.end).map_err(|_| P64Error::RoutingSignatureBounds)?;
+        self.bytes
+            .get(start..stop)
+            .map(Some)
+            .ok_or(P64Error::RoutingSignatureBounds)
     }
 
     pub fn tokenizer_bytes(&self) -> &'a [u8] {

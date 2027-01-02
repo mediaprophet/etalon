@@ -18,13 +18,27 @@ mod budget;
 mod decode;
 mod encode;
 mod index;
+pub mod json_bpe;
 mod metadata;
 mod plan;
 mod pretoken;
+pub mod prune_c2;
 mod types;
+pub mod unigram;
 
+pub use json_bpe::{
+    is_preserved_combining_or_glottal, philox4x32_10, JsonBpeError, JsonBpeFlavor,
+    JsonBpeNormalizerPolicy, JsonBpeTokenizer,
+};
 pub use plan::{prepare, requirements, TokenizerPlan};
+pub use prune_c2::{
+    decode_token_id_remap_cborld, encode_token_id_remap_cborld, prune_vocabulary_path_c2,
+    q42lex_blake3_hash, q42lex_fnv60_hash, C2RetentionTier, PruneC2Config, PruneC2Error,
+    PruneC2Result, TokenRemapRecord, C2_TENSOR_CORE_MULTIPLE, CBOR_LD_TAG_0501,
+    MAX_C2_PRUNE_RATIO, MIN_C2_PRUNE_RATIO,
+};
 pub use types::*;
+pub use unigram::{UnigramError, UnigramTokenizer};
 
 /// Bind this version alongside model/profile and prompt settings in host requests.
 /// Version 1 uses consistent safe scalar GPT-2/SmolLM splitting and refuses an
